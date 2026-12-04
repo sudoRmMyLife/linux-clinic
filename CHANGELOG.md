@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- New `app-packages` check: old snap revisions kept for rollback (removed one by one after you confirm, with a warning that rollback to them ends), flatpak runtimes nothing installed depends on anymore (reported with the `flatpak uninstall --unused` command, which makes the final dependency call itself), and personal data folders left behind by uninstalled flatpak apps (moved to the trash, never deleted outright). Systems without snap or flatpak skip the check quietly.
+
 ## 0.2.0 (2026-12-04)
 
 ### Added

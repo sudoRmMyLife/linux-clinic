@@ -109,7 +109,7 @@ and reasons still show. See [docs/tools.md](docs/tools.md#configuration).
 
 Users can override weights in `~/.config/linux-clinic/config.toml` under `[score_weights]` with keys `disk-pressure`, `boot`, `failed-services`, `reclaimable-junk`, `hygiene`, and `package-freshness`. The total is scaled back to 0-100, and listed deduction reasons always add up to the category deduction after the cap.
 
-## Catalog (v0.1)
+## Catalog
 
 | Check id | Family | Examines |
 |---|---|---|
@@ -120,6 +120,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
 | `old-kernels` | Disk | Old kernels (keep running + 1) |
 | `packages` | Packages | Package cache, orphans, pending updates |
+| `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
 | `trash` | Disk | Trash size and age → empty old items |
 | `core-dumps` | Disk | systemd core dumps |
 | `giant-files` | Disk | Giant untouched files (report only) |

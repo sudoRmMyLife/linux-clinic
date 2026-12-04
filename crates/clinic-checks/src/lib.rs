@@ -7,6 +7,7 @@
 //!
 //! Adding a check: see CHECKS.md in the repository root.
 
+pub mod app_packages;
 pub mod artifacts;
 pub mod boot_blame;
 pub mod cache_hogs;
@@ -36,6 +37,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(cache_hogs::CacheHogsCheck),
         Box::new(kernels::KernelsCheck),
         Box::new(packages::PackagesCheck),
+        Box::new(app_packages::AppPackagesCheck),
         Box::new(trash_check::TrashCheck),
         Box::new(coredumps::CoredumpsCheck),
         Box::new(giant_files::GiantFilesCheck),

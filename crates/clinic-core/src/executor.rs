@@ -351,6 +351,7 @@ impl Executor {
                         "dnf",
                         "pacman",
                         "paccache",
+                        "snap",
                         "mv",
                     ];
                     let mut programs = vec![program.as_str()];
@@ -1398,6 +1399,39 @@ mod tests {
         );
         assert!(ex.validate_plan(&plan).is_err());
         assert!(ex.apply(&plan, "test", 1_700_000_000).is_err());
+    }
+
+    #[test]
+    fn snap_remove_plan_validates_and_unknown_programs_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        let snap_plan = FixPlan::new(
+            "Remove old snap revisions",
+            Safety::Confirm,
+            vec![FixStep::Command {
+                program: "snap".into(),
+                args: vec!["remove".into(), "firefox".into(), "--revision=4900".into()],
+                sudo: true,
+                description: "Remove old firefox revision 4900".into(),
+                undo: None,
+            }],
+        )
+        .with_warning("Old revisions are removed.");
+        assert!(ex.validate_plan(&snap_plan).is_ok());
+
+        let bad_plan = FixPlan::new(
+            "Remove things",
+            Safety::Confirm,
+            vec![FixStep::Command {
+                program: "rm".into(),
+                args: vec!["-rf".into(), "/".into()],
+                sudo: true,
+                description: "Remove things".into(),
+                undo: None,
+            }],
+        )
+        .with_warning("Things are removed.");
+        assert!(ex.validate_plan(&bad_plan).is_err());
     }
 
     #[test]
