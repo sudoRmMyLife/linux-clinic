@@ -1,0 +1,16 @@
+[package]
+name = "clinic-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Terminal UI for Linux Clinic"
+
+[dependencies]
+clinic-core = { path = "../clinic-core" }
+clinic-checks = { path = "../clinic-checks" }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
