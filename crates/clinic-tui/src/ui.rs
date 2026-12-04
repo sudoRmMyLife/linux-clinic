@@ -149,7 +149,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App, pal: &Palette) {
     let score_line = Line::from(vec![
         Span::styled(format!("Health score {}/100", score.total), pal.accent_bold),
         Span::styled(
-            format!("  ·  {} — {}", score.mood.label(), score.mood.blurb()),
+            format!("  ·  {}: {}", score.mood.label(), score.mood.blurb()),
             pal.dim,
         ),
     ]);
@@ -292,7 +292,7 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App, pal: &Palette) {
         lines.push(Line::from(vec![
             Span::styled("Score: ", pal.accent_bold),
             Span::raw(format!(
-                "-{:.1} pts ({}) — {}",
+                "-{:.1} pts ({}): {}",
                 d.points,
                 d.category.label(),
                 d.reason
