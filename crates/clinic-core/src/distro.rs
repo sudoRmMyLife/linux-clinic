@@ -46,6 +46,11 @@ pub struct DistroInfo {
     pub name: String,
     pub version_id: String,
     pub family: DistroFamily,
+    /// The `SUPPORT_END` date from os-release (YYYY-MM-DD) when the
+    /// distro ships one. This is the distro's own statement of when
+    /// support ends, so checks prefer it over built-in tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_end: Option<String>,
 }
 
 impl DistroInfo {
@@ -55,6 +60,7 @@ impl DistroInfo {
             name: "Unknown Linux".into(),
             version_id: String::new(),
             family: DistroFamily::Unknown,
+            support_end: None,
         }
     }
 
@@ -72,6 +78,7 @@ impl DistroInfo {
         let mut id_like = String::new();
         let mut name = String::new();
         let mut version_id = String::new();
+        let mut support_end: Option<String> = None;
 
         for line in content.lines() {
             let line = line.trim();
@@ -85,6 +92,9 @@ impl DistroInfo {
                     "ID_LIKE" => id_like = v.to_lowercase(),
                     "NAME" => name = v.to_string(),
                     "VERSION_ID" => version_id = v.to_string(),
+                    "SUPPORT_END" if !v.is_empty() => {
+                        support_end = Some(v.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -106,6 +116,7 @@ impl DistroInfo {
             name,
             version_id,
             family,
+            support_end,
         }
     }
 }
@@ -164,5 +175,27 @@ mod tests {
     fn unknown_stays_unknown() {
         let d = DistroInfo::parse("NAME=\"Exotic\"\nID=exotic\n");
         assert_eq!(d.family, DistroFamily::Unknown);
+        assert_eq!(d.support_end, None);
+    }
+
+    #[test]
+    fn parses_support_end() {
+        let d = DistroInfo::parse(
+            "NAME=\"openSUSE Leap\"\nID=opensuse-leap\nVERSION_ID=\"15.6\"\nSUPPORT_END=\"2026-04-30\"\n",
+        );
+        assert_eq!(d.support_end.as_deref(), Some("2026-04-30"));
+    }
+
+    #[test]
+    fn empty_support_end_is_none() {
+        let d = DistroInfo::parse("NAME=\"X\"\nID=x\nSUPPORT_END=\"\"\n");
+        assert_eq!(d.support_end, None);
+    }
+
+    #[test]
+    fn old_json_without_support_end_still_loads() {
+        let json = r#"{"id":"arch","name":"Arch Linux","version_id":"","family":"arch"}"#;
+        let d: DistroInfo = serde_json::from_str(json).unwrap();
+        assert_eq!(d.support_end, None);
     }
 }

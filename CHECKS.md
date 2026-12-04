@@ -121,6 +121,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `old-kernels` | Disk | Old kernels (keep running + 1) |
 | `packages` | Packages | Package cache, orphans, pending updates |
 | `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
+| `distro-eol` | Packages | Release past (or near) its support end date; no security updates (report only) |
 | `trash` | Disk | Trash size and age → empty old items |
 | `core-dumps` | Disk | systemd core dumps |
 | `giant-files` | Disk | Giant untouched files (report only) |

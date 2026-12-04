@@ -319,6 +319,7 @@ pub fn demo_report() -> Report {
             name: "Arch Linux".into(),
             version_id: String::new(),
             family: DistroFamily::Arch,
+            support_end: None,
         },
         score,
         findings,

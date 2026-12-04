@@ -9,10 +9,15 @@ pub fn render_text(report: &Report) -> String {
 
     out.push_str("Linux Clinic: take your penguin to the vet.\n");
     out.push_str(&format!(
-        "{} · {} · {} findings\n\n",
+        "{} · {} · {} {}\n\n",
         report.distro.name,
         report.generated_at,
-        report.findings.len()
+        report.findings.len(),
+        if report.findings.len() == 1 {
+            "finding"
+        } else {
+            "findings"
+        }
     ));
 
     out.push_str(&format!(

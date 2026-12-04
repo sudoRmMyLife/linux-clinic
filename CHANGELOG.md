@@ -4,6 +4,10 @@
 
 ### Added
 - New `app-packages` check: old snap revisions kept for rollback (removed one by one after you confirm, with a warning that rollback to them ends), flatpak runtimes nothing installed depends on anymore (reported with the `flatpak uninstall --unused` command, which makes the final dependency call itself), and personal data folders left behind by uninstalled flatpak apps (moved to the trash, never deleted outright). Systems without snap or flatpak skip the check quietly.
+- New `distro-eol` check: warns when your distro release has stopped receiving security updates, and again 90 days before support ends so the upgrade can be planned instead of rushed. It reads the `SUPPORT_END` date from your own os-release file when the distro ships one, and otherwise uses built-in support end dates for Ubuntu, Pop!_OS, Debian, Fedora, Linux Mint, RHEL and its clones, CentOS, openSUSE Leap, and Alpine. Rolling releases pass quietly, a release newer than the built-in data is treated as supported (the clinic never declares a new release dead), and anything without data is skipped with a plain reason. Report only: a release upgrade is a deliberate, backed-up job, so the finding explains the usual in-place upgrade route instead of offering an automatic fix.
+
+### Changed
+- The installer no longer needs any version lookup on the normal path: releases now also carry a version-less asset (`clinic-<target>.tar.gz`), and `install.sh` fetches it through one fixed `releases/latest/download` URL. If that shortcut is unavailable (older releases), the installer falls back to resolving the version from the release page redirect and fetching the versioned asset. The GitHub API is never called, so API rate limits on shared IP addresses cannot break an install. Checksum verification is unchanged and still fails closed.
 
 ## 0.2.0 (2026-12-04)
 

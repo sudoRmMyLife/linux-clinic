@@ -57,10 +57,19 @@ jobs:
           tar -czf "$tarball" clinic
           sha256sum "$tarball" > "$tarball.sha256"
           echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+          # Version-less alias of the same bytes, so install.sh can
+          # use one fixed releases/latest/download URL and never
+          # needs the GitHub API or a version lookup.
+          alias_tarball="clinic-${{ matrix.target }}.tar.gz"
+          cp "$tarball" "$alias_tarball"
+          sha256sum "$alias_tarball" > "$alias_tarball.sha256"
+          echo "ALIAS_TARBALL=$alias_tarball" >> "$GITHUB_ENV"
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ env.TARBALL }}
             ${{ env.TARBALL }}.sha256
+            ${{ env.ALIAS_TARBALL }}
+            ${{ env.ALIAS_TARBALL }}.sha256
           generate_release_notes: false
