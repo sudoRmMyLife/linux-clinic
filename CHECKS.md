@@ -1,0 +1,122 @@
+# Check authoring guide
+
+A check is a small read-only examination that produces zero or more **findings**. Each finding explains a problem in plain language, states its cost, deducts health-score points with a reason, and may offer a **fix plan**. This guide walks through writing one.
+
+## Anatomy
+
+Create `crates/clinic-checks/src/my_check.rs`:
+
+```rust
+use clinic_core::sys;
+use clinic_core::{
+    Check, CheckContext, CheckOutcome, Deduction, Family, Finding, FixPlan,
+    FixStep, Impact, ScoreCategory, Severity, Safety,
+};
+
+pub struct MyCheck;
+
+impl Check for MyCheck {
+    fn id(&self) -> &'static str {
+        "my-check" // stable; users reference it in config ignore lists
+    }
+
+    fn family(&self) -> Family {
+        Family::Disk // Disk | Boot | Services | Hygiene | Packages
+    }
+
+    fn run(&self, ctx: &CheckContext) -> CheckOutcome {
+        // 1. Gather evidence (read-only). Missing tool -> skip, never panic.
+        let out = match sys::run_capture("some-tool", &["--flag"]) {
+            Some(o) if o.success => o,
+            _ => return CheckOutcome::skipped("some-tool unavailable"),
+        };
+
+        // 2. Decide: clean, or findings?
+        let bytes = parse_something(&out.stdout);
+        if bytes < 100 * 1024 * 1024 {
+            return CheckOutcome::clean();
+        }
+
+        // 3. Diagnose in plain language, with numbers.
+        let finding = Finding::new(
+            "my-check-finding",        // stable id; `clinic fix <id>` uses it
+            self.id(),
+            Family::Disk,
+            format!("Something is {}", sys::human_bytes(bytes)),
+            "What it is, why it matters, what the fix does. Specific numbers \
+             beat adjectives.".to_string(),
+            Severity::Low,
+        )
+        .with_impact(Impact::bytes(bytes))
+        .with_deduction(Deduction::new(
+            ScoreCategory::ReclaimableJunk,
+            2.0,
+            format!("Something is {}", sys::human_bytes(bytes)),
+        ))
+        .with_fix(FixPlan::new(
+            "Clean the something",
+            Safety::Safe,
+            vec![FixStep::Trash {
+                paths: vec![ctx.home.join(".cache/something")],
+                sudo: false,
+                description: "Move the something cache to trash".into(),
+            }],
+        ));
+        CheckOutcome::findings(vec![finding])
+    }
+}
+```
+
+Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates/clinic-checks/src/lib.rs`, plus a row in the catalog below.
+
+## Rules
+
+- **Read-only.** Never write, delete, or execute state-changing commands in a check. Describe the treatment as a `FixPlan`; the executor applies it.
+- **Degrade gracefully.** `sys::run_capture` returns `None` when a binary is missing. Turn that into `CheckOutcome::skipped("reason")`. Containers, non-systemd inits, and odd distros are normal.
+- **Plain language.** "Your printer service adds 6s to boot and you have no printer" — not "cups.service: 6.123s". Every finding answers: what, why it matters, what happens if I fix it.
+- **Honest deductions.** Points deducted must carry a reason string a user can verify. Scale points with impact and cap them sensibly (a single finding rarely deserves more than 5–6 points; categories cap automatically).
+- **Fix safety.** `Safety::Safe` = reversible and low-risk (trash moves, cache cleans, chmod). `Safety::Confirm` = service changes, kernel removal, anything irreversible. Prefer `FixStep::Trash` over commands that delete. Commands that change system state should provide an `undo` step when one exists.
+- **Respect config.** Honor `ctx.config.thresholds`, `ctx.config.is_protected(path)`, and never touch paths outside known-junk locations.
+- **Bound your scans.** Cap directory depth, cap finding counts, skip symlinks. A checkup should finish in seconds.
+- **Test it.** Parsers get fixture-string tests. Filesystem checks get temp-dir fixtures (see `artifacts.rs` and `ssh_perms.rs`). Sparse files (`File::set_len`) fake big files cheaply.
+
+## Fix steps reference
+
+| Step | Use for | Undo |
+|---|---|---|
+| `FixStep::Trash { paths, sudo, .. }` | Deleting junk (caches, artifacts, dumps) | Automatic (restore from trash) |
+| `FixStep::Chmod { path, mode, .. }` | Permission fixes | Automatic (old mode recorded) |
+| `FixStep::Command { program, args, sudo, undo, .. }` | Package/service/journal operations | Provide `undo` when an inverse exists |
+| `FixStep::EmptyTrashOld { .. }` | Emptying old trash only | Irreversible; must be `Safety::Confirm` |
+
+## Score categories
+
+| Category | Weight | For |
+|---|---|---|
+| `DiskPressure` | 25 | Filesystem/inode fullness |
+| `Boot` | 20 | Boot time and slow units |
+| `FailedServices` | 20 | Failed units |
+| `ReclaimableJunk` | 15 | Space that safe fixes can reclaim |
+| `Hygiene` | 10 | Permissions, exposed ports, risky state |
+| `PackageFreshness` | 10 | Pending updates, orphans, reboot pending |
+
+## Catalog (v0.1)
+
+| Check id | Family | Examines |
+|---|---|---|
+| `disk-pressure` | Disk | Filesystem % full, inode pressure |
+| `journal-size` | Disk | systemd journal size → vacuum |
+| `docker-space` | Disk | Docker dangling images, build cache, volumes |
+| `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
+| `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
+| `old-kernels` | Disk | Old kernels (keep running + 1) |
+| `packages` | Packages | Package cache, orphans, pending updates |
+| `trash` | Disk | Trash size and age → empty old items |
+| `core-dumps` | Disk | systemd core dumps |
+| `giant-files` | Disk | Giant untouched files (report only) |
+| `boot-blame` | Boot | Slow boot units with safe-to-disable verdicts |
+| `failed-units` | Services | Failed units + likely fixes |
+| `reboot-required` | Packages | Kernel updated, reboot pending |
+| `ssh-perms` | Hygiene | SSH key/config permissions |
+| `world-writable` | Hygiene | World-writable paths under `$HOME` |
+| `ports` | Hygiene | Listening ports + risky exposures |
