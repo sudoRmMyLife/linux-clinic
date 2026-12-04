@@ -158,7 +158,12 @@ fn scan_dir(dir: &Path, depth: usize, ctx: &CheckContext, out: &mut Vec<Artifact
     }
 }
 
-/// Days since the project (excluding the artifact dir) was last modified.
+/// Days since the project was last touched. Activity counts both the
+/// project files and the artifact directory itself: a fresh install or
+/// build inside node_modules means the project is in use even when the
+/// source files have not changed. Without the artifact side, a project
+/// that runs daily but is edited rarely looks idle and its live
+/// dependencies get flagged as graveyard junk.
 fn project_idle_days(project: &Path, artifact: &Path, now: u64) -> u64 {
     let mut newest: u64 = 0;
     if let Ok(entries) = std::fs::read_dir(project) {
@@ -172,13 +177,17 @@ fn project_idle_days(project: &Path, artifact: &Path, now: u64) -> u64 {
             }
         }
     }
+    if let Some(m) = sys::newest_mtime(artifact, 2) {
+        newest = newest.max(m);
+    }
     if newest == 0 {
         return 0;
     }
     now.saturating_sub(newest) / 86_400
 }
 
-/// Short stable slug for finding ids.
+/// Short stable slug for finding ids. A short hash of the full path keeps
+/// ids unique when two projects end with the same directory names.
 fn slug(path: &Path) -> String {
     let s = path.display().to_string();
     let mut out = String::new();
@@ -190,11 +199,21 @@ fn slug(path: &Path) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
-    if out.len() > 48 {
-        out[out.len() - 48..].to_string()
+    let tail = if out.len() > 40 {
+        out[out.len() - 40..].to_string()
     } else {
         out
+    };
+    format!("{}-{:08x}", tail, fnv1a(s.as_bytes()))
+}
+
+fn fnv1a(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for b in bytes {
+        hash ^= *b as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
     }
+    hash
 }
 
 #[cfg(test)]
@@ -221,15 +240,47 @@ mod tests {
         std::fs::write(nm.join("big.bin"), vec![0u8; 11 * 1024 * 1024]).unwrap();
         std::fs::write(project.join("index.js"), "x").unwrap();
 
-        // Backdate the project source by 200 days.
+        // Backdate the project source and the artifact by 200 days:
+        // both sides idle is what makes a graveyard.
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(200 * 86_400);
         let f = std::fs::File::open(project.join("index.js")).unwrap();
+        f.set_modified(old).unwrap();
+        let f = std::fs::File::open(nm.join("big.bin")).unwrap();
+        f.set_modified(old).unwrap();
+        let f = std::fs::File::open(&nm).unwrap();
         f.set_modified(old).unwrap();
 
         let outcome = ArtifactsCheck.run(&ctx(home.to_path_buf()));
         assert_eq!(outcome.findings.len(), 1);
         assert!(outcome.findings[0].id.starts_with("artifact-"));
         assert!(outcome.findings[0].fix.is_some());
+    }
+
+    #[test]
+    fn fresh_artifact_means_active_project() {
+        // Source untouched for 200 days, but dependencies were installed
+        // yesterday: the project runs, so it is not a graveyard.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("running-app");
+        let nm = project.join("node_modules");
+        std::fs::create_dir_all(&nm).unwrap();
+        std::fs::write(nm.join("big.bin"), vec![0u8; 11 * 1024 * 1024]).unwrap();
+        std::fs::write(project.join("index.js"), "x").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(200 * 86_400);
+        let f = std::fs::File::open(project.join("index.js")).unwrap();
+        f.set_modified(old).unwrap();
+
+        let outcome = ArtifactsCheck.run(&ctx(home.to_path_buf()));
+        assert!(outcome.findings.is_empty());
+    }
+
+    #[test]
+    fn slugs_are_unique_for_same_tail_paths() {
+        let a = slug(Path::new("/home/a/work/app/node_modules"));
+        let b = slug(Path::new("/home/b/work/app/node_modules"));
+        assert_ne!(a, b);
+        assert!(a.len() <= 49);
     }
 
     #[test]

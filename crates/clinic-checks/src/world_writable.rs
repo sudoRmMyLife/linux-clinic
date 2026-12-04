@@ -22,22 +22,35 @@ impl Check for WorldWritableCheck {
     }
 
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
-        let trash = sys::trash_dir();
+        let trash = ctx.config.trash_dir();
         let mut offenders: Vec<String> = Vec::new();
+        let mut total = 0usize;
         sys::walk_bounded(&ctx.home, MAX_DEPTH, true, &mut |path, meta, _depth| {
             if path.starts_with(&trash) {
                 return;
             }
-            if meta.permissions().mode() & 0o002 != 0 {
-                offenders.push(path.display().to_string());
+            // Sockets, fifos and devices are not files anyone chmods.
+            if !meta.is_file() && !meta.is_dir() {
+                return;
+            }
+            let mode = meta.permissions().mode();
+            // Sticky directories (1777) let others create files but not
+            // delete yours; that is the /tmp model, not a hole.
+            if meta.is_dir() && mode & 0o1000 != 0 {
+                return;
+            }
+            if mode & 0o002 != 0 {
+                total += 1;
+                if offenders.len() < MAX_LISTED {
+                    offenders.push(path.display().to_string());
+                }
             }
         });
 
-        if offenders.is_empty() {
+        if total == 0 {
             return CheckOutcome::clean();
         }
-        let total = offenders.len();
-        let listed: Vec<&String> = offenders.iter().take(MAX_LISTED).collect();
+        let listed: Vec<&String> = offenders.iter().collect();
         let points = (1.0 + total as f32 * 0.2).clamp(1.0, 4.0);
         let finding = Finding::new(
             "world-writable",

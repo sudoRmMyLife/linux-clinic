@@ -60,8 +60,6 @@ impl Check for CoredumpsCheck {
             .map(|(_, b)| *b)
             .sum();
 
-        let gb = total as f64 / (1024.0 * 1024.0 * 1024.0);
-        let points = (gb * 0.8).clamp(0.5, 3.0) as f32;
         let mut finding = Finding::new(
             "core-dumps",
             self.id(),
@@ -79,14 +77,28 @@ impl Check for CoredumpsCheck {
                 files.len(),
                 sys::human_bytes(total)
             ),
-            Severity::Low,
+            if old.is_empty() {
+                Severity::Info
+            } else {
+                Severity::Low
+            },
         )
-        .with_impact(Impact::bytes(old_bytes))
-        .with_deduction(Deduction::new(
-            ScoreCategory::ReclaimableJunk,
-            points,
-            format!("Core dumps {}", sys::human_bytes(total)),
-        ));
+        .with_impact(Impact::bytes(old_bytes));
+
+        // Fresh dumps may still be wanted for debugging, so only the
+        // old, fixable bytes cost score points.
+        if !old.is_empty() {
+            let gb = old_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+            let points = (gb * 0.8).clamp(0.5, 3.0) as f32;
+            finding = finding.with_deduction(Deduction::new(
+                ScoreCategory::ReclaimableJunk,
+                points,
+                format!(
+                    "Core dumps older than 7 days: {}",
+                    sys::human_bytes(old_bytes)
+                ),
+            ));
+        }
 
         if !old.is_empty() {
             finding = finding.with_fix(FixPlan::new(

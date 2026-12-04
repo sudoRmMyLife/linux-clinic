@@ -12,7 +12,8 @@ struct Listener {
     addr: String,
     port: u16,
     process: Option<String>,
-    exposed: bool, // bound to 0.0.0.0 / [::] / *
+    exposed: bool,       // bound to 0.0.0.0 / [::] / *
+    proto: &'static str, // "tcp" or "udp"
 }
 
 /// Ports that should never face the network unguarded.
@@ -49,41 +50,55 @@ impl Check for PortsCheck {
 
         let mut findings = Vec::new();
 
-        // Risky exposed ports get their own findings.
+        // Risky exposed ports get their own findings, once per port even
+        // when the same service listens on IPv4 and IPv6.
+        let mut risky_ports: Vec<u16> = Vec::new();
         for l in &listeners {
-            if l.exposed {
-                if let Some((_, what)) = RISKY_PORTS.iter().find(|(p, _)| *p == l.port) {
-                    findings.push(
-                        Finding::new(
-                            format!("risky-port-{}", l.port),
-                            self.id(),
-                            Family::Hygiene,
-                            format!("{} is listening on all interfaces (port {})", what, l.port),
-                            format!(
-                                "Port {} ({}) is bound to {}, meaning anything that can reach \
-                                 this machine can try to talk to it. If that is intended, make \
-                                 sure it requires strong authentication and your firewall agrees. \
-                                 If not, bind it to 127.0.0.1 or stop the service.",
-                                l.port, what, l.addr
-                            ),
-                            Severity::Medium,
-                        )
-                        .with_deduction(Deduction::new(
-                            ScoreCategory::Hygiene,
-                            2.0,
-                            format!("{} exposed on port {}", what, l.port),
-                        )),
-                    );
-                }
+            if l.exposed
+                && RISKY_PORTS.iter().any(|(p, _)| *p == l.port)
+                && !risky_ports.contains(&l.port)
+            {
+                risky_ports.push(l.port);
             }
+        }
+        for port in risky_ports {
+            let (_, what) = RISKY_PORTS.iter().find(|(p, _)| *p == port).unwrap();
+            let addrs: Vec<String> = listeners
+                .iter()
+                .filter(|l| l.port == port && l.exposed)
+                .map(|l| format!("{} ({})", l.addr, l.proto))
+                .collect();
+            findings.push(
+                Finding::new(
+                    format!("risky-port-{}", port),
+                    self.id(),
+                    Family::Hygiene,
+                    format!("{} is listening on all interfaces (port {})", what, port),
+                    format!(
+                        "Port {} ({}) is bound to {}, meaning anything that can reach \
+                         this machine can try to talk to it. If that is intended, make \
+                         sure it requires strong authentication and your firewall agrees. \
+                         If not, bind it to 127.0.0.1 or stop the service.",
+                        port,
+                        what,
+                        addrs.join(", ")
+                    ),
+                    Severity::Medium,
+                )
+                .with_deduction(Deduction::new(
+                    ScoreCategory::Hygiene,
+                    2.0,
+                    format!("{} exposed on port {}", what, port),
+                )),
+            );
         }
 
         // General inventory.
         let mut lines: Vec<String> = listeners
             .iter()
             .map(|l| match &l.process {
-                Some(p) => format!("{}:{} ({})", l.addr, l.port, p),
-                None => format!("{}:{}", l.addr, l.port),
+                Some(p) => format!("{}/{}:{} ({})", l.proto, l.addr, l.port, p),
+                None => format!("{}/{}:{}", l.proto, l.addr, l.port),
             })
             .collect();
         lines.sort();
@@ -107,12 +122,13 @@ impl Check for PortsCheck {
 }
 
 fn listeners() -> Option<Vec<Listener>> {
-    if let Some(out) = sys::run_capture("ss", &["-tlnpH"]) {
+    // TCP and UDP: several risky services (TFTP, rpcbind, NFS) speak UDP.
+    if let Some(out) = sys::run_capture("ss", &["-tulnpH"]) {
         if out.success {
             return Some(parse_ss(&out.stdout));
         }
     }
-    if let Some(out) = sys::run_capture("ss", &["-tlnH"]) {
+    if let Some(out) = sys::run_capture("ss", &["-tulnH"]) {
         if out.success {
             return Some(parse_ss(&out.stdout));
         }
@@ -120,7 +136,7 @@ fn listeners() -> Option<Vec<Listener>> {
     parse_proc_net()
 }
 
-/// Parse `ss -tlnpH` lines.
+/// Parse `ss -tulnpH` lines.
 fn parse_ss(stdout: &str) -> Vec<Listener> {
     let mut out = Vec::new();
     for line in stdout.lines() {
@@ -142,11 +158,14 @@ fn parse_ss(stdout: &str) -> Vec<Listener> {
             .find(|f| f.starts_with("users:"))
             .and_then(|f| extract_process(f));
         let exposed = addr == "0.0.0.0" || addr == "[::]" || addr == "*" || addr == "::";
+        // ss prints the state first: LISTEN for TCP, UNCONN for UDP.
+        let proto = if fields[0] == "UNCONN" { "udp" } else { "tcp" };
         out.push(Listener {
             addr,
             port,
             process,
             exposed,
+            proto,
         });
     }
     out
@@ -187,6 +206,7 @@ fn parse_proc_net() -> Option<Vec<Listener>> {
                         port,
                         process: None,
                         exposed,
+                        proto: "tcp",
                     });
                 }
             }
@@ -214,5 +234,16 @@ mod tests {
         assert!(!l[1].exposed);
         assert!(l[2].exposed);
         assert_eq!(l[2].port, 6379);
+        assert_eq!(l[0].proto, "tcp");
+    }
+
+    #[test]
+    fn parses_udp_listeners() {
+        let s = "UNCONN 0 0 0.0.0.0:69 0.0.0.0:* users:((\"in.tftpd\",pid=9,fd=4))\n";
+        let l = parse_ss(s);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].proto, "udp");
+        assert_eq!(l[0].port, 69);
+        assert!(l[0].exposed);
     }
 }

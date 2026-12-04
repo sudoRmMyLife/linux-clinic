@@ -37,7 +37,10 @@ fn running_kernel() -> String {
 }
 
 fn debian(_ctx: &CheckContext, running: &str) -> CheckOutcome {
-    let out = match sys::run_capture("dpkg-query", &["-W", "-f=${Package}\n", "linux-image-*"]) {
+    let out = match sys::run_capture(
+        "dpkg-query",
+        &["-W", "-f=${Package} ${Status}\n", "linux-image-*"],
+    ) {
         Some(o) if o.success => o,
         _ => return CheckOutcome::skipped("dpkg-query unavailable"),
     };
@@ -49,7 +52,7 @@ fn debian(_ctx: &CheckContext, running: &str) -> CheckOutcome {
         .filter(|v| v.as_str() != running)
         .cloned()
         .collect();
-    old.sort();
+    old.sort_by(|a, b| sys::version_cmp(a, b));
     if old.len() <= 1 {
         return CheckOutcome::clean();
     }
@@ -97,12 +100,22 @@ fn debian(_ctx: &CheckContext, running: &str) -> CheckOutcome {
     CheckOutcome::findings(vec![finding])
 }
 
-/// Extract versions from dpkg output lines like "linux-image-6.8.0-45-generic".
+/// Extract versions from dpkg output lines like
+/// "linux-image-6.8.0-45-generic install ok installed".
 fn parse_debian_images(stdout: &str) -> Vec<String> {
     let mut versions = Vec::new();
     for line in stdout.lines() {
         let line = line.trim();
-        if let Some(rest) = line.strip_prefix("linux-image-") {
+        let mut fields = line.split_whitespace();
+        let package = match fields.next() {
+            Some(p) => p,
+            None => continue,
+        };
+        let status: Vec<&str> = fields.collect();
+        if !status.is_empty() && status.join(" ") != "install ok installed" {
+            continue;
+        }
+        if let Some(rest) = package.strip_prefix("linux-image-") {
             // Skip meta packages (linux-image-generic, linux-image-amd64...):
             // real images start with a digit.
             if rest
@@ -220,8 +233,18 @@ mod tests {
 
     #[test]
     fn parses_debian_images() {
-        let s = "linux-image-6.8.0-45-generic\nlinux-image-6.8.0-41-generic\nlinux-image-generic\nlinux-headers-6.8.0-45\n";
+        let s = "linux-image-6.8.0-45-generic install ok installed\nlinux-image-6.8.0-41-generic install ok installed\nlinux-image-6.8.0-40-generic deinstall ok config-files\nlinux-image-generic install ok installed\nlinux-headers-6.8.0-45 install ok installed\n";
         let v = parse_debian_images(s);
         assert_eq!(v, vec!["6.8.0-45-generic", "6.8.0-41-generic"]);
+    }
+
+    #[test]
+    fn version_sort_is_numeric_aware() {
+        let mut v = vec!["6.8.0-9-generic", "6.8.0-45-generic", "6.8.0-41-generic"];
+        v.sort_by(|a, b| sys::version_cmp(a, b));
+        assert_eq!(
+            v,
+            vec!["6.8.0-9-generic", "6.8.0-41-generic", "6.8.0-45-generic"]
+        );
     }
 }

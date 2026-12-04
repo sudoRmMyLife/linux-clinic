@@ -20,11 +20,20 @@ impl Check for FailedUnitsCheck {
     }
 
     fn run(&self, _ctx: &CheckContext) -> CheckOutcome {
-        let out = match sys::run_capture("systemctl", &["--failed", "--no-legend", "--no-pager"]) {
-            Some(o) if o.success => o,
-            _ => return CheckOutcome::skipped("systemctl unavailable"),
-        };
-        let units = parse_failed(&out.stdout);
+        // System units and user units: a failed user service (syncthing,
+        // a backup timer) matters as much as a system one.
+        let system = failed_units(false);
+        let user = failed_units(true);
+        if system.is_none() && user.is_none() {
+            return CheckOutcome::skipped("systemctl unavailable");
+        }
+        let mut units: Vec<(String, bool)> = Vec::new();
+        if let Some(list) = system {
+            units.extend(list.into_iter().map(|u| (u, false)));
+        }
+        if let Some(list) = user {
+            units.extend(list.into_iter().map(|u| (u, true)));
+        }
         if units.is_empty() {
             return CheckOutcome::clean();
         }
@@ -32,18 +41,19 @@ impl Check for FailedUnitsCheck {
         let findings = units
             .into_iter()
             .take(MAX_UNITS)
-            .map(|unit| {
-                let error_line = last_error_line(&unit);
+            .map(|(unit, is_user)| {
+                let error_line = last_error_line(&unit, is_user);
                 let hint = hint_for(&unit, error_line.as_deref());
+                let scope = if is_user { " (user service)" } else { "" };
                 let explanation = match &error_line {
                     Some(e) => format!(
-                        "{} is in a failed state. Its last log line: \"{}\". {}",
-                        unit, e, hint
+                        "{}{} is in a failed state. Its last log line: \"{}\". {}",
+                        unit, scope, e, hint
                     ),
-                    None => format!("{} is in a failed state. {}", unit, hint),
+                    None => format!("{}{} is in a failed state. {}", unit, scope, hint),
                 };
-                Finding::new(
-                    format!("failed-{}", unit),
+                let mut finding = Finding::new(
+                    format!("failed-{}{}", if is_user { "user-" } else { "" }, unit),
                     self.id(),
                     Family::Services,
                     format!("{} has failed", unit),
@@ -54,18 +64,30 @@ impl Check for FailedUnitsCheck {
                     ScoreCategory::FailedServices,
                     4.0,
                     format!("{} is in a failed state", unit),
-                ))
-                .with_fix(FixPlan::new(
-                    format!("Restart {}", unit),
-                    Safety::Confirm,
-                    vec![FixStep::Command {
-                        program: "systemctl".into(),
-                        args: vec!["restart".into(), unit.clone()],
-                        sudo: true,
-                        description: format!("Restart {}", unit),
-                        undo: None,
-                    }],
-                ))
+                ));
+                // Restart only makes sense for units systemctl can
+                // restart. Device and target units fail as a symptom;
+                // offering a restart that errors helps nobody.
+                if restartable(&unit) {
+                    let mut args = Vec::new();
+                    if is_user {
+                        args.push("--user".into());
+                    }
+                    args.push("restart".into());
+                    args.push(unit.clone());
+                    finding = finding.with_fix(FixPlan::new(
+                        format!("Restart {}", unit),
+                        Safety::Confirm,
+                        vec![FixStep::Command {
+                            program: "systemctl".into(),
+                            args,
+                            sudo: !is_user,
+                            description: format!("Restart {}", unit),
+                            undo: None,
+                        }],
+                    ));
+                }
+                finding
             })
             .collect();
         CheckOutcome::findings(findings)
@@ -93,11 +115,34 @@ fn parse_failed(stdout: &str) -> Vec<String> {
     units
 }
 
-fn last_error_line(unit: &str) -> Option<String> {
-    let out = sys::run_capture(
-        "journalctl",
-        &["-u", unit, "-n", "8", "--no-pager", "-o", "cat"],
-    )?;
+fn failed_units(user: bool) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    if user {
+        args.push("--user");
+    }
+    args.extend(["--failed", "--no-legend", "--no-pager"]);
+    let out = sys::run_capture("systemctl", &args)?;
+    if !out.success {
+        return None;
+    }
+    Some(parse_failed(&out.stdout))
+}
+
+fn restartable(unit: &str) -> bool {
+    unit.ends_with(".service")
+        || unit.ends_with(".timer")
+        || unit.ends_with(".socket")
+        || unit.ends_with(".mount")
+        || unit.ends_with(".path")
+}
+
+fn last_error_line(unit: &str, user: bool) -> Option<String> {
+    let mut args = Vec::new();
+    if user {
+        args.push("--user");
+    }
+    args.extend(["-u", unit, "-n", "8", "--no-pager", "-o", "cat"]);
+    let out = sys::run_capture("journalctl", &args)?;
     if !out.success {
         return None;
     }
@@ -105,7 +150,9 @@ fn last_error_line(unit: &str) -> Option<String> {
         .lines()
         .map(|l| l.trim())
         .rfind(|l| !l.is_empty())
-        .map(|l| l.chars().take(220).collect())
+        // Log lines are untrusted text headed for a terminal: strip
+        // control characters so a crafted log cannot inject escapes.
+        .map(|l| sys::sanitize_display(&l.chars().take(220).collect::<String>()))
 }
 
 /// Plain-language likely-cause hints from the unit name and last log line.

@@ -17,21 +17,31 @@ impl Check for DiskPressureCheck {
     }
 
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
+        use std::os::unix::fs::MetadataExt;
+
         let mut findings = Vec::new();
-        let mut seen: Vec<(u64, u64)> = Vec::new();
+        let mut seen: Vec<u64> = Vec::new();
 
         for (label, path) in [
             ("root filesystem", std::path::Path::new("/")),
             ("home filesystem", ctx.home.as_path()),
         ] {
+            let device = std::fs::metadata(path).map(|m| m.dev()).unwrap_or(0);
+            if device != 0 && seen.contains(&device) {
+                continue; // same filesystem as before
+            }
+            seen.push(device);
             let (total, used, pct) = match sys::fs_usage(path) {
                 Some(v) => v,
                 None => continue,
             };
-            if seen.contains(&(total, used)) {
-                continue; // same filesystem as before
+            // Inode pressure is independent of space pressure: a
+            // filesystem can run out of inodes with gigabytes free.
+            if let Some(ipct) = sys::inode_usage(path) {
+                if ipct >= 80.0 {
+                    findings.push(inode_finding(label, ipct));
+                }
             }
-            seen.push((total, used));
             if pct < 70.0 {
                 continue;
             }
@@ -67,34 +77,6 @@ impl Check for DiskPressureCheck {
                     format!("{} {:.0}% full", label, pct),
                 )),
             );
-
-            if let Some(ipct) = sys::inode_usage(path) {
-                if ipct >= 80.0 {
-                    findings.push(
-                        Finding::new(
-                            format!("inode-pressure-{}", label.replace(' ', "-")),
-                            self.id(),
-                            Family::Disk,
-                            format!("{} inodes are {:.0}% used", label, ipct),
-                            "Inodes are the filesystem's file slots. Running out of inodes \
-                             means \"no space left\" errors even with gigabytes free. The \
-                             usual culprit is millions of tiny files (caches, node_modules, \
-                             mail spools)."
-                                .to_string(),
-                            if ipct >= 95.0 {
-                                Severity::High
-                            } else {
-                                Severity::Medium
-                            },
-                        )
-                        .with_deduction(Deduction::new(
-                            ScoreCategory::DiskPressure,
-                            if ipct >= 95.0 { 8.0 } else { 4.0 },
-                            format!("{} inodes {:.0}% used", label, ipct),
-                        )),
-                    );
-                }
-            }
         }
 
         if findings.is_empty() {
@@ -103,6 +85,30 @@ impl Check for DiskPressureCheck {
             CheckOutcome::findings(findings)
         }
     }
+}
+
+fn inode_finding(label: &str, ipct: f64) -> Finding {
+    Finding::new(
+        format!("inode-pressure-{}", label.replace(' ', "-")),
+        "disk-pressure",
+        Family::Disk,
+        format!("{} inodes are {:.0}% used", label, ipct),
+        "Inodes are the filesystem's file slots. Running out of inodes \
+         means \"no space left\" errors even with gigabytes free. The \
+         usual culprit is millions of tiny files (caches, node_modules, \
+         mail spools)."
+            .to_string(),
+        if ipct >= 95.0 {
+            Severity::High
+        } else {
+            Severity::Medium
+        },
+    )
+    .with_deduction(Deduction::new(
+        ScoreCategory::DiskPressure,
+        if ipct >= 95.0 { 8.0 } else { 4.0 },
+        format!("{} inodes {:.0}% used", label, ipct),
+    ))
 }
 
 fn points_for_pct(pct: f64) -> f32 {

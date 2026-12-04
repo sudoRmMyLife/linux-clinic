@@ -1,0 +1,186 @@
+# Clinic tools: vitals, logs, net, and config
+
+The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
+tools on this page answer different questions: how is the machine doing
+right now, what has been going wrong in the logs, and what is talking on
+the network. All of them are read-only. None of them makes network calls:
+they read local system state (procfs, sysfs, the systemd journal, log
+files, and the kernel socket tables) and explain it in plain language.
+Every command also accepts `--json` for scripts.
+
+## `clinic vitals`
+
+How the machine is doing right now.
+
+```bash
+clinic vitals              # full report
+clinic vitals --top 5      # shorter process lists
+clinic vitals --json       # machine-readable
+```
+
+Vitals reports:
+
+- **Processor**: model, core count, and busy percentage split into
+  programs, system, and time waiting on storage. CPU figures come from
+  two snapshots of `/proc/stat` taken 250 ms apart (adjust with
+  `--sample-ms`), the same way `top` computes them.
+- **Load**: the 1, 5, and 15 minute load averages, read against the core
+  count. Load above the core count means work is waiting its turn.
+- **Memory**: how much is *available* for new programs. Available is the
+  number that matters; Linux uses spare memory as cache, so "free" alone
+  makes a healthy machine look full. Swap use is shown next to it.
+- **Pressure** (on kernels with PSI): the share of the last ten seconds
+  programs spent waiting on processor, memory, or storage.
+- **Temperatures**: thermal zones and hwmon sensors where readable. In
+  containers and virtual machines there are often no sensors; vitals says
+  so instead of failing.
+- **Top processes**: by processor use and by memory use. Processor use is
+  shown as a percentage of one core (a multithreaded program can pass
+  100%) and as a share of the whole machine.
+
+The report starts with an overall read ("Comfortable", "Busy but coping",
+or "Worth a look") and the reasons behind it, each marked `[good]`,
+`[watch]`, or `[look]`. The read is computed from the same numbers shown
+below it, so you can check every claim.
+
+## `clinic logs`
+
+Recent system errors, grouped so repeats count once, each with a hint.
+
+```bash
+clinic logs                          # last 24 hours of journal errors
+clinic logs --since "7 days ago"     # wider window
+clinic logs --unit sshd.service      # one unit only
+clinic logs --limit 25               # show more groups
+clinic logs --json
+```
+
+Raw logs repeat the same error hundreds of times. `clinic logs` groups
+entries by unit and message (numbers and ids are blanked out so repeats
+match), orders groups by severity then frequency, and adds:
+
+- a **sample** line, unmodified, with first and last seen times;
+- a **hint** in plain language: what this kind of error usually means;
+- a **suggested command** to dig deeper. Suggested commands are printed
+  for you to run; the clinic never runs them.
+
+Sources, in order: the systemd journal (`journalctl -p err`, bounded by
+`--lines`, default 2000 scanned entries), then plain log files in
+`/var/log` filtered to error-like lines, then the kernel log (`dmesg`).
+In containers, where none of these exist, the digest says so and explains
+where logs usually live instead. Priorities follow syslog: emergency,
+alert, critical, error, warning.
+
+## `clinic net`
+
+What is listening, what is connected, and whether that looks expected.
+
+```bash
+clinic net            # listeners and active connections
+clinic net --all      # include transitional states like TIME_WAIT
+clinic net --limit 50
+clinic net --json
+```
+
+For each listening port, net shows the protocol, address, port, the
+service that port usually is, the owning process when it can be named,
+and a calm verdict:
+
+- **expected**: loopback-only services, and recognized services where
+  network reachability is normal (SSH, a web server).
+- **worth a look**: services that deserve care when reachable (databases,
+  Redis, Telnet, file sharing, remote desktop), or ports the clinic does
+  not recognize. The explanation says what would make it fine (a strong
+  login, a firewall rule, an intent to share it) and what to change if
+  the exposure was not intended (bind to 127.0.0.1 or stop the service).
+
+Active connections list the local and remote ends, whether the remote is
+this machine, the local network, or the internet, and the owning process.
+Transitional states (TIME_WAIT, CLOSE_WAIT, and friends) are counted and
+explained; TIME_WAIT in particular is normal and the report says why.
+
+Net reads the kernel socket tables (`/proc/net/tcp*`, `udp*`) and maps
+sockets to processes through `/proc/<pid>/fd`. It sends no traffic and
+does no name lookups, so addresses stay numeric. Sockets owned by other
+users' programs cannot be named without sudo; the report says when that
+happens, and `sudo clinic net` names them too. Interface traffic totals
+come from `/proc/net/dev`.
+
+## Configuration
+
+```bash
+clinic config           # show the effective configuration
+clinic config --init    # create a starter file (never overwrites)
+clinic --config PATH check   # use a specific config file
+```
+
+The config file lives at `~/.config/linux-clinic/config.toml`. The older
+location `~/.config/clinic/config.toml` is still read when present: the
+legacy file loads first and the new file is layered on top, so existing
+setups keep working. `clinic config --init` migrates a legacy file's
+settings into the new location instead of replacing them with defaults.
+A malformed file is skipped with a warning; settings from the other file
+still apply. With an explicit `--config`, a missing or malformed file is
+an error, because you named that file.
+
+Every setting is optional. A full example:
+
+```toml
+# Checks to skip entirely, by id (see CHECKS.md for the catalog).
+ignored_checks = ["ports"]
+
+# Paths no fix may ever touch.
+protected_paths = ["/home/me/important"]
+
+# Where trashed files go. Default: ~/.local/share/Trash
+# trash_dir = "~/.local/share/Trash"
+
+[thresholds]
+journal_cap_mb = 500
+artifact_age_days = 90
+giant_file_bytes = 1073741824
+giant_age_days = 180
+trash_age_days = 30
+cache_hog_min_bytes = 524288000
+journal_min_report_bytes = 104857600
+
+[score_weights]
+# How much each area counts toward the 0 to 100 health score.
+# These are relative shares: they are scaled to add up to 100, so raising
+# one lowers the others. A weight of 0 stops that area from affecting
+# the score; its findings are still shown with their reasons.
+disk-pressure = 25
+boot = 20
+failed-services = 20
+reclaimable-junk = 15
+hygiene = 10
+package-freshness = 10
+```
+
+Notes on individual settings:
+
+- `ignored_checks` lists check ids to skip. Skipped checks are named in
+  the report with the reason "ignored in config".
+- `trash_dir` moves where fixes put trashed files, and the trash check
+  reads the same directory. A leading `~/` is expanded; a relative path
+  is taken relative to your home directory. The safety validation is
+  unchanged: protected and critical paths are still refused, and undo
+  works the same.
+- `score_weights` rebalances the health score. Keys are the category
+  keys (`disk-pressure`, `boot`, `failed-services`, `reclaimable-junk`,
+  `hygiene`, `package-freshness`); unknown keys are named in a warning
+  and ignored. Deductions are still capped per category and every point
+  still names its reason; only the category sizes change. `clinic
+  config` prints the scaled weights that scoring will use.
+- `protected_paths` and `[thresholds]` work as before.
+
+## Safety notes for the tools
+
+- Vitals, logs, and net never change the system. They read files and, for
+  logs, run `journalctl` or `dmesg` in read-only modes with bounded
+  output.
+- No network calls: no DNS lookups, no telemetry, no downloads.
+- Reads are bounded (file sizes, entry counts, process counts), so the
+  tools stay fast and behave in containers with restricted procfs.
+- `clinic config --init` writes only the config file, refuses to
+  overwrite an existing one, and says exactly what it did.

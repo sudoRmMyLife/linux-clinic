@@ -1,0 +1,538 @@
+//! Text rendering for the `vitals`, `logs`, `net`, and `config` commands.
+//!
+//! Each report explains itself first, then shows numbers. The wording
+//! rules match the rest of the clinic: plain language, specific numbers,
+//! no alarm for its own sake.
+
+use std::path::Path;
+
+use clinic_core::config::{legacy_config_path, primary_config_path};
+use clinic_core::logdigest::{priority_label, LogDigest};
+use clinic_core::net::NetReport;
+use clinic_core::sys;
+use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
+use clinic_core::{Config, ScoreCategory};
+
+pub fn render_vitals(report: &VitalsReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic vitals: how your machine is doing right now.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    if let Some(cpu) = &report.cpu {
+        let model = cpu.model.as_deref().unwrap_or("Processor");
+        out.push_str(&format!("Processor: {} ({} cores)\n", model, cpu.cores));
+        out.push_str(&format!(
+            "  Busy: {:.0}% (programs {:.0}%, system {:.0}%, waiting on storage {:.0}%), sampled over {}ms\n",
+            cpu.busy_percent, cpu.user_percent, cpu.system_percent, cpu.iowait_percent, cpu.sample_ms
+        ));
+    }
+    if let Some(load) = &report.load {
+        out.push_str(&format!(
+            "  Load: {:.2} / {:.2} / {:.2} (last 1, 5, 15 minutes), {} running of {} tasks\n",
+            load.one, load.five, load.fifteen, load.running, load.total_tasks
+        ));
+    }
+    if let Some(uptime) = report.uptime_seconds {
+        out.push_str(&format!("  Up: {}\n", human_uptime(uptime)));
+    }
+    if let Some(p) = &report.pressure {
+        let fmt = |v: Option<f64>| match v {
+            Some(v) => format!("{:.1}%", v),
+            None => "n/a".to_string(),
+        };
+        out.push_str(&format!(
+            "  Waiting time (last 10s): processor {}, memory {}, storage {}\n",
+            fmt(p.cpu_some_avg10),
+            fmt(p.memory_some_avg10),
+            fmt(p.io_some_avg10)
+        ));
+    }
+    if report.cpu.is_some() || report.load.is_some() {
+        out.push('\n');
+    }
+
+    if let Some(mem) = &report.memory {
+        out.push_str(&format!(
+            "Memory: {} available of {} ({:.0}%)\n",
+            sys::human_bytes(mem.available_bytes),
+            sys::human_bytes(mem.total_bytes),
+            mem.available_percent()
+        ));
+        out.push_str(&format!(
+            "  In use: {}, of which cache and buffers: {}\n",
+            sys::human_bytes(mem.used_bytes),
+            sys::human_bytes(mem.cached_bytes)
+        ));
+        if mem.swap_total_bytes > 0 {
+            out.push_str(&format!(
+                "  Swap: {} of {} used ({:.0}%)\n",
+                sys::human_bytes(mem.swap_used_bytes),
+                sys::human_bytes(mem.swap_total_bytes),
+                mem.swap_used_percent()
+            ));
+        } else {
+            out.push_str("  Swap: none configured\n");
+        }
+        out.push('\n');
+    }
+
+    if report.temperatures.is_empty() {
+        out.push_str("Temperatures: no readable sensors on this system.\n\n");
+    } else {
+        out.push_str("Temperatures:\n");
+        for t in &report.temperatures {
+            out.push_str(&format!("  {}: {:.0} C\n", t.label, t.celsius));
+        }
+        out.push('\n');
+    }
+
+    if !report.top_cpu.is_empty() {
+        out.push_str("Top processes by processor use (100% is one full core):\n");
+        out.push_str(&process_table(&report.top_cpu));
+        out.push('\n');
+    }
+    if !report.top_memory.is_empty() {
+        out.push_str("Top processes by memory use:\n");
+        out.push_str(&process_table(&report.top_memory));
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Vitals only reads system state; it changes nothing. For problems and safe fixes, run `clinic check`.\n");
+    out
+}
+
+fn process_table(processes: &[ProcessInfo]) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "  {:>7} {:>6} {:>6} {:>9} {:>7}  {}\n",
+        "PID", "CPU%", "Share", "Memory", "Threads", "Process"
+    ));
+    for p in processes {
+        out.push_str(&format!(
+            "  {:>7} {:>5.1}% {:>5.1}% {:>9} {:>7}  {} ({})\n",
+            p.pid,
+            p.cpu_percent,
+            p.cpu_share_percent,
+            sys::human_bytes(p.rss_bytes),
+            p.threads,
+            truncate(&p.command, 56),
+            state_label(&p.state)
+        ));
+    }
+    out
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max.saturating_sub(3)).collect();
+        format!("{}...", cut)
+    }
+}
+
+pub fn render_logs(digest: &LogDigest) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic logs: recent system errors, grouped so repeats count once.\n");
+    out.push_str(&format!(
+        "Source: {} ({}) | Window: {} | {}\n\n",
+        digest.source.label(),
+        digest.source_detail,
+        digest.window,
+        digest.generated_at
+    ));
+
+    if digest.groups.is_empty() {
+        out.push_str("No error groups to show.\n\n");
+    } else {
+        out.push_str(&format!(
+            "Found {} error entries in {} distinct issue(s):\n\n",
+            digest.total_errors,
+            digest.groups.len() + digest.hidden_groups
+        ));
+        for g in &digest.groups {
+            out.push_str(&format!(
+                "[{}] {}: {} (x{})\n",
+                priority_label(g.worst_priority),
+                g.unit,
+                g.signature,
+                g.count
+            ));
+            out.push_str(&format!(
+                "  first {} | last {}\n",
+                g.first_seen, g.last_seen
+            ));
+            out.push_str(&format!("  sample: {}\n", g.sample));
+            out.push_str(&format!("  hint: {}\n", g.hint));
+            if let Some(cmd) = &g.suggested_command {
+                out.push_str(&format!("  try: {}\n", cmd));
+            }
+            out.push('\n');
+        }
+    }
+
+    if !digest.notes.is_empty() {
+        out.push_str("Notes:\n");
+        for n in &digest.notes {
+            out.push_str(&format!("  - {}\n", n));
+        }
+        out.push('\n');
+    }
+
+    if !digest.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &digest.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Suggested commands are printed for you to run; the clinic never runs them. Narrow the view with --unit <name> or widen it with --since.\n");
+    out
+}
+
+pub fn render_net(report: &NetReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic net: what is listening, what is connected, and whether that looks expected.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Listening ports ({}):\n", report.listeners.len()));
+    if report.listeners.is_empty() {
+        out.push_str("  None. Nothing is accepting incoming connections.\n");
+    }
+    for l in &report.listeners {
+        let service = l.service.as_deref().unwrap_or("unrecognized service");
+        let process = match &l.process {
+            Some(p) => format!(", {} (pid {})", p.name, p.pid),
+            None => ", owner not named".to_string(),
+        };
+        out.push_str(&format!(
+            "  {} {}:{} {}, {} [{}]\n",
+            l.proto.label(),
+            l.address,
+            l.port,
+            service,
+            process.trim_start_matches(", "),
+            l.verdict
+        ));
+        out.push_str(&format!("      {}: {}\n", l.scope.label(), l.explanation));
+    }
+    out.push('\n');
+
+    out.push_str(&format!(
+        "Active connections ({}):\n",
+        report.connections.len() + report.hidden_connections
+    ));
+    if report.connections.is_empty() {
+        out.push_str("  None right now.\n");
+    }
+    for c in &report.connections {
+        let process = match &c.process {
+            Some(p) => format!("{} (pid {})", p.name, p.pid),
+            None => "owner not named".to_string(),
+        };
+        out.push_str(&format!(
+            "  {} {} -> {} ({}) {}, {}\n",
+            c.proto.label(),
+            c.local,
+            c.remote,
+            c.remote_kind,
+            c.state,
+            process
+        ));
+    }
+    if report.hidden_connections > 0 {
+        out.push_str(&format!(
+            "  ... and {} more. Raise --limit to see them.\n",
+            report.hidden_connections
+        ));
+    }
+    out.push('\n');
+
+    if !report.other_states.is_empty() {
+        out.push_str("Other connection states:\n");
+        for s in &report.other_states {
+            out.push_str(&format!("  {} x{}: {}\n", s.state, s.count, s.explanation));
+        }
+        out.push('\n');
+    }
+
+    if !report.interfaces.is_empty() {
+        out.push_str("Interfaces (traffic since boot):\n");
+        for i in &report.interfaces {
+            out.push_str(&format!(
+                "  {}: received {}, sent {}\n",
+                i.name,
+                sys::human_bytes(i.received_bytes),
+                sys::human_bytes(i.sent_bytes)
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.notes.is_empty() {
+        out.push_str("Notes:\n");
+        for n in &report.notes {
+            out.push_str(&format!("  - {}\n", n));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str(
+        "Net only reads the kernel's socket tables; it sends no traffic and changes nothing.\n",
+    );
+    out
+}
+
+pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic configuration\n\n");
+
+    if let Some(path) = override_path {
+        out.push_str(&format!(
+            "Config file (from --config): {} ({})\n",
+            path.display(),
+            if path.exists() { "present" } else { "missing" }
+        ));
+    } else {
+        let primary = primary_config_path();
+        let legacy = legacy_config_path();
+        out.push_str(&format!(
+            "Primary file: {} ({})\n",
+            primary.display(),
+            if primary.exists() {
+                "present"
+            } else {
+                "not created yet"
+            }
+        ));
+        out.push_str(&format!(
+            "Legacy file: {} ({})\n",
+            legacy.display(),
+            if legacy.exists() {
+                "present, still read and layered under the primary file"
+            } else {
+                "absent"
+            }
+        ));
+    }
+
+    if !config.load_warnings.is_empty() {
+        out.push_str("Warnings:\n");
+        for w in &config.load_warnings {
+            out.push_str(&format!("  - {}\n", w));
+        }
+    }
+    if config.loaded_from.is_empty() {
+        out.push_str("Loaded: built-in defaults (no config file found)\n");
+    } else {
+        let list: Vec<String> = config
+            .loaded_from
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        out.push_str(&format!("Loaded: {}\n", list.join(", ")));
+    }
+    out.push('\n');
+
+    out.push_str("Effective settings:\n");
+    if config.ignored_checks.is_empty() {
+        out.push_str("  Ignored checks: none\n");
+    } else {
+        out.push_str(&format!(
+            "  Ignored checks: {}\n",
+            config.ignored_checks.join(", ")
+        ));
+    }
+    if config.protected_paths.is_empty() {
+        out.push_str("  Protected paths: none\n");
+    } else {
+        let list: Vec<String> = config
+            .protected_paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        out.push_str(&format!("  Protected paths: {}\n", list.join(", ")));
+    }
+    out.push_str(&format!(
+        "  Trash directory: {} ({})\n",
+        config.trash_dir().display(),
+        if config.trash_dir.is_some() {
+            "configured"
+        } else {
+            "default"
+        }
+    ));
+
+    out.push_str(&format!(
+        "  Score weights ({}):\n",
+        if config.weights_custom() {
+            "custom, scaled to add up to 100"
+        } else {
+            "defaults"
+        }
+    ));
+    for cat in ScoreCategory::all() {
+        out.push_str(&format!(
+            "    {:<20} {:.1}\n",
+            cat.label(),
+            config.effective_weight(cat)
+        ));
+    }
+
+    let t = &config.thresholds;
+    out.push_str("  Thresholds:\n");
+    out.push_str(&format!("    journal cap: {} MiB\n", t.journal_cap_mb));
+    out.push_str(&format!(
+        "    journal report floor: {}\n",
+        sys::human_bytes(t.journal_min_report_bytes)
+    ));
+    out.push_str(&format!(
+        "    dev artifact age: {} days\n",
+        t.artifact_age_days
+    ));
+    out.push_str(&format!(
+        "    giant file: {} untouched for {} days\n",
+        sys::human_bytes(t.giant_file_bytes),
+        t.giant_age_days
+    ));
+    out.push_str(&format!("    trash age: {} days\n", t.trash_age_days));
+    out.push_str(&format!(
+        "    cache hog floor: {}\n",
+        sys::human_bytes(t.cache_hog_min_bytes)
+    ));
+    out.push('\n');
+
+    out.push_str("Create a starter file with every option explained: clinic config --init\n");
+    out.push_str("Check ids for ignored_checks are listed in CHECKS.md.\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clinic_core::logdigest::{build_digest, LogEntry, LogSource};
+    use clinic_core::net::{collect_from as net_collect_from, NetOptions};
+    use clinic_core::vitals::{collect_from as vitals_collect_from, VitalsOptions};
+
+    #[test]
+    fn vitals_render_shows_verdict_and_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("42")).unwrap();
+        std::fs::write(
+            proc_root.join("stat"),
+            "cpu  1000 20 500 8000 100 0 50 0 0 0\ncpu0 500 10 250 4000 50 0 25 0 0 0\ncpu1 500 10 250 4000 50 0 25 0 0 0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proc_root.join("meminfo"),
+            "MemTotal: 16384000 kB\nMemAvailable: 8192000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+        )
+        .unwrap();
+        std::fs::write(proc_root.join("loadavg"), "0.50 0.40 0.30 1/100 999\n").unwrap();
+        std::fs::write(proc_root.join("uptime"), "7200.0 10000.0\n").unwrap();
+        std::fs::write(
+            proc_root.join("42").join("stat"),
+            "42 (fixture) S 1 42 42 0 -1 0 10 0 0 0 100 50 0 0 20 0 3 0 100 1000000 1000",
+        )
+        .unwrap();
+        std::fs::write(proc_root.join("42").join("status"), "VmRSS: 51200 kB\n").unwrap();
+        std::fs::write(proc_root.join("42").join("cmdline"), "fixture\0--serve\0").unwrap();
+
+        let report = vitals_collect_from(
+            &proc_root,
+            &dir.path().join("sys"),
+            &VitalsOptions {
+                top: 5,
+                sample_ms: 0,
+            },
+        );
+        let text = render_vitals(&report);
+        assert!(text.contains("Overall: Comfortable"));
+        assert!(text.contains("Top processes by processor use"));
+        assert!(text.contains("fixture --serve"));
+        assert!(text.contains("Memory:"));
+        assert!(text.contains("no readable sensors"));
+    }
+
+    #[test]
+    fn logs_render_shows_groups_hints_and_commands() {
+        let entries = vec![
+            LogEntry {
+                timestamp_unix: Some(1000),
+                timestamp_text: "t1".into(),
+                unit: "app.service".into(),
+                priority: 3,
+                message: "write failed: No space left on device".into(),
+            },
+            LogEntry {
+                timestamp_unix: Some(2000),
+                timestamp_text: "t2".into(),
+                unit: "app.service".into(),
+                priority: 3,
+                message: "write failed: No space left on device".into(),
+            },
+        ];
+        let digest = build_digest(entries, LogSource::Journal, "test".into(), "w".into(), 12);
+        let text = render_logs(&digest);
+        assert!(text.contains("(x2)"));
+        assert!(text.contains("hint:"));
+        assert!(text.contains("try: clinic check"));
+        assert!(text.contains("never runs them"));
+    }
+
+    #[test]
+    fn net_render_shows_verdicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        std::fs::write(
+            proc_root.join("net").join("tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:18EB 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 44444 1 0000000000000000 100 0 0 10 0\n",
+        )
+        .unwrap();
+        let report = net_collect_from(&proc_root, &NetOptions::default());
+        let text = render_net(&report);
+        assert!(text.contains("6379"));
+        assert!(text.contains("worth a look"));
+        assert!(text.contains("No network traffic was sent"));
+    }
+
+    #[test]
+    fn config_render_shows_weights_and_trash() {
+        let config = Config::from_toml(
+            "ignored_checks = [\"ports\"]\ntrash_dir = \"~/my-trash\"\n[score_weights]\ndisk-pressure = 50\n",
+        )
+        .unwrap();
+        let text = render_config(&config, None);
+        assert!(text.contains("Ignored checks: ports"));
+        assert!(text.contains("my-trash"));
+        assert!(text.contains("Disk pressure"));
+        assert!(text.contains("custom"));
+        assert!(text.contains("clinic config --init"));
+    }
+}

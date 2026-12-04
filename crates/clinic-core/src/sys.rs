@@ -6,35 +6,129 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A home directory is only safe to scan when it is an absolute path
+/// that is not the filesystem root. Relative or root values would send
+/// checks wandering the whole system or the current directory.
+fn safe_home_candidate(path: &Path) -> bool {
+    path.is_absolute() && path != Path::new("/")
+}
+
+/// The current user's home when it can be trusted for scanning.
+/// Accepts HOME only when it is absolute and not "/"; otherwise falls
+/// back to the passwd entry for this uid. None when neither yields a
+/// safe home: callers that scan or fix should refuse to run.
+pub fn home_dir_checked() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME") {
+        let path = PathBuf::from(home);
+        if safe_home_candidate(&path) {
+            return Some(path);
+        }
+    }
+    passwd_home().filter(|p| safe_home_candidate(p))
+}
+
 pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    home_dir_checked().unwrap_or_else(|| PathBuf::from("/nonexistent"))
+}
+
+/// Resolve the current user's home from /etc/passwd when HOME is unset.
+/// This keeps checks away from scanning "/" in odd service environments.
+fn passwd_home() -> Option<PathBuf> {
+    let uid = current_uid()?;
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    for line in passwd.lines() {
+        let mut fields = line.split(':');
+        let _name = fields.next()?;
+        let _password = fields.next()?;
+        let line_uid: u32 = fields.next()?.parse().ok()?;
+        if line_uid == uid {
+            let _gid = fields.next()?;
+            let _gecos = fields.next()?;
+            let home = fields.next()?;
+            if !home.is_empty() {
+                return Some(PathBuf::from(home));
+            }
+        }
+    }
+    None
+}
+
+fn current_uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            return rest.split_whitespace().next()?.parse().ok();
+        }
+    }
+    None
+}
+
+/// Strip control characters from untrusted text headed for a
+/// terminal (log lines, unit descriptions), so crafted output cannot
+/// inject escape sequences into the report.
+pub fn sanitize_display(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// XDG data dir (~/.local/share) honoring XDG_DATA_HOME.
 pub fn data_dir() -> PathBuf {
-    if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
-        if !x.is_empty() {
-            return PathBuf::from(x);
-        }
-    }
-    home_dir().join(".local").join("share")
+    xdg_dir("XDG_DATA_HOME").unwrap_or_else(|| home_dir().join(".local").join("share"))
 }
 
 /// XDG config dir (~/.config) honoring XDG_CONFIG_HOME.
 pub fn config_dir() -> PathBuf {
-    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
-        if !x.is_empty() {
-            return PathBuf::from(x);
-        }
+    xdg_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home_dir().join(".config"))
+}
+
+fn xdg_dir(name: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(name)?;
+    if value.is_empty() {
+        return None;
     }
-    home_dir().join(".config")
+    let path = PathBuf::from(value);
+    // The XDG spec says relative paths should be ignored.
+    path.is_absolute().then_some(path)
 }
 
 /// Freedesktop trash directory.
 pub fn trash_dir() -> PathBuf {
     data_dir().join("Trash")
+}
+
+/// Read at most `max_bytes` from the start of a file, as lossy UTF-8.
+/// Returns None when the file cannot be opened. Used for /proc and /sys
+/// reads so a surprising file can never make the clinic allocate without
+/// bound.
+pub fn read_capped(path: &Path, max_bytes: u64) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(max_bytes).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Read at most `max_bytes` from the end of a file, as lossy UTF-8. The
+/// first partial line is dropped when the file was truncated, so callers
+/// only see whole lines. Used for log files, which can be large.
+pub fn read_tail_capped(path: &Path, max_bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    if start > 0 {
+        match text.find('\n') {
+            Some(i) => Some(text[i + 1..].to_string()),
+            None => Some(String::new()),
+        }
+    } else {
+        Some(text)
+    }
 }
 
 /// Clinic's own data directory (undo log, snapshots).
@@ -58,23 +152,87 @@ pub struct CmdOutput {
 }
 
 /// Run a command and capture output. Returns None if it cannot be spawned
-/// (missing binary etc.) so checks can degrade gracefully.
+/// (missing binary etc.) or if it runs past the timeout, so checks can
+/// degrade gracefully instead of hanging a checkup.
 pub fn run_capture(program: &str, args: &[&str]) -> Option<CmdOutput> {
-    let out = Command::new(program).args(args).output().ok()?;
-    Some(CmdOutput {
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        success: out.status.success(),
-    })
+    run_capture_timeout(program, args, std::time::Duration::from_secs(10))
+}
+
+pub fn run_capture_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Option<CmdOutput> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    // Output is forced to the C locale: parsers match English tool
+    // output, and a localized apt or journalctl must not change what
+    // gets parsed.
+    let mut child = Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout_thread = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            text
+        })
+    });
+    let stderr_thread = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            text
+        })
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().ok()? {
+            Some(status) => {
+                let stdout = stdout_thread
+                    .and_then(|t| t.join().ok())
+                    .unwrap_or_default();
+                let stderr = stderr_thread
+                    .and_then(|t| t.join().ok())
+                    .unwrap_or_default();
+                return Some(CmdOutput {
+                    stdout,
+                    stderr,
+                    success: status.success(),
+                });
+            }
+            None => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 /// True if `program` exists on PATH.
 pub fn which(program: &str) -> bool {
+    fn executable(p: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p)
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
     if program.contains('/') {
-        return Path::new(program).exists();
+        return executable(Path::new(program));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    std::env::split_paths(&path).any(|dir| executable(&dir.join(program)))
 }
 
 /// Recursive size of a file or directory. Does not follow symlinks.
@@ -217,7 +375,7 @@ pub fn human_bytes(bytes: u64) -> String {
 
 /// Human-readable seconds, e.g. "6.1s" or "2m 05s".
 pub fn human_seconds(s: f64) -> String {
-    let s = if s == 0.0 { 0.0 } else { s }; // normalize -0.0
+    let s = if s.is_finite() && s > 0.0 { s } else { 0.0 };
     if s < 60.0 {
         format!("{:.1}s", s)
     } else {
@@ -225,6 +383,41 @@ pub fn human_seconds(s: f64) -> String {
         let rem = s - (m as f64) * 60.0;
         format!("{}m {:02.0}s", m, rem)
     }
+}
+
+/// Numeric-aware version comparison, so 6.10 sorts after 6.9.
+pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    version_key(a).cmp(&version_key(b))
+}
+
+fn version_key(version: &str) -> Vec<(u8, u64, String)> {
+    let mut key = Vec::new();
+    let mut num = String::new();
+    let mut text = String::new();
+    let flush = |num: &mut String, text: &mut String, key: &mut Vec<(u8, u64, String)>| {
+        if !num.is_empty() {
+            key.push((0, num.parse().unwrap_or(0), String::new()));
+            num.clear();
+        }
+        if !text.is_empty() {
+            key.push((1, 0, std::mem::take(text)));
+        }
+    };
+    for c in version.chars() {
+        if c.is_ascii_digit() {
+            if !text.is_empty() {
+                flush(&mut num, &mut text, &mut key);
+            }
+            num.push(c);
+        } else {
+            if !num.is_empty() {
+                flush(&mut num, &mut text, &mut key);
+            }
+            text.push(c);
+        }
+    }
+    flush(&mut num, &mut text, &mut key);
+    key
 }
 
 /// Parse a size string like "4.2G", "500M", "1.5GiB", "1234567" into bytes.
@@ -269,6 +462,11 @@ pub fn format_date(unix: u64) -> String {
 pub fn format_datetime(unix: u64) -> String {
     let (y, m, d, hh, mm, ss) = civil_from_unix(unix);
     format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", y, m, d, hh, mm, ss)
+}
+
+/// Format a unix timestamp as RFC 3339 UTC (with the Z), for reports.
+pub fn format_datetime_z(unix: u64) -> String {
+    format!("{}Z", format_datetime(unix))
 }
 
 /// Civil date conversion (Howard Hinnant's algorithm).
@@ -324,6 +522,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn home_candidates_must_be_absolute() {
+        assert!(safe_home_candidate(Path::new("/home/me")));
+        assert!(!safe_home_candidate(Path::new("/")));
+        assert!(!safe_home_candidate(Path::new("relative/home")));
+        assert!(!safe_home_candidate(Path::new("")));
+    }
+
+    #[test]
     fn human_bytes_formats() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(512), "512 B");
@@ -368,5 +574,26 @@ mod tests {
         std::fs::create_dir(tmp.path().join("sub")).unwrap();
         std::fs::write(tmp.path().join("sub/b.txt"), vec![0u8; 50]).unwrap();
         assert_eq!(dir_size(tmp.path()), 150);
+    }
+
+    #[test]
+    fn read_capped_limits_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("big.txt");
+        std::fs::write(&path, "x".repeat(1000)).unwrap();
+        let got = read_capped(&path, 10).unwrap();
+        assert_eq!(got.len(), 10);
+        assert!(read_capped(&tmp.path().join("missing"), 10).is_none());
+    }
+
+    #[test]
+    fn read_tail_capped_keeps_whole_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("log.txt");
+        std::fs::write(&path, "first line\nsecond line\nthird line\n").unwrap();
+        let got = read_tail_capped(&path, 20).unwrap();
+        assert_eq!(got, "third line\n");
+        let whole = read_tail_capped(&path, 10_000).unwrap();
+        assert!(whole.starts_with("first line"));
     }
 }

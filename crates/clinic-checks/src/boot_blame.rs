@@ -104,35 +104,52 @@ impl Check for BootBlameCheck {
 
         // Verdict findings for known units.
         for (unit, secs) in &blame {
-            if *secs < 0.5 {
+            if *secs < 1.0 {
                 continue;
             }
             if let Some(v) = KNOWLEDGE_BASE.iter().find(|v| v.unit == unit) {
                 let points = (*secs * 0.4).clamp(0.5, 5.0) as f32;
-                findings.push(
-                    Finding::new(
-                        format!("boot-blame-{}", unit),
-                        self.id(),
-                        Family::Boot,
-                        format!("{} adds {} to boot", unit, sys::human_seconds(*secs)),
-                        format!(
-                            "{} is {}. It is safe to disable if {}. Disabling is fully \
-                             reversible: `clinic undo` re-enables it.",
-                            unit, v.what, v.safe_if
-                        ),
-                        if *secs >= 5.0 {
-                            Severity::Medium
-                        } else {
-                            Severity::Low
-                        },
-                    )
-                    .with_impact(Impact::seconds(*secs))
-                    .with_deduction(Deduction::new(
-                        ScoreCategory::Boot,
-                        points,
-                        format!("{} adds {} to boot", unit, sys::human_seconds(*secs)),
-                    ))
-                    .with_fix(FixPlan::new(
+                // Only enabled units can be disabled. Static and
+                // socket-activated units make `systemctl disable` fail
+                // (and the promised undo with it), so they get the
+                // diagnosis without a fix that cannot work.
+                let state = unit_enablement(unit);
+                let mut finding = Finding::new(
+                    format!("boot-blame-{}", unit),
+                    self.id(),
+                    Family::Boot,
+                    format!("{} adds {} to boot", unit, sys::human_seconds(*secs)),
+                    format!(
+                        "{} is {}. It is safe to disable if {}.{}",
+                        unit,
+                        v.what,
+                        v.safe_if,
+                        match state.as_str() {
+                            "enabled" => {
+                                " Disabling is fully reversible: `clinic undo` re-enables it."
+                            }
+                            "static" => {
+                                " This unit is static (started by other units, not enabled directly), so the clinic offers no disable fix for it."
+                            }
+                            _ => {
+                                " This unit is not currently enabled, so there is no disable fix to offer."
+                            }
+                        }
+                    ),
+                    if *secs >= 5.0 {
+                        Severity::Medium
+                    } else {
+                        Severity::Low
+                    },
+                )
+                .with_impact(Impact::seconds(*secs))
+                .with_deduction(Deduction::new(
+                    ScoreCategory::Boot,
+                    points,
+                    format!("{} adds {} to boot", unit, sys::human_seconds(*secs)),
+                ));
+                if state == "enabled" {
+                    finding = finding.with_fix(FixPlan::new(
                         format!("Disable {}", unit),
                         Safety::Confirm,
                         vec![FixStep::Command {
@@ -148,8 +165,9 @@ impl Check for BootBlameCheck {
                                 undo: None,
                             })),
                         }],
-                    )),
-                );
+                    ));
+                }
+                findings.push(finding);
             }
         }
 
@@ -196,6 +214,14 @@ impl Check for BootBlameCheck {
     }
 }
 
+/// `systemctl is-enabled` state: enabled, disabled, static, masked...
+fn unit_enablement(unit: &str) -> String {
+    match sys::run_capture("systemctl", &["is-enabled", unit]) {
+        Some(out) => out.stdout.trim().to_string(),
+        None => String::new(),
+    }
+}
+
 fn boot_total_seconds() -> Option<f64> {
     let out = sys::run_capture("systemd-analyze", &["time"])?;
     if !out.success {
@@ -234,7 +260,7 @@ fn parse_blame(stdout: &str) -> Vec<(String, f64)> {
     out
 }
 
-/// Parse systemd durations: "6.123s", "1min 2.345s", "500ms", "2min".
+/// Parse systemd durations: "6.123s", "1min 2.345s", "500ms", "1h 2min".
 fn parse_duration(s: &str) -> Option<f64> {
     let mut total = 0.0f64;
     let mut any = false;
@@ -245,6 +271,8 @@ fn parse_duration(s: &str) -> Option<f64> {
             (v, 0.001)
         } else if let Some(v) = part.strip_suffix("us") {
             (v, 0.000_001)
+        } else if let Some(v) = part.strip_suffix('h') {
+            (v, 3600.0)
         } else {
             (part.strip_suffix('s')?, 1.0)
         };
@@ -276,5 +304,6 @@ mod tests {
     fn parses_boot_time() {
         let s = "Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\n";
         assert!((parse_boot_time(s).unwrap() - 24.513).abs() < 0.001);
+        assert!((parse_duration("1h 2min 3s").unwrap() - 3723.0).abs() < 0.001);
     }
 }

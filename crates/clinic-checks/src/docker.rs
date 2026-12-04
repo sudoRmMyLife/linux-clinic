@@ -139,6 +139,9 @@ fn parse_system_df(stdout: &str) -> DockerDf {
 }
 
 /// The RECLAIMABLE column value, e.g. "12.34GB" from "12.34GB (56%)".
+/// The RECLAIMABLE column value, e.g. "12.34GB" from "12.34GB (56%)".
+/// Docker prints decimal SI units (1 GB = 10^9 bytes), unlike the
+/// binary units used elsewhere, so parse them decimally.
 fn extract_reclaimable(line: &str) -> Option<u64> {
     let mut found: Option<u64> = None;
     for tok in line.split_whitespace() {
@@ -146,11 +149,36 @@ fn extract_reclaimable(line: &str) -> Option<u64> {
         if clean.ends_with('%') {
             continue;
         }
-        if let Some(s) = sys::parse_size(clean) {
+        if let Some(s) = parse_docker_size(clean) {
             found = Some(s);
         }
     }
     found
+}
+
+fn parse_docker_size(s: &str) -> Option<u64> {
+    let mut num_end = 0;
+    for (i, c) in s.char_indices() {
+        if c.is_ascii_digit() || c == '.' {
+            num_end = i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if num_end == 0 {
+        return None;
+    }
+    let num: f64 = s[..num_end].parse().ok()?;
+    let mult: f64 = match s[num_end..].trim().to_uppercase().as_str() {
+        "" | "B" => 1.0,
+        "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        "PB" => 1e15,
+        _ => return None,
+    };
+    Some((num * mult) as u64)
 }
 
 #[cfg(test)]
@@ -166,8 +194,9 @@ Build Cache     120       0         5.10GB    5.10GB (100%)\n";
     #[test]
     fn parses_system_df() {
         let df = parse_system_df(SAMPLE);
-        assert!(df.images_reclaimable > 6_000_000_000);
-        assert!(df.volumes_reclaimable > 4_000_000_000);
-        assert!(df.build_cache_reclaimable > 5_000_000_000);
+        // Docker units are decimal: 6.13GB is 6.13e9, not 6.13 GiB.
+        assert_eq!(df.images_reclaimable, 6_130_000_000);
+        assert_eq!(df.volumes_reclaimable, 4_200_000_000);
+        assert_eq!(df.build_cache_reclaimable, 5_100_000_000);
     }
 }

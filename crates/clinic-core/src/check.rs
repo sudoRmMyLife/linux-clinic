@@ -79,6 +79,9 @@ pub struct SkippedCheck {
 /// The full checkup report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
+    /// JSON schema version for scripts and CI.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub generated_at_unix: u64,
     pub generated_at: String,
     pub distro: DistroInfo,
@@ -102,8 +105,19 @@ impl Report {
         self.findings.iter().find(|f| f.id == id)
     }
 
-    /// Total reclaimable bytes across findings.
+    /// Bytes that an offered fix can reclaim. Report-only findings are
+    /// excluded so the headline number never promises space no treatment
+    /// can free.
     pub fn reclaimable_bytes(&self) -> u64 {
+        self.findings
+            .iter()
+            .filter(|f| f.fix.is_some())
+            .filter_map(|f| f.impact.bytes)
+            .sum()
+    }
+
+    /// Bytes mentioned by findings, including report-only observations.
+    pub fn flagged_bytes(&self) -> u64 {
         self.findings.iter().filter_map(|f| f.impact.bytes).sum()
     }
 
@@ -119,15 +133,36 @@ pub fn run_checks(checks: &[Box<dyn Check>], ctx: &CheckContext) -> Report {
     let mut findings: Vec<Finding> = Vec::new();
     let mut skipped: Vec<SkippedCheck> = Vec::new();
 
-    for check in checks {
-        if ctx.config.is_ignored(check.id()) {
-            skipped.push(SkippedCheck {
-                check_id: check.id().to_string(),
-                reason: "ignored in config".to_string(),
-            });
-            continue;
-        }
-        let outcome = check.run(ctx);
+    let outcomes: Vec<CheckOutcome> = std::thread::scope(|scope| {
+        let handles: Vec<_> = checks
+            .iter()
+            .map(|check| {
+                scope.spawn(move || {
+                    if ctx.config.is_ignored(check.id()) {
+                        return CheckOutcome::skipped("ignored in config");
+                    }
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check.run(ctx)))
+                        .unwrap_or_else(|_| {
+                            CheckOutcome::skipped(
+                                "check stopped unexpectedly; the rest of the checkup continued",
+                            )
+                        })
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().unwrap_or_else(|_| {
+                    CheckOutcome::skipped(
+                        "check stopped unexpectedly; the rest of the checkup continued",
+                    )
+                })
+            })
+            .collect()
+    });
+
+    for (check, outcome) in checks.iter().zip(outcomes) {
         if let Some(reason) = outcome.skipped {
             skipped.push(SkippedCheck {
                 check_id: check.id().to_string(),
@@ -136,6 +171,22 @@ pub fn run_checks(checks: &[Box<dyn Check>], ctx: &CheckContext) -> Report {
         }
         findings.extend(outcome.findings);
     }
+
+    // A fix whose paths are not valid UTF-8 cannot be recorded in the
+    // undo log or the JSON report. Drop the fix, keep the finding, and
+    // say why in plain words.
+    for finding in &mut findings {
+        if let Some(plan) = &finding.fix {
+            if !plan.paths_are_utf8() {
+                finding.fix = None;
+                finding.explanation.push_str(
+                    " No automatic fix is offered here because a path involved is not valid UTF-8, so the clinic could not record the fix safely for undo. The path can still be handled by hand.",
+                );
+            }
+        }
+    }
+
+    dedup_finding_ids(&mut findings);
 
     findings.sort_by(|a, b| {
         b.severity
@@ -155,14 +206,112 @@ pub fn run_checks(checks: &[Box<dyn Check>], ctx: &CheckContext) -> Report {
             })
     });
 
-    let score = ScoreReport::compute(&findings);
+    let score = ScoreReport::compute_with_weights(&findings, &|c| ctx.config.weight_for(c));
     Report {
+        schema_version: default_schema_version(),
         generated_at_unix: ctx.now_unix,
-        generated_at: sys::format_datetime(ctx.now_unix),
+        generated_at: sys::format_datetime_z(ctx.now_unix),
         distro: ctx.distro.clone(),
         score,
         findings,
         skipped,
         changes: Vec::new(),
+    }
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+/// Finding ids are lookup keys for `clinic fix <id>` and must be unique.
+/// Checks can collide (the same port on IPv4 and IPv6, slug truncation),
+/// so later duplicates get a numeric suffix.
+fn dedup_finding_ids(findings: &mut [Finding]) {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for f in findings.iter_mut() {
+        let count = seen.entry(f.id.clone()).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            f.id = format!("{}-{}", f.id, count);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::finding::{Family, Impact, Severity};
+    use crate::fix::{FixPlan, Safety};
+
+    struct PanicCheck;
+
+    impl Check for PanicCheck {
+        fn id(&self) -> &'static str {
+            "panic-check"
+        }
+
+        fn family(&self) -> Family {
+            Family::Disk
+        }
+
+        fn run(&self, _ctx: &CheckContext) -> CheckOutcome {
+            panic!("test panic");
+        }
+    }
+
+    #[test]
+    fn duplicate_finding_ids_get_suffixes() {
+        let mk = |id: &str| {
+            Finding::new(
+                id.to_string(),
+                "test",
+                Family::Hygiene,
+                "t".to_string(),
+                "e".to_string(),
+                Severity::Info,
+            )
+        };
+        let mut findings = vec![mk("risky-port-6379"), mk("risky-port-6379"), mk("other")];
+        dedup_finding_ids(&mut findings);
+        assert_eq!(findings[0].id, "risky-port-6379");
+        assert_eq!(findings[1].id, "risky-port-6379-2");
+        assert_eq!(findings[2].id, "other");
+    }
+
+    #[test]
+    fn panicking_check_is_skipped() {
+        let ctx = CheckContext {
+            home: PathBuf::from("/tmp"),
+            config: Config::default(),
+            distro: DistroInfo::detect(),
+            now_unix: 1_700_000_000,
+        };
+        let checks: Vec<Box<dyn Check>> = vec![Box::new(PanicCheck)];
+        let report = run_checks(&checks, &ctx);
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(report.skipped[0].check_id, "panic-check");
+    }
+
+    #[test]
+    fn reclaimable_counts_only_fixable_findings() {
+        let report = Report {
+            schema_version: 1,
+            generated_at_unix: 0,
+            generated_at: String::new(),
+            distro: DistroInfo::detect(),
+            score: ScoreReport::compute(&[]),
+            findings: vec![
+                Finding::new("report-only", "x", Family::Disk, "t", "e", Severity::Low)
+                    .with_impact(Impact::bytes(100)),
+                Finding::new("fixable", "x", Family::Disk, "t", "e", Severity::Low)
+                    .with_impact(Impact::bytes(40))
+                    .with_fix(FixPlan::new("Fix", Safety::Safe, vec![])),
+            ],
+            skipped: vec![],
+            changes: vec![],
+        };
+        assert_eq!(report.reclaimable_bytes(), 40);
+        assert_eq!(report.flagged_bytes(), 140);
     }
 }

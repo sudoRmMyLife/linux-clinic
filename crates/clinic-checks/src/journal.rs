@@ -29,8 +29,24 @@ impl Check for JournalCheck {
             return CheckOutcome::clean();
         }
         let cap_bytes = t.journal_cap_mb * 1024 * 1024;
-        let gb = size as f64 / (1024.0 * 1024.0 * 1024.0);
-        let points = (gb * 1.5).clamp(1.0, 6.0) as f32;
+        if size <= cap_bytes {
+            // Under the cap the journal is healthy. Say so plainly, with
+            // no deduction and no fix: nothing needs doing.
+            return CheckOutcome::findings(vec![Finding::new(
+                "journal-size",
+                self.id(),
+                Family::Disk,
+                format!("System journal is {}", sys::human_bytes(size)),
+                format!(
+                    "systemd keeps logs of everything your system does. Yours is {}, within the {} cap, so it needs no treatment. The cap can be changed in the config file.",
+                    sys::human_bytes(size),
+                    sys::human_bytes(cap_bytes)
+                ),
+                Severity::Info,
+            )]);
+        }
+        let excess_gb = size.saturating_sub(cap_bytes) as f64 / (1024.0 * 1024.0 * 1024.0);
+        let points = (1.0 + excess_gb * 1.5).clamp(1.0, 6.0) as f32;
 
         let mut finding = Finding::new(
             "journal-size",
@@ -38,9 +54,10 @@ impl Check for JournalCheck {
             Family::Disk,
             format!("System journal is {}", sys::human_bytes(size)),
             format!(
-                "systemd keeps logs of everything your system does. Yours has grown to {}. \
+                "systemd keeps logs of everything your system does. Yours has grown to {}, past the {} cap. \
                  Old logs are rarely useful; vacuuming to {} keeps recent history and frees the rest.",
                 sys::human_bytes(size),
+                sys::human_bytes(cap_bytes),
                 sys::human_bytes(cap_bytes)
             ),
             if size > 2 * 1024 * 1024 * 1024 {
@@ -60,10 +77,10 @@ impl Check for JournalCheck {
             ),
         ));
 
-        if size > cap_bytes {
-            finding = finding.with_fix(FixPlan::new(
+        finding = finding.with_fix(
+            FixPlan::new(
                 format!("Vacuum journal to {}", sys::human_bytes(cap_bytes)),
-                Safety::Safe,
+                Safety::Confirm,
                 vec![FixStep::Command {
                     program: "journalctl".into(),
                     args: vec![format!("--vacuum-size={}M", t.journal_cap_mb)],
@@ -71,8 +88,9 @@ impl Check for JournalCheck {
                     description: "Delete archived journal entries beyond the cap".into(),
                     undo: None,
                 }],
-            ));
-        }
+            )
+            .with_warning("Vacuuming deletes archived logs permanently. Recent logs are kept."),
+        );
         CheckOutcome::findings(vec![finding])
     }
 }

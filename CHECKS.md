@@ -74,8 +74,8 @@ Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates
 - **Read-only.** Never write, delete, or execute state-changing commands in a check. Describe the treatment as a `FixPlan`; the executor applies it.
 - **Degrade gracefully.** `sys::run_capture` returns `None` when a binary is missing. Turn that into `CheckOutcome::skipped("reason")`. Containers, non-systemd inits, and odd distros are normal.
 - **Plain language.** "Your printer service adds 6s to boot and you have no printer", not "cups.service: 6.123s". Every finding answers: what, why it matters, what happens if I fix it.
-- **Honest deductions.** Points deducted must carry a reason string a user can verify. Scale points with impact and cap them sensibly (a single finding rarely deserves more than 5–6 points; categories cap automatically).
-- **Fix safety.** `Safety::Safe` = reversible and low-risk (trash moves, cache cleans, chmod). `Safety::Confirm` = service changes, kernel removal, anything irreversible. Prefer `FixStep::Trash` over commands that delete. Commands that change system state should provide an `undo` step when one exists.
+- **Honest deductions.** Points deducted must carry a reason string a user can verify. Scale points with impact and cap them sensibly (a single finding rarely deserves more than 5-6 points; categories cap automatically).
+- **Fix safety.** `Safety::Safe` = reversible and low-risk (trash moves, cache cleans through trash, chmod). `Safety::Confirm` = service changes, kernel removal, anything irreversible. The executor refuses a `Safe` plan that contains an irreversible step, and `fix --all-safe` prints every preview before asking. Prefer `FixStep::Trash` over commands that delete. Commands that change system state should provide an `undo` step when one exists; when none exists, the plan must be `Confirm` with a warning that says what cannot be undone.
 - **Respect config.** Honor `ctx.config.thresholds`, `ctx.config.is_protected(path)`, and never touch paths outside known-junk locations.
 - **Bound your scans.** Cap directory depth, cap finding counts, skip symlinks. A checkup should finish in seconds.
 - **Test it.** Parsers get fixture-string tests. Filesystem checks get temp-dir fixtures (see `artifacts.rs` and `ssh_perms.rs`). Sparse files (`File::set_len`) fake big files cheaply.
@@ -91,6 +91,13 @@ Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates
 
 ## Score categories
 
+Weights below are the defaults. Users can rebalance them with
+`[score_weights]` in the config file (keys: `disk-pressure`, `boot`,
+`failed-services`, `reclaimable-junk`, `hygiene`, `package-freshness`);
+weights are relative shares scaled to the 0 to 100 score, and a weight
+of 0 stops that category from affecting the score while its findings
+and reasons still show. See [docs/tools.md](docs/tools.md#configuration).
+
 | Category | Weight | For |
 |---|---|---|
 | `DiskPressure` | 25 | Filesystem/inode fullness |
@@ -99,6 +106,8 @@ Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates
 | `ReclaimableJunk` | 15 | Space that safe fixes can reclaim |
 | `Hygiene` | 10 | Permissions, exposed ports, risky state |
 | `PackageFreshness` | 10 | Pending updates, orphans, reboot pending |
+
+Users can override weights in `~/.config/linux-clinic/config.toml` under `[score_weights]` with keys `disk-pressure`, `boot`, `failed-services`, `reclaimable-junk`, `hygiene`, and `package-freshness`. The total is scaled back to 0-100, and listed deduction reasons always add up to the category deduction after the cap.
 
 ## Catalog (v0.1)
 
@@ -120,3 +129,5 @@ Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates
 | `ssh-perms` | Hygiene | SSH key/config permissions |
 | `world-writable` | Hygiene | World-writable paths under `$HOME` |
 | `ports` | Hygiene | Listening ports + risky exposures |
+
+The `vitals`, `logs`, and `net` commands are tools, not checks: they read system state and explain it, but they do not produce findings or deductions. They are documented in [docs/tools.md](docs/tools.md).

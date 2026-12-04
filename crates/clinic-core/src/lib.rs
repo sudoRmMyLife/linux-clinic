@@ -9,6 +9,10 @@
 //! - `check`: the check trait and report runner.
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
+//! - `vitals`, `logdigest`, `net`: read-only system tools behind the
+//!   `clinic vitals`, `clinic logs`, and `clinic net` commands. They only
+//!   read local system state (procfs, sysfs, the journal, log files) and
+//!   never make network calls.
 
 pub mod check;
 pub mod config;
@@ -16,9 +20,12 @@ pub mod distro;
 pub mod executor;
 pub mod finding;
 pub mod fix;
+pub mod logdigest;
+pub mod net;
 pub mod scoring;
 pub mod snapshot;
 pub mod sys;
+pub mod vitals;
 
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
@@ -28,5 +35,8 @@ pub use executor::{
 };
 pub use finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
 pub use fix::{FixPlan, FixStep, Safety};
+pub use logdigest::{collect_logs, LogDigest, LogOptions};
+pub use net::{collect_net, NetOptions, NetReport};
 pub use scoring::{Mood, ScoreReport};
 pub use snapshot::{Snapshot, SnapshotStore};
+pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};

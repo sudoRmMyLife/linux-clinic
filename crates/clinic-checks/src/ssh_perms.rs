@@ -28,19 +28,25 @@ impl Check for SshPermsCheck {
 
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
         let ssh_dir = ctx.home.join(".ssh");
-        if !ssh_dir.is_dir() {
-            return CheckOutcome::clean();
+        match std::fs::symlink_metadata(&ssh_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return CheckOutcome::skipped("~/.ssh is a symlink; permission fix skipped");
+            }
+            Ok(meta) if meta.is_dir() => {}
+            _ => return CheckOutcome::clean(),
         }
         let mut issues: Vec<Issue> = Vec::new();
 
-        // The directory itself: 700.
+        // The directory itself: flag group/world writability, which is
+        // what sshd StrictModes rejects. A 755 directory whose keys are
+        // 600 is accepted by OpenSSH; flagging it would be a false alarm.
         if let Some(mode) = mode_of(&ssh_dir) {
-            if mode & 0o077 != 0 {
+            if mode & 0o022 != 0 {
                 issues.push(Issue {
                     path: ssh_dir.clone(),
                     current: mode,
                     want: 0o700,
-                    what: "the .ssh directory",
+                    what: "the .ssh directory (writable by others)",
                 });
             }
         }
@@ -48,8 +54,9 @@ impl Check for SshPermsCheck {
         if let Ok(entries) = std::fs::read_dir(&ssh_dir) {
             for e in entries.flatten() {
                 let path = e.path();
-                if !path.is_file() {
-                    continue;
+                match std::fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+                    _ => continue,
                 }
                 let name = e.file_name().to_string_lossy().into_owned();
                 let want =
@@ -127,7 +134,7 @@ impl Check for SshPermsCheck {
 }
 
 fn mode_of(path: &std::path::Path) -> Option<u32> {
-    std::fs::metadata(path)
+    std::fs::symlink_metadata(path)
         .ok()
         .map(|m| m.permissions().mode() & 0o777)
 }
@@ -171,6 +178,27 @@ mod tests {
         assert_eq!(outcome.findings.len(), 1);
         let fix = outcome.findings[0].fix.as_ref().unwrap();
         assert_eq!(fix.steps.len(), 1);
+    }
+
+    #[test]
+    fn readable_dir_with_tight_keys_passes() {
+        // 755 .ssh with a 600 key is fine for OpenSSH.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let ssh = home.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let key = ssh.join("id_ed25519");
+        std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\nxyz\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let ctx = CheckContext {
+            home: home.to_path_buf(),
+            config: Config::default(),
+            distro: DistroInfo::unknown(),
+            now_unix: clinic_core::sys::now_unix(),
+        };
+        assert!(SshPermsCheck.run(&ctx).findings.is_empty());
     }
 
     #[test]

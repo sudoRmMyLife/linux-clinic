@@ -43,17 +43,20 @@ pub fn demo_report() -> Report {
             6.0,
             "Journal is 4.2 GB (cap 500 MB)",
         ))
-        .with_fix(FixPlan::new(
-            "Vacuum journal to 500 MB",
-            Safety::Safe,
-            vec![FixStep::Command {
-                program: "journalctl".into(),
-                args: vec!["--vacuum-size=500M".into()],
-                sudo: true,
-                description: "Delete archived journal entries beyond the cap".into(),
-                undo: None,
-            }],
-        )),
+        .with_fix(
+            FixPlan::new(
+                "Vacuum journal to 500 MB",
+                Safety::Confirm,
+                vec![FixStep::Command {
+                    program: "journalctl".into(),
+                    args: vec!["--vacuum-size=500M".into()],
+                    sudo: true,
+                    description: "Delete archived journal entries beyond the cap".into(),
+                    undo: None,
+                }],
+            )
+            .with_warning("Vacuuming deletes archived logs permanently. Recent logs are kept."),
+        ),
         Finding::new(
             "docker-prunable",
             "docker-space",
@@ -212,7 +215,7 @@ pub fn demo_report() -> Report {
         .with_impact(Impact::seconds(3.2))
         .with_deduction(Deduction::new(
             ScoreCategory::Boot,
-            1.3,
+            1.1,
             "ModemManager.service adds 3.2s to boot",
         ))
         .with_fix(disable_fix("ModemManager.service")),
@@ -308,6 +311,7 @@ pub fn demo_report() -> Report {
 
     let score = ScoreReport::compute(&findings);
     Report {
+        schema_version: 1,
         generated_at_unix: 1_796_400_000,
         generated_at: "2026-12-04T18:00:00".to_string(),
         distro: DistroInfo {

@@ -51,10 +51,7 @@ impl Check for CacheHogsCheck {
                 let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                 let points = (gb * 0.6).clamp(0.5, 2.5) as f32;
                 Finding::new(
-                    format!(
-                        "cache-hog-{}",
-                        name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
-                    ),
+                    format!("cache-hog-{}", slug(&name)),
                     self.id(),
                     Family::Disk,
                     format!("{} cache is {}", name, sys::human_bytes(bytes)),
@@ -88,6 +85,24 @@ impl Check for CacheHogsCheck {
     }
 }
 
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    let mut hash: u32 = 0x811c_9dc5;
+    for b in name.as_bytes() {
+        hash ^= *b as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{}-{:06x}", out, hash & 0x00ff_ffff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +126,6 @@ mod tests {
         };
         let outcome = CacheHogsCheck.run(&ctx);
         assert_eq!(outcome.findings.len(), 1);
-        assert_eq!(outcome.findings[0].id, "cache-hog-someapp");
+        assert!(outcome.findings[0].id.starts_with("cache-hog-someapp-"));
     }
 }

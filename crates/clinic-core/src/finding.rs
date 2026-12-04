@@ -86,7 +86,7 @@ impl Impact {
     pub fn seconds(s: f64) -> Self {
         Impact {
             bytes: None,
-            seconds: Some(s),
+            seconds: Some(if s.is_finite() && s > 0.0 { s } else { 0.0 }),
         }
     }
 }
@@ -126,6 +126,18 @@ impl ScoreCategory {
         }
     }
 
+    /// Stable config key, e.g. `disk-pressure`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            ScoreCategory::DiskPressure => "disk-pressure",
+            ScoreCategory::Boot => "boot",
+            ScoreCategory::FailedServices => "failed-services",
+            ScoreCategory::ReclaimableJunk => "reclaimable-junk",
+            ScoreCategory::Hygiene => "hygiene",
+            ScoreCategory::PackageFreshness => "package-freshness",
+        }
+    }
+
     pub fn all() -> [ScoreCategory; 6] {
         [
             ScoreCategory::DiskPressure,
@@ -153,7 +165,11 @@ impl Deduction {
     pub fn new(category: ScoreCategory, points: f32, reason: impl Into<String>) -> Self {
         Deduction {
             category,
-            points: points.max(0.0),
+            points: if points.is_finite() {
+                points.max(0.0)
+            } else {
+                0.0
+            },
             reason: reason.into(),
         }
     }

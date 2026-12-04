@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.0 (2026-12-04)
+
+### Added
+- `clinic vitals`: processor, memory, swap, load, uptime, pressure, temperatures, and top processes, with a plain-language overall read. Reads procfs and sysfs only; missing sensors or restricted procfs are reported as unavailable instead of failing.
+- `clinic logs`: recent system errors from the journal (falling back to `/var/log` files, then `dmesg`), grouped so repeats count once, each group with a sample line, a plain-language hint, and a suggested command that is printed, never run.
+- `clinic net`: listening ports and active connections from the kernel socket tables, named by process where possible, each listener with an expected or worth-a-look read and the reason. Sends no network traffic and does no name lookups.
+- `clinic config` shows the effective configuration (files loaded, ignored checks, trash directory, scaled score weights, thresholds); `clinic config --init` writes a starter file and migrates legacy settings instead of overwriting them. A global `--config PATH` flag selects a specific file. All three new tools accept `--json` for scripts.
+- Shareable score flex: `clinic card` SVG now shows the penguin mood, per-category score bars, and top findings with point badges.
+- `clinic card --term`: compact text card for terminals and chat (color on a TTY, plain when piped). `clinic card --out <path>` picks the file.
+- `clinic check --flex`: one-line score summary for social posts.
+- `clinic card --demo` and `clinic check --demo`: share output from demo data, for screenshots and samples. Nothing is scanned or saved.
+- `clinic fix --dry-run` prints the exact commands a fix would run and changes nothing. An unknown fix id now suggests the closest current id.
+
+### Changed
+- TUI layout rebuilt for every terminal size from 40x12 up: tiered headers, scrollable diagnosis, preview, and help with pinned action lines, pane focus with Tab, and severity markers that stay distinct without color. The penguin now has a face for every mood.
+- Checks run in parallel, and a check that panics is reported as skipped instead of ending the checkup.
+- Score reasons always add up to the category deduction after the cap.
+- Journal vacuum and package-cache cleaning ask first, with a plain warning that removed material cannot be restored.
+- Config loading now layers the legacy `~/.config/clinic/config.toml` under `~/.config/linux-clinic/config.toml` instead of using only one of them. A malformed file is skipped with a warning instead of discarding the other file's settings, and unknown score weight keys are named in a warning.
+- Config typos now fail loudly instead of being silently ignored, and implausible threshold values are rejected with a plain message.
+- The listening-ports check now covers UDP services too, and the failed-units check includes failed user services. Restart fixes are only offered for unit types that can actually restart.
+- The score is floored instead of rounded, so any real deduction moves it below 100, and reports say how many checks could not run.
+- Machine-facing runs (`--json`, `--flex`, card) no longer walk the home directory to save a snapshot.
+- Report text is stripped of terminal control characters, and tool output is parsed in the C locale so localized systems report the same findings.
+
+### Fixed
+- The executor refuses safe plans that contain irreversible steps, empty plans, and trash or chmod targets outside the safe areas.
+- Undo restores files that were trashed with sudo, and keeps the remaining restore actions recorded if a step fails.
+- Fix records are written atomically; if recording fails, the fix rolls back.
+- `fix --all-safe` prints every exact preview before asking.
+- Debian kernel ordering is numeric-aware, risky-port findings no longer duplicate across address families, and finding ids no longer collide for same-named caches or build folders.
+- The installer requires the checksum file and a checksum tool, and verifies the tarball contains the binary before installing.
+- A missing or relative HOME no longer turns the filesystem root into "home": the clinic refuses to scan or change anything until a real home directory is known.
+- Trash previews name the real trash directory, trash slots are claimed atomically so parallel runs cannot collide, and command steps may only run an allowlist of system tools.
+- Docker space figures use Docker's decimal units, a project whose dependencies were installed recently is no longer counted as idle, a readable `.ssh` directory with tight keys is no longer flagged, and sticky directories are not counted as world-writable holes.
+- Core dumps only deduct points when they are old, the journal only deducts when it is over its cap, and boot blame only offers to disable services that are actually enabled.
+- Piped output ends quietly instead of panicking, `--all-safe` exits nonzero when a fix fails, and the TUI says plainly when a terminal is too small to use.
+
 ## 0.1.1 (2026-12-04)
 
 - Small copy fixes across the CLI output, TUI, docs, and installer. No behavior changes.

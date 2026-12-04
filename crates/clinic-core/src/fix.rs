@@ -62,6 +62,12 @@ pub enum FixStep {
 impl FixStep {
     /// Render the exact command(s) this step will run, for dry-run preview.
     pub fn preview(&self) -> Vec<String> {
+        self.preview_with_trash(&crate::sys::trash_dir())
+    }
+
+    /// Like `preview`, but trash steps name the given trash directory.
+    /// A preview that names the wrong destination is not a preview.
+    pub fn preview_with_trash(&self, trash_dir: &std::path::Path) -> Vec<String> {
         match self {
             FixStep::Command {
                 program,
@@ -84,10 +90,12 @@ impl FixStep {
                 .iter()
                 .map(|p| {
                     let prefix = if *sudo { "sudo " } else { "" };
+                    let dest = trash_dir.join("files");
                     format!(
-                        "{}mv {} ~/.local/share/Trash/files/  # to trash, restorable",
+                        "{}mv {} {}/  # to trash, restorable",
                         prefix,
-                        shell_quote(&p.display().to_string())
+                        shell_quote(&p.display().to_string()),
+                        shell_quote(&dest.display().to_string())
                     )
                 })
                 .collect(),
@@ -123,6 +131,20 @@ impl FixStep {
             _ => false,
         }
     }
+
+    /// True when every filesystem path in this step is valid UTF-8.
+    /// Non-UTF-8 paths cannot round-trip through JSON reports or the
+    /// undo log, so fixes carrying them are not offered.
+    pub fn paths_are_utf8(&self) -> bool {
+        match self {
+            FixStep::Trash { paths, .. } => paths.iter().all(|p| p.to_str().is_some()),
+            FixStep::Chmod { path, .. } => path.to_str().is_some(),
+            FixStep::Command { undo, .. } => {
+                undo.as_ref().map(|u| u.paths_are_utf8()).unwrap_or(true)
+            }
+            FixStep::EmptyTrashOld { .. } => true,
+        }
+    }
 }
 
 /// A complete treatment for one finding.
@@ -156,8 +178,20 @@ impl FixPlan {
         self.steps.iter().flat_map(|s| s.preview()).collect()
     }
 
+    /// Like `preview`, with trash steps naming the given trash directory.
+    pub fn preview_with_trash(&self, trash_dir: &std::path::Path) -> Vec<String> {
+        self.steps
+            .iter()
+            .flat_map(|s| s.preview_with_trash(trash_dir))
+            .collect()
+    }
+
     pub fn is_irreversible(&self) -> bool {
         self.steps.iter().any(|s| s.is_irreversible())
+    }
+
+    pub fn paths_are_utf8(&self) -> bool {
+        self.steps.iter().all(|s| s.paths_are_utf8())
     }
 }
 

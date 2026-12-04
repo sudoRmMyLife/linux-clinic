@@ -10,7 +10,8 @@ description = "Terminal UI for Linux Clinic"
 [dependencies]
 clinic-core = { path = "../clinic-core" }
 clinic-checks = { path = "../clinic-checks" }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 crossterm = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
+unicode-width = "0.2"

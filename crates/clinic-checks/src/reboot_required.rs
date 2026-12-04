@@ -62,6 +62,12 @@ fn reboot_reason(ctx: &CheckContext) -> Option<String> {
     match ctx.distro.family {
         DistroFamily::Arch => {
             // After a kernel update, the running kernel's modules dir is gone.
+            // After a kernel update, the running kernel's modules dir is
+            // gone. Containers and chroots have no modules tree at all;
+            // that is not a pending reboot.
+            if !std::path::Path::new("/usr/lib/modules").is_dir() {
+                return None;
+            }
             let modules = format!("/usr/lib/modules/{}", running);
             if !std::path::Path::new(&modules).is_dir() {
                 return Some(format!(
@@ -73,18 +79,29 @@ fn reboot_reason(ctx: &CheckContext) -> Option<String> {
             None
         }
         DistroFamily::Debian => {
-            let out = sys::run_capture("dpkg-query", &["-W", "-f=${Package}\n", "linux-image-*"])?;
+            let out = sys::run_capture(
+                "dpkg-query",
+                &["-W", "-f=${Package} ${Status}\n", "linux-image-*"],
+            )?;
             let newest = out
                 .stdout
                 .lines()
-                .filter_map(|l| l.trim().strip_prefix("linux-image-"))
+                .filter_map(|l| {
+                    let mut fields = l.split_whitespace();
+                    let package = fields.next()?;
+                    let status: Vec<&str> = fields.collect();
+                    if !status.is_empty() && status.join(" ") != "install ok installed" {
+                        return None;
+                    }
+                    package.strip_prefix("linux-image-")
+                })
                 .filter(|v| {
                     v.chars()
                         .next()
                         .map(|c| c.is_ascii_digit())
                         .unwrap_or(false)
                 })
-                .max()?;
+                .max_by(|a, b| sys::version_cmp(a, b))?;
             if newest != running {
                 return Some(format!(
                     "Kernel {} is installed but {} is running.",
@@ -98,7 +115,7 @@ fn reboot_reason(ctx: &CheckContext) -> Option<String> {
                 "rpm",
                 &["-q", "kernel", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\n"],
             )?;
-            let newest = out.stdout.lines().max()?;
+            let newest = out.stdout.lines().max_by(|a, b| sys::version_cmp(a, b))?;
             if newest != running {
                 return Some(format!(
                     "Kernel {} is installed but {} is running.",

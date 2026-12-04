@@ -1,5 +1,7 @@
 # Linux Clinic roadmap
 
+Linux Clinic aims to be the one tool Linux users keep installed: a doctor for the checkup, and a small knife of read-only tools around it (`vitals`, `logs`, `net`), all explaining the system in plain language. Trust is the core: explain first, fix safely, undo always, no telemetry.
+
 ## What "complete" means (the v1.0 bar)
 
 Linux Clinic is complete when a stranger can install it, trust it with their system, and get real value without reading the source. Concretely:
@@ -15,7 +17,7 @@ Linux Clinic is complete when a stranger can install it, trust it with their sys
 
 - **Daily** (small, steady): triage new issues and launch comments, fix one small thing or advance one roadmap item, keep CI green. Progress lands in the evening digest, not as noise during the workday.
 - **Weekly**: one release if there is anything user-visible; changelog written for humans.
-- **Milestones**: 0.2 fixes complete in TUI + config file · 0.3 new checks (snap/flatpak, EOL, kernels) · 0.4 distro coverage + packaging (AUR, deb, rpm, crates.io) · 1.0 stability promise.
+- **Milestones**: 0.2 fixes complete in TUI + config file (done: full TUI fix flow with preview, confirmation, undo, and rescan; config file with ignored checks, score weights, and trash directory; new tools `vitals`, `logs`, `net`; shareable score card) · 0.3 new checks (snap/flatpak, EOL, kernels) · 0.4 distro coverage + packaging (AUR, deb, rpm, crates.io) · 1.0 stability promise.
 
 ## Quality standard for every change
 

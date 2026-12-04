@@ -102,7 +102,7 @@ impl Check for TrashCheck {
 }
 
 fn trash_stats(ctx: &CheckContext) -> TrashStats {
-    let trash = sys::trash_dir();
+    let trash = ctx.config.trash_dir();
     let files_dir = trash.join("files");
     let info_dir = trash.join("info");
     let cutoff = ctx
@@ -128,12 +128,11 @@ fn trash_stats(ctx: &CheckContext) -> TrashStats {
             let deleted_at = std::fs::read_to_string(&info)
                 .ok()
                 .and_then(|c| parse_deletion_date(&c));
-            let old = match deleted_at {
-                Some(ts) => ts <= cutoff,
-                None => sys::age_days(&path, ctx.now_unix)
-                    .map(|d| d >= ctx.config.thresholds.trash_age_days)
-                    .unwrap_or(false),
-            };
+            // Age means time in trash, from the trashinfo record only.
+            // The executor empties by the same rule, so the finding and
+            // the fix always agree. Items without a readable record are
+            // counted in the total but never called old.
+            let old = deleted_at.map(|ts| ts <= cutoff).unwrap_or(false);
             if old {
                 stats.old_bytes += bytes;
                 stats.old_count += 1;

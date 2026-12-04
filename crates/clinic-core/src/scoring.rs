@@ -80,12 +80,21 @@ pub struct ScoreReport {
 impl ScoreReport {
     /// Compute the score from findings. Deductions are capped per category
     /// at the category weight, so one bad area cannot zero the whole score.
+    /// Reason points are allocated against the cap, so the listed reasons
+    /// always add up to the category deduction.
     pub fn compute(findings: &[Finding]) -> ScoreReport {
+        Self::compute_with_weights(findings, &|c| c.weight())
+    }
+
+    pub fn compute_with_weights(
+        findings: &[Finding],
+        weight_for: &dyn Fn(ScoreCategory) -> f32,
+    ) -> ScoreReport {
         let mut categories: Vec<CategoryScore> = ScoreCategory::all()
             .iter()
             .map(|c| CategoryScore {
                 category: *c,
-                weight: c.weight(),
+                weight: sanitize_weight(weight_for(*c)),
                 deducted: 0.0,
                 reasons: Vec::new(),
             })
@@ -94,23 +103,38 @@ impl ScoreReport {
         for f in findings {
             if let Some(d) = &f.deduction {
                 if let Some(cat) = categories.iter_mut().find(|c| c.category == d.category) {
-                    cat.deducted += d.points;
+                    let raw = if d.points.is_finite() {
+                        d.points.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let remaining = (cat.weight - cat.deducted).max(0.0);
+                    let allocated = raw.min(remaining);
+                    let mut reason = d.reason.clone();
+                    if allocated < raw {
+                        reason.push_str(" (category cap reached)");
+                    }
+                    cat.deducted += allocated;
                     cat.reasons.push(DeductionReason {
                         finding_id: f.id.clone(),
-                        points: d.points,
-                        reason: d.reason.clone(),
+                        points: allocated,
+                        reason,
                     });
                 }
             }
         }
 
-        let mut total_deducted = 0.0f32;
-        for cat in categories.iter_mut() {
-            cat.deducted = cat.deducted.min(cat.weight);
-            total_deducted += cat.deducted;
-        }
-
-        let total = (100.0 - total_deducted).round().clamp(0.0, 100.0) as u8;
+        let total_weight: f32 = categories.iter().map(|c| c.weight).sum();
+        let total_deducted: f32 = categories.iter().map(|c| c.deducted).sum();
+        let total = if total_weight > 0.0 {
+            // Floor, not round: any deduction, however small, must move
+            // the score below 100. A perfect score means no deductions.
+            ((total_weight - total_deducted) / total_weight * 100.0)
+                .floor()
+                .clamp(0.0, 100.0) as u8
+        } else {
+            100
+        };
         ScoreReport {
             total,
             mood: Mood::from_score(total),
@@ -120,6 +144,14 @@ impl ScoreReport {
 
     pub fn category(&self, c: ScoreCategory) -> Option<&CategoryScore> {
         self.categories.iter().find(|x| x.category == c)
+    }
+}
+
+fn sanitize_weight(weight: f32) -> f32 {
+    if weight.is_finite() {
+        weight.clamp(0.0, 100.0)
+    } else {
+        0.0
     }
 }
 
@@ -141,6 +173,13 @@ mod tests {
     }
 
     #[test]
+    fn small_deduction_moves_score_below_100() {
+        let findings = vec![finding("a", ScoreCategory::ReclaimableJunk, 0.5)];
+        let s = ScoreReport::compute(&findings);
+        assert_eq!(s.total, 99);
+    }
+
+    #[test]
     fn deductions_capped_at_category_weight() {
         let findings = vec![
             finding("a", ScoreCategory::Hygiene, 8.0),
@@ -152,6 +191,19 @@ mod tests {
         let cat = s.category(ScoreCategory::Hygiene).unwrap();
         assert_eq!(cat.deducted, 10.0);
         assert_eq!(cat.reasons.len(), 2);
+        let listed: f32 = cat.reasons.iter().map(|r| r.points).sum();
+        assert_eq!(listed, cat.deducted);
+        assert!(cat.reasons[1].reason.contains("category cap reached"));
+    }
+
+    #[test]
+    fn custom_weights_scale_to_100() {
+        let findings = vec![finding("a", ScoreCategory::Boot, 5.0)];
+        let s = ScoreReport::compute_with_weights(&findings, &|c| match c {
+            ScoreCategory::Boot => 50.0,
+            _ => 0.0,
+        });
+        assert_eq!(s.total, 90);
     }
 
     #[test]

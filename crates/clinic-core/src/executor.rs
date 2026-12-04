@@ -31,6 +31,10 @@ pub enum ExecError {
     NothingToUndo,
     #[error("undo log is corrupt: {0}")]
     CorruptLog(String),
+    #[error(
+        "partially undid the fix; {failed} action(s) could not be reversed ({message}). Fix the cause and run `clinic undo` again."
+    )]
+    PartialUndo { failed: usize, message: String },
 }
 
 /// Runs external commands. Abstracted so tests never touch the real system.
@@ -70,6 +74,8 @@ pub enum UndoAction {
         original: PathBuf,
         trashed: PathBuf,
         info: PathBuf,
+        #[serde(default)]
+        sudo: bool,
     },
     RunCommand {
         program: String,
@@ -101,6 +107,15 @@ impl UndoRecord {
         self.actions
             .iter()
             .any(|a| matches!(a, UndoAction::Irreversible { .. }))
+    }
+
+    /// True when nothing in the record can be reversed.
+    pub fn all_irreversible(&self) -> bool {
+        !self.actions.is_empty()
+            && self
+                .actions
+                .iter()
+                .all(|a| matches!(a, UndoAction::Irreversible { .. }))
     }
 }
 
@@ -157,9 +172,30 @@ impl Executor {
         self
     }
 
+    pub fn with_trash_dir(mut self, trash_dir: PathBuf) -> Self {
+        self.trash_dir = trash_dir;
+        self
+    }
+
+    /// The trash directory this executor moves files into.
+    pub fn trash_dir(&self) -> &Path {
+        &self.trash_dir
+    }
+
+    pub fn system_with_config(config: &crate::config::Config) -> Self {
+        Executor::system(config.protected_paths.clone()).with_trash_dir(config.trash_dir())
+    }
+
     /// Dry-run: the exact commands a plan would run. Touches nothing.
     pub fn dry_run(&self, plan: &FixPlan) -> Vec<String> {
-        plan.preview()
+        plan.preview_with_trash(&self.trash_dir)
+    }
+
+    /// Check a plan against the safety rules without running it.
+    /// The CLI calls this before asking for consent, so a refusal
+    /// surfaces before the prompt instead of after it.
+    pub fn validate_plan(&self, plan: &FixPlan) -> Result<(), ExecError> {
+        self.validate(plan)
     }
 
     /// Apply a fix plan. On any step failure, completed steps roll back.
@@ -170,13 +206,16 @@ impl Executor {
         now: u64,
     ) -> Result<ApplyReport, ExecError> {
         self.validate(plan)?;
+        // Preflight the undo log before touching anything: if the log
+        // cannot be written, refuse now instead of stranding a change.
+        self.preflight_log()?;
         let mut actions: Vec<UndoAction> = Vec::new();
         let mut commands_run: Vec<String> = Vec::new();
 
         for step in &plan.steps {
             match self.apply_step(step, now) {
                 Ok(step_actions) => {
-                    commands_run.extend(step.preview());
+                    commands_run.extend(step.preview_with_trash(&self.trash_dir));
                     actions.extend(step_actions);
                 }
                 Err(e) => {
@@ -188,24 +227,59 @@ impl Executor {
         }
 
         let record = UndoRecord {
-            id: format!("{}-{}", now, finding_id),
+            id: format!("{}-{}-{}", now, finding_id, std::process::id()),
             finding_id: finding_id.to_string(),
             title: plan.title.clone(),
             applied_at_unix: now,
             actions,
         };
-        self.append_log(&record)?;
+        if let Err(e) = self.append_log(&record) {
+            // The fix changed the system but could not be recorded. Roll it
+            // back rather than leaving an unrecorded change behind.
+            let _ = self.run_undo_actions(&record.actions);
+            return Err(e);
+        }
         Ok(ApplyReport {
             record,
             commands_run,
         })
     }
 
-    /// Undo the most recent applied fix.
+    /// Undo the most recent applied fix. Best effort per action: one
+    /// failing action (say, a file that no longer exists) does not
+    /// block the others. Failed actions stay in the log for a retry.
     pub fn undo_last(&self) -> Result<UndoReport, ExecError> {
         let mut records = self.read_log()?;
-        let record = records.pop().ok_or(ExecError::NothingToUndo)?;
-        let notes = self.run_undo_actions(&record.actions)?;
+        let mut record = records.pop().ok_or(ExecError::NothingToUndo)?;
+        self.preflight_undo(&record.actions)?;
+        let mut notes = Vec::new();
+        let mut failed: Vec<UndoAction> = Vec::new();
+        let mut first_error: Option<ExecError> = None;
+
+        for action in record.actions.iter().rev() {
+            match self.run_one_undo_action(action) {
+                Ok(note) => notes.push(note),
+                Err(e) => {
+                    if first_error.is_none() {
+                        first_error = Some(e);
+                    }
+                    failed.push(action.clone());
+                }
+            }
+        }
+
+        if let Some(e) = first_error {
+            failed.reverse();
+            let failed_count = failed.len();
+            record.actions = failed;
+            records.push(record);
+            self.write_log(&records)?;
+            return Err(ExecError::PartialUndo {
+                failed: failed_count,
+                message: e.to_string(),
+            });
+        }
+
         self.write_log(&records)?;
         Ok(UndoReport { record, notes })
     }
@@ -218,18 +292,90 @@ impl Executor {
     // ---- validation -------------------------------------------------------
 
     fn validate(&self, plan: &FixPlan) -> Result<(), ExecError> {
+        if plan.steps.is_empty() {
+            return Err(ExecError::Refused("fix plan has no steps".into()));
+        }
+        if plan.safety == crate::fix::Safety::Safe && plan.is_irreversible() {
+            return Err(ExecError::Refused(
+                "irreversible fixes must ask first and cannot be marked safe".into(),
+            ));
+        }
         for step in &plan.steps {
             match step {
-                FixStep::Trash { paths, .. } => {
+                FixStep::Trash { paths, sudo, .. } => {
+                    if paths.is_empty() {
+                        return Err(ExecError::Refused("trash step has no paths".into()));
+                    }
                     for p in paths {
-                        self.validate_trash_target(p)?;
+                        self.validate_trash_target(p, *sudo)?;
                     }
                 }
-                FixStep::Chmod { path, .. } if !path.exists() => {
-                    return Err(ExecError::Refused(format!(
-                        "chmod target does not exist: {}",
-                        path.display()
-                    )));
+                FixStep::Chmod { path, .. } => {
+                    match std::fs::symlink_metadata(path) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            return Err(ExecError::Refused(format!(
+                                "chmod target is a symlink: {}",
+                                path.display()
+                            )));
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            return Err(ExecError::Refused(format!(
+                                "chmod target does not exist: {}",
+                                path.display()
+                            )));
+                        }
+                    }
+                    if !resolved_location(path).starts_with(resolved_location(&self.home)) {
+                        return Err(ExecError::Refused(format!(
+                            "chmod target is outside your home directory: {}",
+                            path.display()
+                        )));
+                    }
+                    if self.is_protected_path(path) {
+                        return Err(ExecError::Refused(format!(
+                            "path is protected by config: {}",
+                            path.display()
+                        )));
+                    }
+                }
+                FixStep::Command { program, undo, .. } => {
+                    // Defense in depth: command steps may only run the
+                    // system tools the checks are built around. A buggy
+                    // check must not be able to emit rm or a shell.
+                    const ALLOWED_PROGRAMS: &[&str] = &[
+                        "systemctl",
+                        "journalctl",
+                        "docker",
+                        "apt-get",
+                        "dnf",
+                        "pacman",
+                        "paccache",
+                        "mv",
+                    ];
+                    let mut programs = vec![program.as_str()];
+                    if let Some(u) = undo {
+                        if let FixStep::Command {
+                            program: uprogram, ..
+                        } = u.as_ref()
+                        {
+                            programs.push(uprogram.as_str());
+                        }
+                    }
+                    for p in programs {
+                        if p.trim().is_empty() {
+                            return Err(ExecError::Refused("command step has no program".into()));
+                        }
+                        if !ALLOWED_PROGRAMS.contains(&p) {
+                            return Err(ExecError::Refused(format!(
+                                "command step program is not allowed: {}",
+                                p
+                            )));
+                        }
+                    }
+                }
+                FixStep::EmptyTrashOld { .. } if plan.safety != crate::fix::Safety::Confirm => {
+                    return Err(ExecError::Refused("emptying trash must ask first".into()));
                 }
                 _ => {}
             }
@@ -237,7 +383,17 @@ impl Executor {
         Ok(())
     }
 
-    fn validate_trash_target(&self, path: &Path) -> Result<(), ExecError> {
+    fn is_protected_path(&self, path: &Path) -> bool {
+        let resolved = resolved_location(path);
+        self.protected.iter().any(|p| {
+            let protected = resolved_location(p);
+            resolved == protected
+                || resolved.starts_with(&protected)
+                || protected.starts_with(&resolved)
+        })
+    }
+
+    fn validate_trash_target(&self, path: &Path, sudo: bool) -> Result<(), ExecError> {
         if !path.is_absolute() {
             return Err(ExecError::Refused(format!(
                 "trash target is not absolute: {}",
@@ -250,12 +406,24 @@ impl Executor {
                 path.display()
             )));
         }
+        if path.to_str().is_none() {
+            return Err(ExecError::Refused(format!(
+                "trash target path is not valid UTF-8: {}",
+                path.display()
+            )));
+        }
+        // Judge the target by where it really lives: canonicalized, so
+        // ".." segments and symlinked parent directories cannot smuggle
+        // a system path in as a home path. A symlink itself is judged by
+        // its location and moved as a link.
+        let resolved = resolved_location(path);
+        let home = resolved_location(&self.home);
         let critical: Vec<PathBuf> = vec![
             PathBuf::from("/"),
-            self.home.clone(),
-            self.home.join(".ssh"),
-            self.home.join(".config"),
-            self.home.join(".local"),
+            home.clone(),
+            home.join(".ssh"),
+            home.join(".config"),
+            home.join(".local"),
             PathBuf::from("/etc"),
             PathBuf::from("/usr"),
             PathBuf::from("/bin"),
@@ -265,19 +433,44 @@ impl Executor {
             PathBuf::from("/root"),
             PathBuf::from("/opt"),
         ];
-        if critical.iter().any(|c| c == path) {
+        if critical
+            .iter()
+            .any(|c| c == &resolved || c.starts_with(&resolved))
+        {
             return Err(ExecError::Refused(format!(
                 "refusing to trash critical directory: {}",
                 path.display()
             )));
         }
-        if self
-            .protected
-            .iter()
-            .any(|p| path == p || path.starts_with(p))
-        {
+        if self.is_protected_path(path) {
             return Err(ExecError::Refused(format!(
                 "path is protected by config: {}",
+                path.display()
+            )));
+        }
+        if resolved.starts_with(resolved_location(&self.trash_dir).join("files")) {
+            return Err(ExecError::Refused(format!(
+                "path is already in the trash: {}",
+                path.display()
+            )));
+        }
+        if sudo {
+            let allowed_roots = [
+                PathBuf::from("/var/lib/systemd/coredump"),
+                PathBuf::from("/var/log"),
+                PathBuf::from("/var/cache"),
+                PathBuf::from("/var/tmp"),
+                PathBuf::from("/tmp"),
+            ];
+            if !allowed_roots.iter().any(|root| resolved.starts_with(root)) {
+                return Err(ExecError::Refused(format!(
+                    "refusing to trash system path outside known junk areas: {}",
+                    path.display()
+                )));
+            }
+        } else if !resolved.starts_with(&home) {
+            return Err(ExecError::Refused(format!(
+                "trash target is outside your home directory: {}",
                 path.display()
             )));
         }
@@ -372,24 +565,42 @@ impl Executor {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "item".to_string());
-        let mut name = base.clone();
-        let mut n = 1;
-        while files_dir.join(&name).exists()
-            || info_dir.join(format!("{}.trashinfo", name)).exists()
-        {
-            name = format!("{}.{}", base, n);
-            n += 1;
-        }
-        let dest = files_dir.join(&name);
-        let info = info_dir.join(format!("{}.trashinfo", name));
-
-        // Write metadata first so a crash never leaves an orphan file.
+        // Claim the slot by creating the info file with create_new:
+        // two clinic processes trashing same-named items at once must
+        // not pick the same slot and overwrite each other's metadata.
         let info_content = format!(
             "[Trash Info]\nPath={}\nDeletionDate={}\n",
             percent_encode(&path.display().to_string()),
             sys::format_datetime(now)
         );
-        std::fs::write(&info, info_content)?;
+        let mut name = base.clone();
+        let mut n = 1;
+        let (dest, info) = loop {
+            let info = info_dir.join(format!("{}.trashinfo", name));
+            let dest = files_dir.join(&name);
+            if dest.exists() || std::fs::symlink_metadata(&dest).is_ok() {
+                name = format!("{}.{}", base, n);
+                n += 1;
+                continue;
+            }
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&info)
+            {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    // Metadata first so a crash never leaves an orphan file.
+                    f.write_all(info_content.as_bytes())?;
+                    break (dest, info);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    name = format!("{}.{}", base, n);
+                    n += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
 
         let moved = if sudo {
             let out = self.runner.run(
@@ -417,6 +628,7 @@ impl Executor {
             original: path.to_path_buf(),
             trashed: dest,
             info,
+            sudo,
         })
     }
 
@@ -451,67 +663,116 @@ impl Executor {
                 })
                 .unwrap_or_default();
             let file_path = files_dir.join(&name);
-            if file_path.is_dir() {
-                std::fs::remove_dir_all(&file_path)?;
-            } else if file_path.exists() {
-                std::fs::remove_file(&file_path)?;
+            // Best effort per item: one stubborn entry does not stop
+            // the rest from being emptied.
+            let removed_file = match std::fs::symlink_metadata(&file_path) {
+                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                    std::fs::remove_dir_all(&file_path).is_ok()
+                }
+                Ok(_) => std::fs::remove_file(&file_path).is_ok(),
+                Err(_) => true, // already gone; the info record is stale
+            };
+            if removed_file && std::fs::remove_file(&info_path).is_ok() {
+                removed += 1;
             }
-            std::fs::remove_file(&info_path)?;
-            removed += 1;
         }
         Ok(removed)
     }
 
     // ---- undo --------------------------------------------------------------
 
-    fn run_undo_actions(&self, actions: &[UndoAction]) -> Result<Vec<String>, ExecError> {
-        let mut notes = Vec::new();
-        for action in actions.iter().rev() {
-            match action {
-                UndoAction::RestoreTrash {
-                    original,
-                    trashed,
-                    info,
-                } => {
-                    if original.exists() {
-                        return Err(ExecError::Refused(format!(
-                            "cannot restore: {} already exists",
-                            original.display()
-                        )));
-                    }
-                    if let Some(parent) = original.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    move_path(trashed, original)?;
-                    let _ = std::fs::remove_file(info);
-                    notes.push(format!("restored {}", original.display()));
+    fn preflight_undo(&self, actions: &[UndoAction]) -> Result<(), ExecError> {
+        for action in actions {
+            if let UndoAction::RestoreTrash {
+                original, trashed, ..
+            } = action
+            {
+                if original.exists() || std::fs::symlink_metadata(original).is_ok() {
+                    return Err(ExecError::Refused(format!(
+                        "cannot restore: {} already exists",
+                        original.display()
+                    )));
                 }
-                UndoAction::RunCommand {
-                    program,
-                    args,
-                    sudo,
-                } => {
-                    let out = self.runner.run(program, args, *sudo)?;
-                    if !out.success {
-                        return Err(ExecError::CommandFailed(format!(
-                            "undo command failed: {} {}: {}",
-                            program,
-                            args.join(" "),
-                            out.stderr.trim()
-                        )));
-                    }
-                    notes.push(format!("ran {} {}", program, args.join(" ")));
-                }
-                UndoAction::RestoreMode { path, mode } => {
-                    set_mode(path, *mode)?;
-                    notes.push(format!("restored mode {:o} on {}", mode, path.display()));
-                }
-                UndoAction::Irreversible { note } => {
-                    notes.push(format!("not reversible: {}", note));
+                if !trashed.exists() && std::fs::symlink_metadata(trashed).is_err() {
+                    return Err(ExecError::Refused(format!(
+                        "cannot restore: trashed item is missing: {}",
+                        trashed.display()
+                    )));
                 }
             }
         }
+        Ok(())
+    }
+
+    fn run_undo_actions(&self, actions: &[UndoAction]) -> Result<Vec<String>, ExecError> {
+        self.preflight_undo(actions)?;
+        let mut notes = Vec::new();
+        for action in actions.iter().rev() {
+            notes.push(self.run_one_undo_action(action)?);
+        }
         Ok(notes)
+    }
+
+    fn run_one_undo_action(&self, action: &UndoAction) -> Result<String, ExecError> {
+        match action {
+            UndoAction::RestoreTrash {
+                original,
+                trashed,
+                info,
+                sudo,
+            } => {
+                if original.exists() || std::fs::symlink_metadata(original).is_ok() {
+                    return Err(ExecError::Refused(format!(
+                        "cannot restore: {} already exists",
+                        original.display()
+                    )));
+                }
+                if let Some(parent) = original.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                if *sudo {
+                    let out = self.runner.run(
+                        "mv",
+                        &[
+                            trashed.display().to_string(),
+                            original.display().to_string(),
+                        ],
+                        true,
+                    )?;
+                    if !out.success {
+                        return Err(ExecError::CommandFailed(format!(
+                            "sudo mv failed: {}",
+                            out.stderr.trim()
+                        )));
+                    }
+                } else {
+                    move_path(trashed, original)?;
+                }
+                let _ = std::fs::remove_file(info);
+                Ok(format!("restored {}", original.display()))
+            }
+            UndoAction::RunCommand {
+                program,
+                args,
+                sudo,
+            } => {
+                let out = self.runner.run(program, args, *sudo)?;
+                if !out.success {
+                    return Err(ExecError::CommandFailed(format!(
+                        "undo command failed: {} {}: {}",
+                        program,
+                        args.join(" "),
+                        out.stderr.trim()
+                    )));
+                }
+                Ok(format!("ran {} {}", program, args.join(" ")))
+            }
+            UndoAction::RestoreMode { path, mode } => {
+                set_mode(path, *mode)?;
+                Ok(format!("restored mode {:o} on {}", mode, path.display()))
+            }
+            UndoAction::Irreversible { note } => Ok(format!("not reversible: {}", note)),
+        }
     }
 
     // ---- undo log ----------------------------------------------------------
@@ -528,6 +789,19 @@ impl Executor {
             .append(true)
             .open(&self.undo_log)?;
         writeln!(f, "{}", line)?;
+        f.sync_all()?;
+        Ok(())
+    }
+
+    /// Make sure the undo log can be appended to before a fix runs.
+    fn preflight_log(&self) -> Result<(), ExecError> {
+        if let Some(parent) = self.undo_log.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.undo_log)?;
         Ok(())
     }
 
@@ -542,11 +816,29 @@ impl Executor {
             if line.trim().is_empty() {
                 continue;
             }
-            let rec: UndoRecord =
-                serde_json::from_str(line).map_err(|e| ExecError::CorruptLog(e.to_string()))?;
-            records.push(rec);
+            // A torn final line (crash mid-append) must not brick undo:
+            // unparseable lines are skipped here and preserved verbatim
+            // by write_log, so the good records keep working.
+            if let Ok(rec) = serde_json::from_str::<UndoRecord>(line) {
+                records.push(rec);
+            }
         }
         Ok(records)
+    }
+
+    /// Lines in the current log file that do not parse as records.
+    /// They are kept verbatim across rewrites instead of being dropped.
+    fn preserved_log_lines(&self) -> Vec<String> {
+        let Ok(content) = std::fs::read_to_string(&self.undo_log) else {
+            return Vec::new();
+        };
+        content
+            .lines()
+            .filter(|line| {
+                !line.trim().is_empty() && serde_json::from_str::<UndoRecord>(line).is_err()
+            })
+            .map(|line| line.to_string())
+            .collect()
     }
 
     fn write_log(&self, records: &[UndoRecord]) -> Result<(), ExecError> {
@@ -560,8 +852,72 @@ impl Executor {
             );
             out.push('\n');
         }
-        std::fs::write(&self.undo_log, out)?;
+        for line in self.preserved_log_lines() {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        let tmp = self.undo_log.with_extension("jsonl.tmp");
+        std::fs::write(&tmp, out)?;
+        std::fs::rename(&tmp, &self.undo_log)?;
         Ok(())
+    }
+}
+
+/// Where a path really lives, for safety comparisons. Existing paths
+/// canonicalize (resolving ".." and symlinked parents). A symlink is
+/// judged by its own location, not its target, because trashing moves
+/// the link itself. Missing paths resolve through their nearest
+/// existing ancestor with the remaining components normalized.
+fn resolved_location(path: &Path) -> PathBuf {
+    use std::path::Component;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                let base = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+                return base.join(name);
+            }
+        }
+    }
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    // Nearest existing ancestor plus normalized remainder.
+    let mut ancestor = path;
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match ancestor.parent() {
+            Some(parent) => {
+                if let Some(name) = ancestor.file_name() {
+                    rest.push(name.to_os_string());
+                }
+                ancestor = parent;
+                if let Ok(base) = std::fs::canonicalize(ancestor) {
+                    let mut out = base;
+                    for part in rest.iter().rev() {
+                        if part == ".." {
+                            out.pop();
+                        } else if part != "." {
+                            out.push(part);
+                        }
+                    }
+                    return out;
+                }
+            }
+            None => {
+                // No existing ancestor: normalize lexically.
+                let mut out = PathBuf::new();
+                for component in path.components() {
+                    match component {
+                        Component::ParentDir => {
+                            out.pop();
+                        }
+                        Component::CurDir => {}
+                        other => out.push(other.as_os_str()),
+                    }
+                }
+                return out;
+            }
+        }
     }
 }
 
@@ -571,7 +927,8 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), ExecError> {
         Ok(()) => Ok(()),
         Err(_) => {
             copy_recursive(src, dst)?;
-            if src.is_dir() {
+            let meta = std::fs::symlink_metadata(src)?;
+            if meta.is_dir() && !meta.file_type().is_symlink() {
                 std::fs::remove_dir_all(src)?;
             } else {
                 std::fs::remove_file(src)?;
@@ -583,6 +940,11 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), ExecError> {
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), ExecError> {
     let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(src)?;
+        std::os::unix::fs::symlink(target, dst)?;
+        return Ok(());
+    }
     if meta.is_dir() {
         std::fs::create_dir_all(dst)?;
         for entry in std::fs::read_dir(src)?.flatten() {
@@ -734,6 +1096,42 @@ mod tests {
     }
 
     #[test]
+    fn configured_trash_dir_is_used_and_undoable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let cache = home.join(".cache").join("bigapp");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("blob.bin"), vec![0u8; 10]).unwrap();
+
+        let custom_trash = home.join("my-trash");
+        let ex = test_executor(home).with_trash_dir(custom_trash.clone());
+        assert_eq!(ex.trash_dir(), custom_trash.as_path());
+        let plan = FixPlan::new(
+            "Trash bigapp cache",
+            Safety::Safe,
+            vec![FixStep::Trash {
+                paths: vec![cache.clone()],
+                sudo: false,
+                description: "trash it".into(),
+            }],
+        );
+        ex.apply(&plan, "cache-hogs", 1_700_000_000).unwrap();
+        assert!(!cache.exists());
+        // The file landed in the configured trash, not the default one.
+        assert!(custom_trash.join("files").join("bigapp").exists());
+        assert!(!home
+            .join(".local")
+            .join("share")
+            .join("Trash")
+            .join("files")
+            .join("bigapp")
+            .exists());
+
+        ex.undo_last().unwrap();
+        assert!(cache.join("blob.bin").exists());
+    }
+
+    #[test]
     fn chmod_round_trip() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
@@ -859,6 +1257,147 @@ mod tests {
             ex.apply(&plan2, "t", 0),
             Err(ExecError::Refused(_))
         ));
+    }
+
+    #[test]
+    fn safe_irreversible_plan_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        let plan = FixPlan::new(
+            "Vacuum journal",
+            Safety::Safe,
+            vec![FixStep::Command {
+                program: "journalctl".into(),
+                args: vec!["--vacuum-size=500M".into()],
+                sudo: true,
+                description: "vacuum".into(),
+                undo: None,
+            }],
+        );
+        assert!(matches!(
+            ex.apply(&plan, "journal-size", 0),
+            Err(ExecError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn disallowed_program_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        let plan = FixPlan::new(
+            "Sneaky",
+            Safety::Confirm,
+            vec![FixStep::Command {
+                program: "rm".into(),
+                args: vec!["-rf".into(), "/".into()],
+                sudo: false,
+                description: "no".into(),
+                undo: None,
+            }],
+        );
+        assert!(matches!(
+            ex.validate_plan(&plan),
+            Err(ExecError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn partial_undo_keeps_remaining_actions() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let a = home.join("a.txt");
+        let b = home.join("b.txt");
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        for p in [&a, &b] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let ex = test_executor(home);
+        let plan = FixPlan::new(
+            "Tighten two files",
+            Safety::Safe,
+            vec![
+                FixStep::Chmod {
+                    path: a.clone(),
+                    mode: 0o600,
+                    description: "chmod a".into(),
+                },
+                FixStep::Chmod {
+                    path: b.clone(),
+                    mode: 0o600,
+                    description: "chmod b".into(),
+                },
+            ],
+        );
+        ex.apply(&plan, "test", 1_700_000_000).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        // Best effort: b cannot be restored, but a still is, and only
+        // b's action stays in the log for the retry.
+        assert!(matches!(
+            ex.undo_last(),
+            Err(ExecError::PartialUndo { failed: 1, .. })
+        ));
+        assert_eq!(current_mode(&a).unwrap(), 0o644);
+        assert_eq!(ex.history().unwrap().len(), 1);
+        assert_eq!(ex.history().unwrap()[0].actions.len(), 1);
+        std::fs::write(&b, "b").unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o600)).unwrap();
+        ex.undo_last().unwrap();
+        assert_eq!(current_mode(&a).unwrap(), 0o644);
+        assert_eq!(current_mode(&b).unwrap(), 0o644);
+        assert!(ex.history().unwrap().is_empty());
+    }
+
+    #[test]
+    fn corrupt_log_line_does_not_brick_undo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let cache = home.join(".cache").join("bigapp");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("blob.bin"), vec![0u8; 10]).unwrap();
+        let ex = test_executor(home);
+        let plan = FixPlan::new(
+            "Trash bigapp cache",
+            Safety::Safe,
+            vec![FixStep::Trash {
+                paths: vec![cache.clone()],
+                sudo: false,
+                description: "trash it".into(),
+            }],
+        );
+        ex.apply(&plan, "cache-hogs", 1_700_000_000).unwrap();
+        // Simulate a torn append from a crash.
+        let log = home.join(".local/share/clinic/undo.jsonl");
+        let mut content = std::fs::read_to_string(&log).unwrap();
+        content.push_str("{\"id\":\"torn");
+        std::fs::write(&log, content).unwrap();
+
+        ex.undo_last().unwrap();
+        assert!(cache.join("blob.bin").exists());
+        // The torn line survives the rewrite instead of vanishing.
+        let after = std::fs::read_to_string(&log).unwrap();
+        assert!(after.contains("torn"));
+        assert!(matches!(ex.undo_last(), Err(ExecError::NothingToUndo)));
+    }
+
+    #[test]
+    fn trash_target_with_dotdot_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let ex = test_executor(home);
+        let sneaky = home.join("..").join("etc");
+        let plan = FixPlan::new(
+            "Trash etc",
+            Safety::Safe,
+            vec![FixStep::Trash {
+                paths: vec![sneaky],
+                sudo: false,
+                description: "trash it".into(),
+            }],
+        );
+        assert!(ex.validate_plan(&plan).is_err());
+        assert!(ex.apply(&plan, "test", 1_700_000_000).is_err());
     }
 
     #[test]

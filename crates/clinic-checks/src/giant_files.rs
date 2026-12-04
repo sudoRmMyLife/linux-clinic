@@ -21,7 +21,7 @@ impl Check for GiantFilesCheck {
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
         let min_bytes = ctx.config.thresholds.giant_file_bytes;
         let min_age = ctx.config.thresholds.giant_age_days;
-        let trash = sys::trash_dir();
+        let trash = ctx.config.trash_dir();
         let mut giants: Vec<(std::path::PathBuf, u64, u64)> = Vec::new();
 
         sys::walk_bounded(&ctx.home, MAX_DEPTH, false, &mut |path, meta, _depth| {

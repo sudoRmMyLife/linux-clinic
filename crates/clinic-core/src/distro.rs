@@ -116,14 +116,13 @@ fn family_for(id: &str, id_like: &str) -> DistroFamily {
         .collect();
     for t in &tokens {
         match *t {
-            "arch" | "manjaro" | "endeavouros" | "artix" | "garuda" | "cachyos" => {
+            "arch" | "manjaro" | "endeavouros" | "artix" | "garuda" | "cachyos" | "steamos" => {
                 return DistroFamily::Arch
             }
             "debian" | "ubuntu" | "linuxmint" | "pop" | "elementary" | "zorin" | "kali"
             | "raspbian" | "mx" => return DistroFamily::Debian,
-            "fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "nobara" | "ultramarine" => {
-                return DistroFamily::Fedora
-            }
+            "fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "nobara" | "ultramarine"
+            | "bazzite" | "aurora" | "bluefin" => return DistroFamily::Fedora,
             _ => {}
         }
     }

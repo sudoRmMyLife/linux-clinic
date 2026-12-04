@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img">
+<title>Linux Clinic health score 54 out of 100, Sluggish</title>
+<desc>Health score 54 of 100 (Sluggish) on Arch Linux, 2026-12-04. Your penguin is carrying extra weight. Time for treatment.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#071018"/>
+<stop offset="1" stop-color="#0b2530"/>
+</linearGradient>
+<pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1.6" fill="#2dd4bf" fill-opacity="0.07"/>
+</pattern>
+<style>
+.brand { font: 800 42px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #e6fffa; }
+.tagline { font: 400 20px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #8fb8b0; }
+.score { font: 800 124px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; }
+.of100 { font: 700 34px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #8fb8b0; }
+.mood { font: 800 30px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; }
+.blurb { font: 400 19px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #a7c9c2; }
+.head { font: 700 16px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #2dd4bf; letter-spacing: 2px; }
+.note { font: 400 13px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #6b8f88; }
+.cat { font: 600 17px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #d7e6e2; }
+.val { font: 600 16px 'Cascadia Code', 'DejaVu Sans Mono', Consolas, monospace; fill: #e6fffa; }
+.ded { font: 600 16px 'Cascadia Code', 'DejaVu Sans Mono', Consolas, monospace; fill: #fbbf24; }
+.finding { font: 400 19px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #d7e6e2; }
+.rank { font: 700 19px 'Cascadia Code', 'DejaVu Sans Mono', Consolas, monospace; fill: #2dd4bf; }
+.badge { font: 700 15px 'Cascadia Code', 'DejaVu Sans Mono', Consolas, monospace; fill: #fbbf24; }
+.metalabel { font: 700 15px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #6b8f88; letter-spacing: 1px; }
+.metaval { font: 600 18px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #e6fffa; }
+.pill { font: 800 20px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #06231f; }
+.foot { font: 400 15px 'Segoe UI', 'Noto Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif; fill: #6b8f88; }
+</style>
+</defs>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<rect width="1200" height="630" fill="url(#dots)"/>
+<circle cx="1120" cy="40" r="190" fill="#fbbf24" fill-opacity="0.06"/>
+<rect x="16" y="16" width="1168" height="598" rx="28" fill="none" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="2"/>
+<rect x="40" y="36" width="330" height="558" rx="20" fill="#0a1f2a" fill-opacity="0.72" stroke="#2dd4bf" stroke-opacity="0.18"/>
+<g id="penguin-sluggish" transform="translate(55,48)">
+<ellipse cx="150" cy="302" rx="95" ry="16" fill="#000000" fill-opacity="0.25"/>
+<ellipse cx="56" cy="215" rx="16" ry="52" fill="#0f172a" transform="rotate(12 56 215)"/>
+<ellipse cx="244" cy="215" rx="16" ry="52" fill="#0f172a" transform="rotate(-12 244 215)"/>
+<ellipse cx="150" cy="190" rx="96" ry="122" fill="#0f172a" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="2"/>
+<ellipse cx="150" cy="238" rx="56" ry="74" fill="#f8fafc"/>
+<ellipse cx="112" cy="318" rx="30" ry="10" fill="#f59e0b"/>
+<ellipse cx="188" cy="318" rx="30" ry="10" fill="#f59e0b"/>
+<polygon points="134,148 166,148 150,166" fill="#f59e0b"/>
+<circle cx="118" cy="132" r="14" fill="#f8fafc"/>
+<circle cx="182" cy="132" r="14" fill="#f8fafc"/>
+<circle cx="118" cy="137" r="6" fill="#0f172a"/>
+<circle cx="182" cy="137" r="6" fill="#0f172a"/>
+<path d="M104 132 A14 14 0 0 1 132 132 Z" fill="#0f172a"/>
+<path d="M168 132 A14 14 0 0 1 196 132 Z" fill="#0f172a"/>
+<path d="M104 108 Q118 102 132 108" fill="none" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+<path d="M168 108 Q182 102 196 108" fill="none" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+<path d="M232 96 Q244 114 244 124 A12 12 0 1 1 220 124 Q220 114 232 96 Z" fill="#38bdf8"/>
+</g>
+<rect x="105" y="402" width="200" height="40" rx="20" fill="#fbbf24"/>
+<text x="205" y="429" text-anchor="middle" class="pill">Sluggish</text>
+<text x="64" y="478" class="metalabel">DISTRO</text>
+<text x="152" y="478" class="metaval">Arch Linux</text>
+<text x="64" y="505" class="metalabel">DATE</text>
+<text x="152" y="505" class="metaval">2026-12-04</text>
+<text x="64" y="532" class="metalabel">FINDINGS</text>
+<text x="152" y="532" class="metaval">13 findings</text>
+<text x="64" y="559" class="metalabel">RECLAIM</text>
+<text x="152" y="559" class="metaval">25.6 GB reclaimable</text>
+<text x="64" y="586" class="metalabel">BOOT</text>
+<text x="152" y="586" class="metaval">1m 10s flagged</text>
+<text x="410" y="80" class="brand">Linux Clinic</text>
+<text x="410" y="108" class="tagline">Take your penguin to the vet.</text>
+<text x="410" y="218" class="score" fill="#fbbf24">54</text>
+<text x="558" y="218" class="of100">/100</text>
+<text x="663" y="168" class="mood" fill="#fbbf24">Sluggish</text>
+<text x="663" y="198" class="blurb">Your penguin is carrying extra weight.</text>
+<text x="663" y="224" class="blurb">Time for treatment.</text>
+<rect x="410" y="246" width="730" height="14" rx="7" fill="#12303a"/>
+<rect x="410" y="246" width="394" height="14" rx="7" fill="#fbbf24"/>
+<rect x="739" y="242" width="2" height="22" fill="#6b8f88" fill-opacity="0.55"/>
+<text x="739" y="278" text-anchor="middle" class="note">45</text>
+<rect x="921" y="242" width="2" height="22" fill="#6b8f88" fill-opacity="0.55"/>
+<text x="921" y="278" text-anchor="middle" class="note">70</text>
+<rect x="1067" y="242" width="2" height="22" fill="#6b8f88" fill-opacity="0.55"/>
+<text x="1067" y="278" text-anchor="middle" class="note">90</text>
+<text x="410" y="304" class="head">SCORE BY CATEGORY</text>
+<text x="1140" y="304" text-anchor="end" class="note">remaining / weight</text>
+<text x="410" y="326" class="cat">Disk pressure</text>
+<rect x="600" y="314" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="314" width="210" height="14" rx="7" fill="#fbbf24"/>
+<text x="965" y="326" class="val">15/25<tspan class="ded" dx="6">(-10)</tspan></text>
+<text x="410" y="351" class="cat">Boot time</text>
+<rect x="600" y="339" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="339" width="210" height="14" rx="7" fill="#fbbf24"/>
+<text x="965" y="351" class="val">12/20<tspan class="ded" dx="6">(-8)</tspan></text>
+<text x="410" y="376" class="cat">Failed services</text>
+<rect x="600" y="364" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="364" width="280" height="14" rx="7" fill="#2dd4bf"/>
+<text x="965" y="376" class="val">16/20<tspan class="ded" dx="6">(-4)</tspan></text>
+<text x="410" y="401" class="cat">Reclaimable junk</text>
+<rect x="600" y="389" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="389" width="0" height="14" rx="7" fill="#fb7185"/>
+<text x="965" y="401" class="val">0/15<tspan class="ded" dx="6">(-15)</tspan></text>
+<text x="410" y="426" class="cat">Hygiene</text>
+<rect x="600" y="414" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="414" width="210" height="14" rx="7" fill="#fbbf24"/>
+<text x="965" y="426" class="val">6/10<tspan class="ded" dx="6">(-4)</tspan></text>
+<text x="410" y="451" class="cat">Package freshness</text>
+<rect x="600" y="439" width="350" height="14" rx="7" fill="#12303a"/>
+<rect x="600" y="439" width="175" height="14" rx="7" fill="#fbbf24"/>
+<text x="965" y="451" class="val">5/10<tspan class="ded" dx="6">(-5)</tspan></text>
+<text x="410" y="480" class="head">TOP FINDINGS</text>
+<text x="410" y="504" class="rank">1.</text>
+<text x="448" y="504" class="finding">Root filesystem is 87% full</text>
+<rect x="1032" y="487" width="108" height="22" rx="11" fill="#2a2008" stroke="#fbbf24" stroke-opacity="0.35"/>
+<text x="1086" y="502" text-anchor="middle" class="badge">-10</text>
+<text x="410" y="528" class="rank">2.</text>
+<text x="448" y="528" class="finding">System journal is 4.2 GB</text>
+<rect x="1032" y="511" width="108" height="22" rx="11" fill="#2a2008" stroke="#fbbf24" stroke-opacity="0.35"/>
+<text x="1086" y="526" text-anchor="middle" class="badge">-6</text>
+<text x="410" y="552" class="rank">3.</text>
+<text x="448" y="552" class="finding">63 package updates pending</text>
+<rect x="1032" y="535" width="108" height="22" rx="11" fill="#2a2008" stroke="#fbbf24" stroke-opacity="0.35"/>
+<text x="1086" y="550" text-anchor="middle" class="badge">-5</text>
+<text x="410" y="576" class="rank">4.</text>
+<text x="448" y="576" class="finding">Docker holds 11.2 GB of prunable space</text>
+<rect x="1032" y="559" width="108" height="22" rx="11" fill="#2a2008" stroke="#fbbf24" stroke-opacity="0.35"/>
+<text x="1086" y="574" text-anchor="middle" class="badge">-5</text>
+<text x="410" y="598" class="foot">Install: linux-clinic.vercel.app/install.sh</text>
+<text x="1140" y="598" text-anchor="end" class="foot">github.com/sudoRmMyLife/linux-clinic</text>
+</svg>

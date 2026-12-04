@@ -5,10 +5,12 @@
 set -eu
 
 REPO="sudoRmMyLife/linux-clinic"
-INSTALL_DIR="${CLINIC_INSTALL_DIR:-$HOME/.local/bin}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'clinic install: %s\n' "$*" >&2; exit 1; }
+
+[ -n "${HOME:-}" ] || die "HOME is not set; set HOME or CLINIC_INSTALL_DIR and retry"
+INSTALL_DIR="${CLINIC_INSTALL_DIR:-$HOME/.local/bin}"
 
 # --- detect architecture ----------------------------------------------------
 arch="$(uname -m)"
@@ -20,7 +22,7 @@ esac
 
 # --- pick a downloader --------------------------------------------------------
 if command -v curl >/dev/null 2>&1; then
-  download() { curl -fsSL "$1" -o "$2"; }
+  download() { curl -fsSL --proto '=https' --tlsv1.2 "$1" -o "$2"; }
 elif command -v wget >/dev/null 2>&1; then
   download() { wget -q "$1" -O "$2"; }
 else
@@ -32,12 +34,16 @@ version="${CLINIC_VERSION:-}"
 if [ -z "$version" ]; then
   # Follow the redirect from /releases/latest to learn the tag.
   if command -v curl >/dev/null 2>&1; then
-    version="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed 's|.*/tag/||')"
+    version="$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed 's|.*/tag/||')"
   else
     version="$(wget -qO- --server-response "https://github.com/$REPO/releases/latest" 2>&1 | grep -i '^  Location:' | tail -1 | sed 's|.*/tag/||;s|[[:space:]]||g')"
   fi
 fi
 [ -n "$version" ] || die "could not determine the latest release version"
+case "$version" in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) die "unexpected release version: $version" ;;
+esac
 
 tarball="clinic-$version-$target.tar.gz"
 base="https://github.com/$REPO/releases/download/$version"
@@ -49,23 +55,21 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 say "Downloading Linux Clinic $version ($target)..."
 download "$base/$tarball" "$tmp/$tarball" || die "download failed: $base/$tarball"
 
-# --- verify checksum when available --------------------------------------------
-if download "$base/$tarball.sha256" "$tmp/$tarball.sha256" 2>/dev/null; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$tmp" && sha256sum -c "$tarball.sha256" >/dev/null) || die "checksum verification failed"
-    say "Checksum verified."
-  elif command -v shasum >/dev/null 2>&1; then
-    (cd "$tmp" && shasum -a 256 -c "$tarball.sha256" >/dev/null) || die "checksum verification failed"
-    say "Checksum verified."
-  else
-    say "No sha256 tool found; skipping checksum verification."
-  fi
+# --- verify checksum ----------------------------------------------------------
+download "$base/$tarball.sha256" "$tmp/$tarball.sha256" || die "checksum file missing: $base/$tarball.sha256"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$tmp" && sha256sum -c "$tarball.sha256" >/dev/null) || die "checksum verification failed"
+  say "Checksum verified."
+elif command -v shasum >/dev/null 2>&1; then
+  (cd "$tmp" && shasum -a 256 -c "$tarball.sha256" >/dev/null) || die "checksum verification failed"
+  say "Checksum verified."
 else
-  say "No checksum file published for this release; skipping verification."
+  die "need sha256sum or shasum to verify the download"
 fi
 
 # --- install --------------------------------------------------------------------
 tar -xzf "$tmp/$tarball" -C "$tmp"
+[ -f "$tmp/clinic" ] || die "release tarball did not contain the clinic binary"
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "$tmp/clinic" "$INSTALL_DIR/clinic" 2>/dev/null || {
   cp "$tmp/clinic" "$INSTALL_DIR/clinic"

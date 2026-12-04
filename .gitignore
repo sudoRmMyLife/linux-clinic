@@ -1,2 +1,9 @@
 /target
 clinic-card.svg
+
+# Local working files, not part of the public repo
+launch-*.md
+audit-*.md
+work-log.md
+clinic-tui-frame.png
+indexnow-key.txt

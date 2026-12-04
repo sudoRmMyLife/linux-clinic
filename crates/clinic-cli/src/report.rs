@@ -21,6 +21,12 @@ pub fn render_text(report: &Report) -> String {
         score.mood.label(),
         score.mood.blurb()
     ));
+    if !report.skipped.is_empty() {
+        out.push_str(&format!(
+            "Coverage note: {} check(s) could not run on this system (listed at the end), so this score covers the checks that did run.\n\n",
+            report.skipped.len()
+        ));
+    }
 
     // Category breakdown: every deduction with its reason.
     out.push_str("Score breakdown (every point deducted names its reason):\n");
@@ -36,7 +42,11 @@ pub fn render_text(report: &Report) -> String {
         }
         out.push('\n');
         for r in &cat.reasons {
-            out.push_str(&format!("      -{:.1}  {}\n", r.points, r.reason));
+            out.push_str(&format!(
+                "      -{:.1}  {}\n",
+                r.points,
+                sys::sanitize_display(&r.reason)
+            ));
         }
     }
     out.push('\n');
@@ -58,7 +68,11 @@ pub fn render_text(report: &Report) -> String {
     }
 
     if report.findings.is_empty() {
-        out.push_str("No findings. Your penguin is in perfect health.\n");
+        if report.skipped.is_empty() {
+            out.push_str("No findings. Your penguin is in perfect health.\n");
+        } else {
+            out.push_str("No findings in the checks that ran. Some checks were skipped (listed below), so this is not a full clean bill of health.\n");
+        }
     }
 
     for family in Family::all() {
@@ -72,17 +86,24 @@ pub fn render_text(report: &Report) -> String {
             findings.len()
         ));
         for f in findings {
-            out.push_str(&format!("[{}] {}\n", f.severity.label(), f.title));
+            // Titles and explanations carry system text (file names, log
+            // lines). Strip control characters before they reach a
+            // terminal.
+            out.push_str(&format!(
+                "[{}] {}\n",
+                f.severity.label(),
+                sys::sanitize_display(&f.title)
+            ));
             out.push_str(&format!("  id: {}\n", f.id));
             for line in f.explanation.lines() {
-                out.push_str(&format!("  {}\n", line));
+                out.push_str(&format!("  {}\n", sys::sanitize_display(line)));
             }
             if let Some(d) = &f.deduction {
                 out.push_str(&format!(
                     "  score: -{:.1} pts ({}): {}\n",
                     d.points,
                     d.category.label(),
-                    d.reason
+                    sys::sanitize_display(&d.reason)
                 ));
             }
             match &f.fix {

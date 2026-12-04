@@ -6,14 +6,17 @@
 
 mod card;
 mod report;
+mod tools;
 
 use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 
 use clinic_core::{
-    run_checks, CheckContext, Config, Executor, Report, Safety, Snapshot, SnapshotStore,
+    collect_logs, collect_net, collect_vitals, run_checks, CheckContext, Config, Executor,
+    LogOptions, NetOptions, Report, Safety, Snapshot, SnapshotStore, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -23,6 +26,12 @@ use clinic_core::{
     about = "Linux Clinic: take your penguin to the vet. A Linux doctor that diagnoses your system and fixes it safely."
 )]
 struct Cli {
+    /// Use this config file instead of the default locations
+    /// (~/.config/linux-clinic/config.toml, with the legacy
+    /// ~/.config/clinic/config.toml layered under it)
+    #[arg(long, global = true, value_name = "PATH")]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -32,26 +41,98 @@ enum Commands {
     /// Run a checkup and print the report (no changes made)
     Check {
         /// Print the report as JSON (for scripts and CI)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "flex")]
         json: bool,
+        /// Print a one-line score summary to share
+        #[arg(long)]
+        flex: bool,
+        /// Use demo data instead of scanning this machine (changes nothing)
+        #[arg(long)]
+        demo: bool,
     },
     /// Apply a fix: `clinic fix <id>` or `clinic fix --all-safe`
     Fix {
         /// Finding id from `clinic check` output
         id: Option<String>,
         /// Apply every fix marked safe
-        #[arg(long)]
+        #[arg(long, conflicts_with = "id")]
         all_safe: bool,
         /// Skip confirmation prompts (previews are still printed)
         #[arg(long)]
         yes: bool,
+        /// Print the exact commands and change nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Undo the last applied fix
     Undo,
-    /// Write a shareable SVG report card to ./clinic-card.svg
-    Card,
+    /// Share your score: SVG card file, or a text card with --term
+    Card {
+        /// Print a compact text card for terminals and chat instead of
+        /// writing an SVG file (color on a TTY, plain when piped)
+        #[arg(long)]
+        term: bool,
+        /// Output file (default: clinic-card.svg, or stdout with --term)
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Use demo data instead of scanning this machine (changes nothing)
+        #[arg(long)]
+        demo: bool,
+    },
     /// Run the TUI with demo data (nothing on disk changes)
     Demo,
+    /// Show how the machine is doing right now: processor, memory, load,
+    /// temperatures, and top processes, explained in plain language
+    Vitals {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// How many processes to list in each top list
+        #[arg(long, default_value_t = 8)]
+        top: usize,
+        /// Milliseconds between the two CPU samples
+        #[arg(long, default_value_t = 250)]
+        sample_ms: u64,
+    },
+    /// Digest recent system errors from the journal (or log files),
+    /// grouped so repeats count once, each with a hint
+    Logs {
+        /// Print the digest as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// Time window for journalctl, for example "24 hours ago" or "yesterday"
+        #[arg(long, default_value = "24 hours ago")]
+        since: String,
+        /// Maximum journal entries to scan
+        #[arg(long, default_value_t = 2000)]
+        lines: usize,
+        /// Maximum error groups to show
+        #[arg(long, default_value_t = 12)]
+        limit: usize,
+        /// Only this unit (for example sshd.service)
+        #[arg(long)]
+        unit: Option<String>,
+    },
+    /// List listening ports and active connections, explained by process
+    /// with an expected or worth-a-look read. Sends no network traffic
+    Net {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// Maximum active connections to list
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        /// Also list transitional connection states (TIME_WAIT and friends)
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show the effective configuration, or create a starter config file
+    Config {
+        /// Write a starter config file with every option explained
+        /// (refuses to overwrite an existing file)
+        #[arg(long)]
+        init: bool,
+    },
 }
 
 fn main() {
@@ -61,68 +142,240 @@ fn main() {
     }
 }
 
+/// Write to stdout without panicking on a closed pipe: `clinic check |
+/// head` should end quietly, not with a panic message.
+fn emit(text: &str) {
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(text.as_bytes());
+}
+
+fn emitln(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{}", text);
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let config_path = cli.config.as_deref();
     match cli.command {
         None => {
-            if std::io::stdout().is_terminal() {
-                let config = load_config();
-                let report = checkup(&config);
-                let executor = Executor::system(config.protected_paths.clone());
+            require_home()?;
+            if std::io::stdout().is_terminal()
+                && std::io::stdin().is_terminal()
+                && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(false)
+            {
+                let config = load_config(config_path)?;
+                let report = checkup(&config, true);
+                let executor = Executor::system_with_config(&config);
                 let app = clinic_tui::app::App::new_real(report, executor, config);
                 clinic_tui::run(app)
             } else {
                 // Piped output: fall back to the text report.
-                let config = load_config();
-                let report = checkup(&config);
-                print!("{}", report::render_text(&report));
+                let config = load_config(config_path)?;
+                let report = checkup(&config, true);
+                emit(&report::render_text(&report));
                 Ok(())
             }
         }
-        Some(Commands::Check { json }) => {
-            let config = load_config();
-            let report = checkup(&config);
-            if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                print!("{}", report::render_text(&report));
+        Some(Commands::Check { json, flex, demo }) => {
+            if !demo {
+                require_home()?;
             }
-            Ok(())
+            cmd_check(config_path, json, flex, demo)
         }
-        Some(Commands::Fix { id, all_safe, yes }) => cmd_fix(id, all_safe, yes),
-        Some(Commands::Undo) => cmd_undo(),
-        Some(Commands::Card) => cmd_card(),
-        Some(Commands::Demo) => clinic_tui::run(clinic_tui::app::App::new_demo()),
+        Some(Commands::Fix {
+            id,
+            all_safe,
+            yes,
+            dry_run,
+        }) => {
+            require_home()?;
+            cmd_fix(config_path, id, all_safe, yes, dry_run)
+        }
+        Some(Commands::Undo) => {
+            require_home()?;
+            cmd_undo(config_path)
+        }
+        Some(Commands::Card { term, out, demo }) => {
+            if !demo {
+                require_home()?;
+            }
+            cmd_card(config_path, term, out, demo)
+        }
+        Some(Commands::Demo) => {
+            if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+                bail!("the demo is interactive and needs a terminal. For a text report run `clinic check`, or `clinic check --demo` for sample data.");
+            }
+            clinic_tui::run(clinic_tui::app::App::new_demo())
+        }
+        Some(Commands::Vitals {
+            json,
+            top,
+            sample_ms,
+        }) => cmd_vitals(json, top, sample_ms),
+        Some(Commands::Logs {
+            json,
+            since,
+            lines,
+            limit,
+            unit,
+        }) => cmd_logs(json, since, lines, limit, unit),
+        Some(Commands::Net { json, limit, all }) => cmd_net(json, limit, all),
+        Some(Commands::Config { init }) => cmd_config(config_path, init),
     }
 }
 
-fn load_config() -> Config {
-    match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("clinic: warning: {} (using defaults)", e);
-            Config::default()
-        }
+/// Checkups scan the home folder, so they need one that can be
+/// trusted. Without a safe home the clinic refuses instead of
+/// scanning the filesystem root or the current directory.
+fn require_home() -> Result<()> {
+    if clinic_core::sys::home_dir_checked().is_none() {
+        bail!(
+            "no safe home directory found (HOME is unset, relative, or \"/\", and no passwd entry matches). Set HOME to your home folder and try again."
+        );
     }
+    Ok(())
+}
+
+/// Load configuration. Without `--config`, problems in the default
+/// files are warnings (the layers that parsed still apply). With an
+/// explicit `--config`, a missing or malformed file is an error,
+/// because the user named that file.
+fn load_config(path: Option<&std::path::Path>) -> Result<Config> {
+    match path {
+        Some(p) => Config::load_file(p).map_err(|e| anyhow::anyhow!(e)),
+        None => match Config::load() {
+            Ok(c) => {
+                for w in &c.load_warnings {
+                    eprintln!("clinic: warning: {}", w);
+                }
+                Ok(c)
+            }
+            Err(e) => {
+                eprintln!("clinic: warning: {} (using defaults)", e);
+                Ok(Config::default())
+            }
+        },
+    }
+}
+
+fn cmd_vitals(json: bool, top: usize, sample_ms: u64) -> Result<()> {
+    let report = collect_vitals(&VitalsOptions { top, sample_ms });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_vitals(&report));
+    }
+    Ok(())
+}
+
+fn cmd_logs(
+    json: bool,
+    since: String,
+    lines: usize,
+    limit: usize,
+    unit: Option<String>,
+) -> Result<()> {
+    let digest = collect_logs(&LogOptions {
+        since,
+        lines,
+        limit,
+        unit,
+    });
+    if json {
+        emitln(&serde_json::to_string_pretty(&digest)?);
+    } else {
+        emit(&tools::render_logs(&digest));
+    }
+    Ok(())
+}
+
+fn cmd_net(json: bool, limit: usize, all: bool) -> Result<()> {
+    let report = collect_net(&NetOptions { limit, all });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_net(&report));
+    }
+    Ok(())
+}
+
+fn cmd_config(path: Option<&std::path::Path>, init: bool) -> Result<()> {
+    if init {
+        let target = match path {
+            Some(p) => p.to_path_buf(),
+            None => clinic_core::config::primary_config_path(),
+        };
+        if target.exists() {
+            println!(
+                "A config file already exists at {}. It was left untouched.",
+                target.display()
+            );
+            println!("Run `clinic config` to see the effective settings.");
+            return Ok(());
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Migrating from the legacy location: copy the existing settings
+        // across instead of writing defaults over them. The legacy file
+        // is left in place and keeps being read under the new one.
+        let legacy = clinic_core::config::legacy_config_path();
+        if path.is_none() && legacy.exists() {
+            if let Ok(existing) = std::fs::read_to_string(&legacy) {
+                let migrated = format!(
+                    "# Migrated from {} by `clinic config --init`.\n# Your existing settings are preserved below. The legacy file\n# is still read first and this file is layered on top of it,\n# so you can delete the legacy file whenever you are ready.\n\n{}",
+                    legacy.display(),
+                    existing
+                );
+                std::fs::write(&target, migrated)?;
+                println!(
+                    "Migrated your existing config from {} to {}.",
+                    legacy.display(),
+                    target.display()
+                );
+                println!("Your settings are unchanged. Run `clinic config` to confirm, and delete the legacy file whenever you are ready.");
+                return Ok(());
+            }
+        }
+        std::fs::write(&target, Config::example_toml())?;
+        println!("Wrote a starter config to {}.", target.display());
+        println!("Every option is explained in comments. Edit it, then run `clinic config` to confirm the effective settings.");
+        return Ok(());
+    }
+    let config = load_config(path)?;
+    print!("{}", tools::render_config(&config, path));
+    Ok(())
 }
 
 /// Run all checks, attach change-tracking lines, and save a snapshot.
-fn checkup(config: &Config) -> Report {
+fn checkup(config: &Config, save_snapshot: bool) -> Report {
     let ctx = CheckContext::system(config.clone());
     let mut report = run_checks(&clinic_checks::all_checks(), &ctx);
-    let store = SnapshotStore::system();
-    let snapshot = Snapshot::capture(&report, &ctx.home);
-    if let Some(prev) = store.last() {
-        report.changes = snapshot.diff(&prev);
+    // Capturing a snapshot walks the home directory sizing subdirs.
+    // Machine-facing runs (JSON, flex, card) skip it: they do not show
+    // change tracking, and CI should not pay for a home walk.
+    if save_snapshot {
+        let store = SnapshotStore::system();
+        let snapshot = Snapshot::capture(&report, &ctx.home);
+        if let Some(prev) = store.last() {
+            report.changes = snapshot.diff(&prev);
+        }
+        let _ = store.save(snapshot);
     }
-    let _ = store.save(snapshot);
     report
 }
 
-fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
-    let config = load_config();
-    let executor = Executor::system(config.protected_paths.clone());
-    let report = checkup(&config);
+fn cmd_fix(
+    config_path: Option<&std::path::Path>,
+    id: Option<String>,
+    all_safe: bool,
+    yes: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let config = load_config(config_path)?;
+    let executor = Executor::system_with_config(&config);
+    let report = checkup(&config, true);
 
     if all_safe {
         let safe: Vec<_> = report
@@ -136,31 +389,53 @@ fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
         }
         println!("{} safe fix(es) available:\n", safe.len());
         for f in &safe {
-            println!("  {}: {}", f.id, f.fix.as_ref().unwrap().title);
+            print_preview(f, f.fix.as_ref().unwrap(), executor.trash_dir());
         }
-        println!();
+        if dry_run {
+            println!("Dry run: nothing changed.");
+            return Ok(());
+        }
+        // Validate before asking: refused fixes are reported and left
+        // out, so consent only covers fixes that will actually run.
+        let mut runnable: Vec<_> = Vec::new();
+        for f in safe {
+            match executor.validate_plan(f.fix.as_ref().unwrap()) {
+                Ok(()) => runnable.push(f),
+                Err(e) => println!("  skipped {}: {}\n", f.id, e),
+            }
+        }
+        if runnable.is_empty() {
+            println!("No safe fixes can run. Nothing changed.");
+            return Ok(());
+        }
         if !yes && !confirm("Apply all of them?") {
             println!("Cancelled. Nothing changed.");
             return Ok(());
         }
         let mut applied = 0;
-        for f in safe {
+        let mut failed = 0;
+        for f in runnable {
             let plan = f.fix.as_ref().unwrap();
-            print_preview(f, plan);
             match executor.apply(plan, &f.id, clinic_core::sys::now_unix()) {
                 Ok(_) => {
                     println!("  applied.\n");
                     applied += 1;
                 }
-                Err(e) => println!("  failed: {}\n", e),
+                Err(e) => {
+                    println!("  failed: {}\n", e);
+                    failed += 1;
+                }
             }
         }
-        let after = checkup(&config);
+        let after = checkup(&config, true);
         println!(
             "Applied {} fix(es). Health score: {} -> {}",
             applied, report.score.total, after.score.total
         );
         println!("Undo the last one with `clinic undo`.");
+        if failed > 0 {
+            bail!("{} safe fix(es) failed", failed);
+        }
         return Ok(());
     }
 
@@ -172,10 +447,16 @@ fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
     };
     let finding = match report.finding(&id) {
         Some(f) => f,
-        None => bail!(
-            "no finding with id '{}'. Run `clinic check` to list current findings.",
-            id
-        ),
+        None => {
+            let hint = suggest_id(&report, &id)
+                .map(|s| format!(" Did you mean '{}'?", s))
+                .unwrap_or_default();
+            bail!(
+                "no finding with id '{}'.{} Run `clinic check` to list current findings.",
+                id,
+                hint
+            )
+        }
     };
     let plan = match &finding.fix {
         Some(p) => p,
@@ -185,13 +466,18 @@ fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
             return Ok(());
         }
     };
-    print_preview(finding, plan);
+    print_preview(finding, plan, executor.trash_dir());
+    if dry_run {
+        println!("Dry run: nothing changed.");
+        return Ok(());
+    }
+    executor.validate_plan(plan)?;
     if !yes && !confirm("Apply this fix?") {
         println!("Cancelled. Nothing changed.");
         return Ok(());
     }
     executor.apply(plan, &finding.id, clinic_core::sys::now_unix())?;
-    let after = checkup(&config);
+    let after = checkup(&config, true);
     println!(
         "Applied. Health score: {} -> {}",
         report.score.total, after.score.total
@@ -200,12 +486,16 @@ fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn print_preview(finding: &clinic_core::Finding, plan: &clinic_core::FixPlan) {
+fn print_preview(
+    finding: &clinic_core::Finding,
+    plan: &clinic_core::FixPlan,
+    trash_dir: &std::path::Path,
+) {
     println!("Fix: {} (finding: {})", plan.title, finding.id);
     println!("Exactly these commands will run:");
     for step in &plan.steps {
         println!("  • {}", step.description());
-        for cmd in step.preview() {
+        for cmd in step.preview_with_trash(trash_dir) {
             println!("    $ {}", cmd);
         }
     }
@@ -220,12 +510,16 @@ fn print_preview(finding: &clinic_core::Finding, plan: &clinic_core::FixPlan) {
     println!();
 }
 
-fn cmd_undo() -> Result<()> {
-    let config = load_config();
-    let executor = Executor::system(config.protected_paths.clone());
+fn cmd_undo(config_path: Option<&std::path::Path>) -> Result<()> {
+    let config = load_config(config_path)?;
+    let executor = Executor::system_with_config(&config);
     match executor.undo_last() {
         Ok(report) => {
-            println!("Undid: {}", report.record.title);
+            if report.record.all_irreversible() {
+                println!("Nothing to reverse: {} was permanent.", report.record.title);
+            } else {
+                println!("Undid: {}", report.record.title);
+            }
             for note in &report.notes {
                 println!("  · {}", note);
             }
@@ -239,19 +533,121 @@ fn cmd_undo() -> Result<()> {
     }
 }
 
-fn cmd_card() -> Result<()> {
-    let config = load_config();
-    let report = checkup(&config);
-    let svg = card::render_svg(&report);
-    let path = std::path::Path::new("clinic-card.svg");
-    std::fs::write(path, svg)?;
+/// Report for share commands. Demo mode never scans and never saves a
+/// snapshot, so it is safe for screenshots and samples.
+fn report_for(
+    config_path: Option<&std::path::Path>,
+    demo: bool,
+    save_snapshot: bool,
+) -> Result<Report> {
+    if demo {
+        Ok(clinic_tui::demo::demo_report())
+    } else {
+        let config = load_config(config_path)?;
+        Ok(checkup(&config, save_snapshot))
+    }
+}
+
+fn cmd_check(
+    config_path: Option<&std::path::Path>,
+    json: bool,
+    flex: bool,
+    demo: bool,
+) -> Result<()> {
+    let report = report_for(config_path, demo, !json && !flex)?;
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else if flex {
+        emitln(&card::render_flex(&report));
+    } else {
+        emit(&report::render_text(&report));
+    }
+    Ok(())
+}
+
+/// Color only when a human is looking at a terminal: piped or redirected
+/// output stays plain so it pastes cleanly into chat and issues.
+fn term_use_color() -> bool {
+    std::io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+}
+
+fn cmd_card(
+    config_path: Option<&std::path::Path>,
+    term: bool,
+    out: Option<PathBuf>,
+    demo: bool,
+) -> Result<()> {
+    let report = report_for(config_path, demo, false)?;
+    if term {
+        match out {
+            Some(path) => {
+                // Files always get the plain form: no ANSI codes on disk.
+                std::fs::write(&path, card::render_term(&report, false))?;
+                println!(
+                    "Wrote {} (score {}/100, {}). Share it anywhere.",
+                    path.display(),
+                    report.score.total,
+                    report.score.mood.label()
+                );
+            }
+            None => emit(&card::render_term(&report, term_use_color())),
+        }
+        return Ok(());
+    }
+    let path = out.unwrap_or_else(|| PathBuf::from("clinic-card.svg"));
+    std::fs::write(&path, card::render_svg(&report)).map_err(|e| {
+        anyhow::anyhow!(
+            "could not write {} (current directory: {}): {}",
+            path.display(),
+            std::env::current_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|_| "unknown".to_string()),
+            e
+        )
+    })?;
     println!(
         "Wrote {} (score {}/100, {}). Share it anywhere.",
         path.display(),
         report.score.total,
         report.score.mood.label()
     );
+    println!(
+        "Need a PNG? rsvg-convert {} -o {}",
+        path.display(),
+        path.with_extension("png").display()
+    );
     Ok(())
+}
+
+/// Closest current finding id, for "did you mean" hints on typos.
+fn suggest_id(report: &Report, id: &str) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for f in &report.findings {
+        let d = edit_distance(id, &f.id);
+        let threshold = (f.id.len() / 3).max(2);
+        if d <= threshold && best.as_ref().map(|(b, _)| d < *b).unwrap_or(true) {
+            best = Some((d, f.id.clone()));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
 }
 
 fn confirm(prompt: &str) -> bool {

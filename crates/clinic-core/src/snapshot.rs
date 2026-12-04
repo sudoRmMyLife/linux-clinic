@@ -175,7 +175,9 @@ impl SnapshotStore {
             std::fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(&all).unwrap_or_else(|_| "[]".into());
-        std::fs::write(&self.path, text)
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &self.path)
     }
 
     pub fn last(&self) -> Option<Snapshot> {

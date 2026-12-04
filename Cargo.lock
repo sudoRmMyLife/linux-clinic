@@ -133,7 +133,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "clinic"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -142,11 +142,12 @@ dependencies = [
  "clinic-tui",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
 name = "clinic-checks"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clinic-core",
  "serde",
@@ -155,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "clinic-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -166,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "clinic-tui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clinic-checks",
@@ -174,6 +175,7 @@ dependencies = [
  "crossterm",
  "ratatui",
  "serde_json",
+ "unicode-width 0.2.0",
 ]
 
 [[package]]

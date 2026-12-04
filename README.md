@@ -11,7 +11,9 @@ curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 clinic
 ```
 
-One command gives you a full checkup: a 0–100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
+One command gives you a full checkup: a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
+
+Beyond the checkup, the clinic carries a few more tools: `clinic vitals` explains how the machine is doing right now, `clinic logs` digests recent system errors into plain language, and `clinic net` explains what is listening and what is connected. All read-only, all local, no network calls.
 
 ## Why a doctor, not just a cleaner?
 
@@ -26,7 +28,9 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 
 ## The health score, explained
 
-Your score starts at 100. Deductions are weighted by category: disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10), and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card.
+Your score starts at 100. Deductions are weighted by category: disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10), and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card with your penguin mood and category bars, `clinic card --term` for a text card, or `clinic check --flex` for a one-line summary. Need a PNG? `rsvg-convert clinic-card.svg -o clinic-card.png`.
+
+![Linux Clinic score card: 54 out of 100, Sluggish, with category bars and top findings](docs/card.svg)
 
 ## Install
 
@@ -46,24 +50,33 @@ Supports Arch, Debian/Ubuntu, and Fedora families (pacman/apt/dnf aware). Static
 
 ```bash
 clinic              # interactive TUI checkup
-clinic check        # text report (no changes)
+clinic check        # text report (saves a local snapshot for change tracking)
 clinic check --json # machine-readable report for scripts/CI
 clinic fix <id>     # preview and apply one fix
+clinic fix <id> --dry-run # print the exact commands, change nothing
 clinic fix --all-safe
 clinic undo         # reverse the last applied fix
+clinic check --flex # one-line score summary to share
 clinic card         # write a shareable clinic-card.svg
+clinic card --term  # text card for terminals and chat
 clinic demo         # TUI with demo data (changes nothing)
+clinic vitals       # how the machine is doing right now, explained
+clinic logs         # recent system errors, grouped, each with a hint
+clinic net          # listening ports and connections, explained
+clinic config       # show the effective configuration
 ```
 
-In the TUI: `↑↓`/`jk` to move, `Enter` to preview a fix, `u` to undo, `r` to rescan, `q` to quit.
+The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
 
-Configuration lives at `~/.config/clinic/config.toml` (thresholds, ignored checks, protected paths). See [CHECKS.md](CHECKS.md) for the full check catalog.
+In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.
+
+Configuration lives at `~/.config/linux-clinic/config.toml` (thresholds, ignored checks, score weights, protected paths, trash directory). The older `~/.config/clinic/config.toml` path is still read when present and layered under the new file, so existing setups keep working. `clinic config` shows the effective settings and `clinic config --init` creates a starter file with every option explained (migrating legacy settings instead of replacing them). See [docs/tools.md](docs/tools.md#configuration) and [CHECKS.md](CHECKS.md) for the full check catalog.
 
 ## Safety promises
 
-- **Dry-run by default.** Every fix shows the exact commands before anything runs.
+- **Dry-run first.** Every fix shows the exact commands before anything runs, and `clinic fix --dry-run` prints them without applying. Bulk fixes show every preview before asking.
 - **Deletions go to trash** with restore metadata. Never `rm` (the one exception: emptying trash items older than 30 days, which asks first and says it is permanent).
-- **Undo everything.** Each applied fix lands in an undo log; `clinic undo` reverses it. If a step fails mid-fix, completed steps roll back.
+- **Undo what can be undone, say so when it cannot.** Each applied fix lands in an undo log; `clinic undo` reverses it. A small number of treatments are permanent by nature (vacuuming old journal entries, emptying old trash, cleaning package caches); those always ask first, carry a warning, and are recorded honestly in the undo log. If a step fails mid-fix, completed steps roll back.
 - **Never touches your documents.** Only caches, logs, build artifacts, packages and services. Protected paths in config are refused outright.
 - **`sudo` per command, never whole-process root.** The clinic itself runs as you.
 - **No telemetry, no account, no network.** A single local binary.

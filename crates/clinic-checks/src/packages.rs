@@ -112,17 +112,22 @@ fn cache_finding(pm: PackageManager) -> Option<Finding> {
             points,
             format!("Package cache {}", sys::human_bytes(bytes)),
         ))
-        .with_fix(FixPlan::new(
-            "Clean the package cache",
-            Safety::Safe,
-            vec![FixStep::Command {
-                program: program.into(),
-                args,
-                sudo: true,
-                description: desc.into(),
-                undo: None,
-            }],
-        )),
+        .with_fix(
+            FixPlan::new(
+                "Clean the package cache",
+                Safety::Confirm,
+                vec![FixStep::Command {
+                    program: program.into(),
+                    args,
+                    sudo: true,
+                    description: desc.into(),
+                    undo: None,
+                }],
+            )
+            .with_warning(
+                "Cached packages are deleted. Your package manager can download them again when needed.",
+            ),
+        ),
     )
 }
 
@@ -214,12 +219,7 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
         }
         PackageManager::Dnf => {
             let out = sys::run_capture("dnf", &["check-update", "--cacheonly", "-q"])?;
-            let n = out
-                .stdout
-                .lines()
-                .filter(|l| l.split_whitespace().count() >= 3)
-                .count();
-            (n, 0)
+            (parse_dnf_check_update(&out.stdout), 0)
         }
         PackageManager::Unknown => return None,
     };
@@ -274,6 +274,22 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
     )
 }
 
+/// Count update lines in `dnf check-update -q` output. The trailing
+/// "Obsoleting Packages" section lists replacements a second time and
+/// must not double the count.
+fn parse_dnf_check_update(stdout: &str) -> usize {
+    let mut count = 0;
+    for line in stdout.lines() {
+        if line.starts_with("Obsoleting Packages") {
+            break;
+        }
+        if line.split_whitespace().count() >= 3 {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// Count upgradable lines in `apt list --upgradable` output.
 fn parse_apt_upgradable(stdout: &str) -> (usize, usize) {
     let mut total = 0;
@@ -300,6 +316,12 @@ mod tests {
     fn parses_apt_autoremove() {
         let s = "Reading package lists...\nThe following packages will be REMOVED:\n  libfoo libbar\nRemv libfoo [1.0]\nRemv libbar [2.0]\n";
         assert_eq!(parse_apt_autoremove(s), vec!["libfoo", "libbar"]);
+    }
+
+    #[test]
+    fn parses_dnf_check_update() {
+        let s = "vim.x86_64  9.1-1  updates\nopenssl.x86_64  3.0-2  updates\n\nObsoleting Packages\nvim-minimal.x86_64  9.1-1  updates\n";
+        assert_eq!(parse_dnf_check_update(s), 2);
     }
 
     #[test]
