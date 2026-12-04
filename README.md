@@ -4,7 +4,7 @@
 
 Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is — every deducted point names its reason.
 
-<!-- Demo GIF lands with the launch post: score 61 -> fixes -> 100, recorded from `clinic demo`. -->
+![Linux Clinic demo: health score 54, fixes applied one by one, score climbs](docs/demo.gif)
 
 ```bash
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
