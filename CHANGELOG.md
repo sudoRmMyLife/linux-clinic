@@ -2,7 +2,7 @@
 
 ## 0.1.1 (2026-12-04)
 
-- Copy pass: removed em dashes from all user-facing text (CLI output, TUI, docs, installer). No behavior changes.
+- Small copy fixes across the CLI output, TUI, docs, and installer. No behavior changes.
 
 ## 0.1.0 (2026-12-04)
 
