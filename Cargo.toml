@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/clinic-core",
+    "crates/clinic-checks",
+    "crates/clinic-tui",
+    "crates/clinic-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Mehdi Rajabi"]
+repository = "https://github.com/sudoRmMyLife/linux-clinic"
+homepage = "https://linux-clinic.vercel.app"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.29"
+crossterm = "0.28"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
