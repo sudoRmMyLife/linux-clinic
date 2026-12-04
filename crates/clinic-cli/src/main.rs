@@ -1,4 +1,4 @@
-//! Linux Clinic CLI: `clinic` — take your penguin to the vet.
+//! Linux Clinic CLI: `clinic`: take your penguin to the vet.
 //!
 //! A Linux doctor that diagnoses your system (disk, boot, services,
 //! hygiene), explains every problem in plain language, and fixes it safely:
@@ -136,7 +136,7 @@ fn cmd_fix(id: Option<String>, all_safe: bool, yes: bool) -> Result<()> {
         }
         println!("{} safe fix(es) available:\n", safe.len());
         for f in &safe {
-            println!("  {} — {}", f.id, f.fix.as_ref().unwrap().title);
+            println!("  {}: {}", f.id, f.fix.as_ref().unwrap().title);
         }
         println!();
         if !yes && !confirm("Apply all of them?") {
@@ -246,7 +246,7 @@ fn cmd_card() -> Result<()> {
     let path = std::path::Path::new("clinic-card.svg");
     std::fs::write(path, svg)?;
     println!(
-        "Wrote {} (score {}/100 — {}). Share it anywhere.",
+        "Wrote {} (score {}/100, {}). Share it anywhere.",
         path.display(),
         report.score.total,
         report.score.mood.label()

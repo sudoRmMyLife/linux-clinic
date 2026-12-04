@@ -7,7 +7,7 @@ pub fn render_text(report: &Report) -> String {
     let mut out = String::new();
     let score = &report.score;
 
-    out.push_str("Linux Clinic — take your penguin to the vet.\n");
+    out.push_str("Linux Clinic: take your penguin to the vet.\n");
     out.push_str(&format!(
         "{} · {} · {} findings\n\n",
         report.distro.name,
@@ -16,7 +16,7 @@ pub fn render_text(report: &Report) -> String {
     ));
 
     out.push_str(&format!(
-        "Health score: {}/100 — {}\n{}\n\n",
+        "Health score: {}/100, {}\n{}\n\n",
         score.total,
         score.mood.label(),
         score.mood.blurb()
@@ -79,7 +79,7 @@ pub fn render_text(report: &Report) -> String {
             }
             if let Some(d) = &f.deduction {
                 out.push_str(&format!(
-                    "  score: -{:.1} pts ({}) — {}\n",
+                    "  score: -{:.1} pts ({}): {}\n",
                     d.points,
                     d.category.label(),
                     d.reason
@@ -88,7 +88,7 @@ pub fn render_text(report: &Report) -> String {
             match &f.fix {
                 Some(fix) => {
                     out.push_str(&format!(
-                        "  fix: {} [{}] — run: clinic fix {}\n",
+                        "  fix: {} [{}], run: clinic fix {}\n",
                         fix.title,
                         match fix.safety {
                             Safety::Safe => "safe",
@@ -111,7 +111,7 @@ pub fn render_text(report: &Report) -> String {
     if !report.skipped.is_empty() {
         out.push_str("Skipped checks:\n");
         for s in &report.skipped {
-            out.push_str(&format!("  · {} — {}\n", s.check_id, s.reason));
+            out.push_str(&format!("  · {}: {}\n", s.check_id, s.reason));
         }
         out.push('\n');
     }
