@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 — 2026-12-04
+## 0.1.1 (2026-12-04)
+
+- Copy pass: removed em dashes from all user-facing text (CLI output, TUI, docs, installer). No behavior changes.
+
+## 0.1.0 (2026-12-04)
 
 First release. Take your penguin to the vet. 🐧
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Linux Clinic installer — take your penguin to the vet.
+# Linux Clinic installer: take your penguin to the vet.
 # Installs the `clinic` binary to ~/.local/bin. No sudo, no telemetry.
 # Usage: curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 set -eu

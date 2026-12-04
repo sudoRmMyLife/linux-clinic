@@ -5,7 +5,7 @@
 Linux Clinic is complete when a stranger can install it, trust it with their system, and get real value without reading the source. Concretely:
 
 1. **Safety, always**: every fix dry-runs first, shows the exact command, moves files to trash, and can be undone. No fix ships without a test proving the undo path. Zero known false-positive deletions.
-2. **Check coverage**: disk, boot, services, junk, hygiene, freshness — plus snap/flatpak leftovers, end-of-life distro warnings, old kernels, journal size, orphaned packages per distro, failed timers, SMART disk health, battery health, timezone/locale sanity. Every check explains itself in plain words.
+2. **Check coverage**: disk, boot, services, junk, hygiene, freshness, plus snap/flatpak leftovers, end-of-life distro warnings, old kernels, journal size, orphaned packages per distro, failed timers, SMART disk health, battery health, timezone/locale sanity. Every check explains itself in plain words.
 3. **Distro coverage**: Arch, Debian/Ubuntu, Fedora families fully; openSUSE and Alpine basics; graceful "generic checks only" elsewhere. CI runs the test suite against container images of each family.
 4. **Distribution**: crates.io (`cargo install clinic`), AUR package, .deb and .rpm, install script, GitHub releases for x86_64 + aarch64. Versioned releases with changelogs.
 5. **Docs**: man page, a docs section on the site, CONTRIBUTING, issue templates. Every check documented: what it looks at, why it matters, what the fix does.

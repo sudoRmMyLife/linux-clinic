@@ -73,7 +73,7 @@ Then register it: add `pub mod my_check;` and a `Box::new(...)` entry in `crates
 
 - **Read-only.** Never write, delete, or execute state-changing commands in a check. Describe the treatment as a `FixPlan`; the executor applies it.
 - **Degrade gracefully.** `sys::run_capture` returns `None` when a binary is missing. Turn that into `CheckOutcome::skipped("reason")`. Containers, non-systemd inits, and odd distros are normal.
-- **Plain language.** "Your printer service adds 6s to boot and you have no printer" — not "cups.service: 6.123s". Every finding answers: what, why it matters, what happens if I fix it.
+- **Plain language.** "Your printer service adds 6s to boot and you have no printer", not "cups.service: 6.123s". Every finding answers: what, why it matters, what happens if I fix it.
 - **Honest deductions.** Points deducted must carry a reason string a user can verify. Scale points with impact and cap them sensibly (a single finding rarely deserves more than 5–6 points; categories cap automatically).
 - **Fix safety.** `Safety::Safe` = reversible and low-risk (trash moves, cache cleans, chmod). `Safety::Confirm` = service changes, kernel removal, anything irreversible. Prefer `FixStep::Trash` over commands that delete. Commands that change system state should provide an `undo` step when one exists.
 - **Respect config.** Honor `ctx.config.thresholds`, `ctx.config.is_protected(path)`, and never touch paths outside known-junk locations.

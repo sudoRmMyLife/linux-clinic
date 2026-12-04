@@ -2,7 +2,7 @@
 
 **Take your penguin to the vet.** 🐧
 
-Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is — every deducted point names its reason.
+Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is: every deducted point names its reason.
 
 ![Linux Clinic demo: health score 54, fixes applied one by one, score climbs](docs/demo.gif)
 
@@ -20,27 +20,23 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 | Family | What it examines |
 |---|---|
 | **Disk** | systemd journal size, Docker images/build cache/volumes, dev artifact graveyards (`node_modules`, `target/`, `.venv` in idle projects), `~/.cache` hogs, old kernels, package caches, trash, core dumps, giant forgotten files, filesystem and inode pressure |
-| **Boot** | `systemd-analyze blame` translated into verdicts: "cups.service adds 6.1s to boot — safe to disable if you have no printer" |
+| **Boot** | `systemd-analyze blame` translated into verdicts: "cups.service adds 6.1s to boot, safe to disable if you have no printer" |
 | **Services** | Failed systemd units with their last error line and a plain-language likely fix; reboot-required detection after kernel updates |
 | **Hygiene & packages** | SSH key permissions, world-writable files, listening ports inventory (with risky-port warnings), orphan packages, pending updates |
 
 ## The health score, explained
 
-Your score starts at 100. Deductions are weighted by category — disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10) — and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card.
+Your score starts at 100. Deductions are weighted by category: disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10), and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card.
 
 ## Install
 
-**One-liner (recommended)** — installs to `~/.local/bin`, no sudo:
+**One-liner (recommended)**: installs to `~/.local/bin`, no sudo:
 
 ```bash
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 ```
 
-**Cargo:**
-
-```bash
-cargo install clinic
-```
+**Cargo:** the `clinic` crate is on its way to crates.io. Until it lands there, use the one-liner above or a release binary below.
 
 **GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify the SHA-256, and put `clinic` on your PATH.
 
