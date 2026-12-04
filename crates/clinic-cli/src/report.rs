@@ -1,0 +1,137 @@
+//! Text rendering of a checkup report for `clinic check`.
+
+use clinic_core::sys;
+use clinic_core::{Family, Report, Safety};
+
+pub fn render_text(report: &Report) -> String {
+    let mut out = String::new();
+    let score = &report.score;
+
+    out.push_str("Linux Clinic — take your penguin to the vet.\n");
+    out.push_str(&format!(
+        "{} · {} · {} findings\n\n",
+        report.distro.name,
+        report.generated_at,
+        report.findings.len()
+    ));
+
+    out.push_str(&format!(
+        "Health score: {}/100 — {}\n{}\n\n",
+        score.total,
+        score.mood.label(),
+        score.mood.blurb()
+    ));
+
+    // Category breakdown: every deduction with its reason.
+    out.push_str("Score breakdown (every point deducted names its reason):\n");
+    for cat in &score.categories {
+        out.push_str(&format!(
+            "  {:<20} {:>4.0}/{:<3.0}",
+            cat.category.label(),
+            cat.remaining(),
+            cat.weight
+        ));
+        if cat.deducted > 0.0 {
+            out.push_str(&format!("  (-{:.1})", cat.deducted));
+        }
+        out.push('\n');
+        for r in &cat.reasons {
+            out.push_str(&format!("      -{:.1}  {}\n", r.points, r.reason));
+        }
+    }
+    out.push('\n');
+
+    if report.reclaimable_bytes() > 0 || report.flagged_seconds() > 0.0 {
+        out.push_str(&format!(
+            "Reclaimable: {} · Boot time flagged: {}\n\n",
+            sys::human_bytes(report.reclaimable_bytes()),
+            sys::human_seconds(report.flagged_seconds())
+        ));
+    }
+
+    if !report.changes.is_empty() {
+        out.push_str("Since your last checkup:\n");
+        for c in &report.changes {
+            out.push_str(&format!("  · {}\n", c));
+        }
+        out.push('\n');
+    }
+
+    if report.findings.is_empty() {
+        out.push_str("No findings. Your penguin is in perfect health.\n");
+    }
+
+    for family in Family::all() {
+        let findings = report.findings_in_family(family);
+        if findings.is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "== {} ({}) ==\n\n",
+            family.label(),
+            findings.len()
+        ));
+        for f in findings {
+            out.push_str(&format!("[{}] {}\n", f.severity.label(), f.title));
+            out.push_str(&format!("  id: {}\n", f.id));
+            for line in f.explanation.lines() {
+                out.push_str(&format!("  {}\n", line));
+            }
+            if let Some(d) = &f.deduction {
+                out.push_str(&format!(
+                    "  score: -{:.1} pts ({}) — {}\n",
+                    d.points,
+                    d.category.label(),
+                    d.reason
+                ));
+            }
+            match &f.fix {
+                Some(fix) => {
+                    out.push_str(&format!(
+                        "  fix: {} [{}] — run: clinic fix {}\n",
+                        fix.title,
+                        match fix.safety {
+                            Safety::Safe => "safe",
+                            Safety::Confirm => "asks first",
+                        },
+                        f.id
+                    ));
+                    for cmd in fix.preview() {
+                        out.push_str(&format!("    $ {}\n", cmd));
+                    }
+                }
+                None => {
+                    out.push_str("  fix: none automatic (see diagnosis above)\n");
+                }
+            }
+            out.push('\n');
+        }
+    }
+
+    if !report.skipped.is_empty() {
+        out.push_str("Skipped checks:\n");
+        for s in &report.skipped {
+            out.push_str(&format!("  · {} — {}\n", s.check_id, s.reason));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Fixes are dry-run first and undoable: `clinic fix <id>`, `clinic undo`.\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clinic_tui::demo::demo_report;
+
+    #[test]
+    fn text_report_shows_score_and_reasons() {
+        let report = demo_report();
+        let text = render_text(&report);
+        assert!(text.contains("Health score:"));
+        assert!(text.contains("Journal is 4.2 GB (cap 500 MB)"));
+        assert!(text.contains("clinic fix journal-size"));
+        assert!(text.contains("Since your last checkup"));
+    }
+}
