@@ -1,0 +1,25 @@
+[package]
+name = "clinic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Linux doctor & system cleaner: health score, disk cleanup, boot-time fixes, failed-service diagnosis. Safe dry-run fixes with undo. Rust TUI."
+keywords = ["linux", "system-cleaner", "tui", "health-check", "maintenance"]
+categories = ["command-line-utilities"]
+readme = "../../README.md"
+
+[[bin]]
+name = "clinic"
+path = "src/main.rs"
+
+[dependencies]
+clinic-core = { path = "../clinic-core" }
+clinic-checks = { path = "../clinic-checks" }
+clinic-tui = { path = "../clinic-tui" }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
