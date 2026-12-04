@@ -1,0 +1,15 @@
+[package]
+name = "clinic-checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Diagnostic checks for Linux Clinic: disk, boot, services, hygiene"
+
+[dependencies]
+clinic-core = { path = "../clinic-core" }
+serde = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
