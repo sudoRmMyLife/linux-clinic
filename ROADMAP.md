@@ -1,0 +1,25 @@
+# Linux Clinic roadmap
+
+## What "complete" means (the v1.0 bar)
+
+Linux Clinic is complete when a stranger can install it, trust it with their system, and get real value without reading the source. Concretely:
+
+1. **Safety, always**: every fix dry-runs first, shows the exact command, moves files to trash, and can be undone. No fix ships without a test proving the undo path. Zero known false-positive deletions.
+2. **Check coverage**: disk, boot, services, junk, hygiene, freshness — plus snap/flatpak leftovers, end-of-life distro warnings, old kernels, journal size, orphaned packages per distro, failed timers, SMART disk health, battery health, timezone/locale sanity. Every check explains itself in plain words.
+3. **Distro coverage**: Arch, Debian/Ubuntu, Fedora families fully; openSUSE and Alpine basics; graceful "generic checks only" elsewhere. CI runs the test suite against container images of each family.
+4. **Distribution**: crates.io (`cargo install clinic`), AUR package, .deb and .rpm, install script, GitHub releases for x86_64 + aarch64. Versioned releases with changelogs.
+5. **Docs**: man page, a docs section on the site, CONTRIBUTING, issue templates. Every check documented: what it looks at, why it matters, what the fix does.
+6. **Stability promise**: JSON output schema versioned and stable from 1.0; config file for thresholds and ignored checks; no telemetry ever.
+
+## Cadence
+
+- **Daily** (small, steady): triage new issues and launch comments, fix one small thing or advance one roadmap item, keep CI green. Progress lands in the evening digest, not as noise during the workday.
+- **Weekly**: one release if there is anything user-visible; changelog written for humans.
+- **Milestones**: 0.2 fixes complete in TUI + config file · 0.3 new checks (snap/flatpak, EOL, kernels) · 0.4 distro coverage + packaging (AUR, deb, rpm, crates.io) · 1.0 stability promise.
+
+## Quality standard for every change
+
+- Tests pass, clippy clean with warnings denied, binary verified by running it.
+- A new check needs: plain-language explanation, a fix or an honest "no safe fix", and a test.
+- Launch feedback becomes GitHub issues within a day; nothing gets lost in comment threads.
+- Releases only from green CI; checksums published; install script tested after each release.
