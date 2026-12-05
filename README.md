@@ -40,7 +40,13 @@ Your score starts at 100. Deductions are weighted by category: disk pressure (25
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 ```
 
-**Cargo:** the `clinic` crate is on its way to crates.io. Until it lands there, use the one-liner above or a release binary below.
+**Cargo:**
+
+```bash
+cargo install clinic
+```
+
+Builds from source; needs a Rust toolchain. The crate lives at [crates.io/crates/clinic](https://crates.io/crates/clinic).
 
 **GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify the SHA-256, and put `clinic` on your PATH.
 
