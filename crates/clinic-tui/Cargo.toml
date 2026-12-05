@@ -8,8 +8,8 @@ repository.workspace = true
 description = "Terminal UI for Linux Clinic"
 
 [dependencies]
-clinic-core = { path = "../clinic-core" }
-clinic-checks = { path = "../clinic-checks" }
+clinic-core = { path = "../clinic-core", version = "0.3.0" }
+clinic-checks = { path = "../clinic-checks", version = "0.3.0" }
 ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 crossterm = { workspace = true }
 anyhow = { workspace = true }
