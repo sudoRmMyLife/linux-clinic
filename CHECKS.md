@@ -118,7 +118,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `docker-space` | Disk | Docker dangling images, build cache, volumes |
 | `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
 | `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
-| `old-kernels` | Disk | Old kernels (keep running + 1) |
+| `old-kernels` | Disk | Old kernels with their module and header packages (keep running + 1 fallback; a newer kernel waiting for a reboot is never removed) |
 | `packages` | Packages | Package cache, orphans, pending updates |
 | `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
 | `distro-eol` | Packages | Release past (or near) its support end date; no security updates (report only) |
