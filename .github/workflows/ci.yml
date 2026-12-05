@@ -60,7 +60,7 @@ jobs:
           - label: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
             family: suse
-            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc glibc-devel bash
+            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc glibc-devel bash && ln -sf /usr/bin/bash /usr/local/bin/bash && bash --version
           - label: Alpine
             image: alpine:latest
             family: alpine
