@@ -16,9 +16,9 @@ name = "clinic"
 path = "src/main.rs"
 
 [dependencies]
-clinic-core = { path = "../clinic-core" }
-clinic-checks = { path = "../clinic-checks" }
-clinic-tui = { path = "../clinic-tui" }
+clinic-core = { path = "../clinic-core", version = "0.3.0" }
+clinic-checks = { path = "../clinic-checks", version = "0.3.0" }
+clinic-tui = { path = "../clinic-tui", version = "0.3.0" }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
