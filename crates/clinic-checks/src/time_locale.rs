@@ -135,16 +135,21 @@ fn evaluate(
         }
     }
 
-    // Locale configuration against the generated list.
-    if let Some(generated) = generated_text {
-        saw_evidence = true;
-        let configured = configured_locales(root, env);
-        let missing: Vec<&ConfiguredLocale> = configured
-            .iter()
-            .filter(|c| !locale_is_generated(&c.value, generated))
-            .collect();
-        if !missing.is_empty() {
-            findings.push(locale_missing_finding(&missing, distro_family));
+    // Locale configuration against the generated list. Alpine is
+    // exempt: musl does not generate locales the glibc way, and its
+    // `locale -a` list is not comparable, so judging Alpine by it
+    // would raise false alarms.
+    if distro_family != DistroFamily::Alpine {
+        if let Some(generated) = generated_text {
+            saw_evidence = true;
+            let configured = configured_locales(root, env);
+            let missing: Vec<&ConfiguredLocale> = configured
+                .iter()
+                .filter(|c| !locale_is_generated(&c.value, generated))
+                .collect();
+            if !missing.is_empty() {
+                findings.push(locale_missing_finding(&missing, distro_family));
+            }
         }
     }
 
@@ -599,7 +604,14 @@ fn locale_missing_finding(missing: &[&ConfiguredLocale], family: DistroFamily) -
                 lang
             )
         }
-        DistroFamily::Unknown => format!(
+        DistroFamily::Suse => "Install the locale data with \
+             `sudo zypper install glibc-locale`, then start a new \
+             session. (openSUSE ships locales precompiled; there is \
+             no locale-gen step.)"
+            .to_string(),
+        // Alpine never reaches this finding (see evaluate), but the
+        // match stays exhaustive.
+        DistroFamily::Alpine | DistroFamily::Unknown => format!(
             "Generate the {} locale with your distro's locale \
              tool, then start a new session.",
             first
@@ -703,6 +715,35 @@ mod tests {
         let outcome = run(&root, None, Some(GENERATED), &[("LANG", "C.UTF-8")]);
         assert!(outcome.findings.is_empty());
         assert!(outcome.skipped.is_none());
+    }
+
+    #[test]
+    fn alpine_locale_list_is_not_judged() {
+        // musl's `locale -a` is not comparable to glibc's generated
+        // list, so a configured locale missing from it must not
+        // raise the locale finding on Alpine. The same setup on
+        // Debian does raise it.
+        let (_tmp, root) = fixture();
+        link_localtime(&root, "/usr/share/zoneinfo/Asia/Tehran");
+        let env = vec![("LANG".to_string(), "de_DE.UTF-8".to_string())];
+        let alpine = evaluate(&root, None, Some(GENERATED), &env, DistroFamily::Alpine);
+        assert!(
+            alpine
+                .findings
+                .iter()
+                .all(|f| f.id != "time-locale-locale-missing"),
+            "{:?}",
+            alpine.findings
+        );
+        let debian = evaluate(&root, None, Some(GENERATED), &env, DistroFamily::Debian);
+        assert!(
+            debian
+                .findings
+                .iter()
+                .any(|f| f.id == "time-locale-locale-missing"),
+            "{:?}",
+            debian.findings
+        );
     }
 
     #[test]

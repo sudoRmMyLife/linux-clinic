@@ -8,6 +8,8 @@ pub enum DistroFamily {
     Arch,
     Debian,
     Fedora,
+    Suse,
+    Alpine,
     Unknown,
 }
 
@@ -17,6 +19,8 @@ impl DistroFamily {
             DistroFamily::Arch => "Arch family",
             DistroFamily::Debian => "Debian family",
             DistroFamily::Fedora => "Fedora family",
+            DistroFamily::Suse => "SUSE family",
+            DistroFamily::Alpine => "Alpine family",
             DistroFamily::Unknown => "Unknown distro",
         }
     }
@@ -26,6 +30,8 @@ impl DistroFamily {
             DistroFamily::Arch => PackageManager::Pacman,
             DistroFamily::Debian => PackageManager::Apt,
             DistroFamily::Fedora => PackageManager::Dnf,
+            DistroFamily::Suse => PackageManager::Zypper,
+            DistroFamily::Alpine => PackageManager::Apk,
             DistroFamily::Unknown => PackageManager::Unknown,
         }
     }
@@ -37,6 +43,8 @@ pub enum PackageManager {
     Pacman,
     Apt,
     Dnf,
+    Zypper,
+    Apk,
     Unknown,
 }
 
@@ -134,6 +142,10 @@ fn family_for(id: &str, id_like: &str) -> DistroFamily {
             | "raspbian" | "mx" => return DistroFamily::Debian,
             "fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "nobara" | "ultramarine"
             | "bazzite" | "aurora" | "bluefin" => return DistroFamily::Fedora,
+            "opensuse-leap" | "opensuse-tumbleweed" | "opensuse" | "sles" | "sled" | "suse" => {
+                return DistroFamily::Suse
+            }
+            "alpine" => return DistroFamily::Alpine,
             _ => {}
         }
     }
@@ -169,6 +181,35 @@ mod tests {
     fn mint_maps_to_debian() {
         let d = DistroInfo::parse("NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n");
         assert_eq!(d.family, DistroFamily::Debian);
+    }
+
+    #[test]
+    fn parses_tumbleweed() {
+        let d = DistroInfo::parse(
+            "NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\nVERSION_ID=\"20261201\"\n",
+        );
+        assert_eq!(d.family, DistroFamily::Suse);
+        assert_eq!(d.family.package_manager(), PackageManager::Zypper);
+    }
+
+    #[test]
+    fn parses_leap_and_sles() {
+        let d = DistroInfo::parse(
+            "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\nVERSION_ID=\"16.0\"\n",
+        );
+        assert_eq!(d.family, DistroFamily::Suse);
+        let d = DistroInfo::parse("NAME=\"SLES\"\nID=\"sles\"\nVERSION_ID=\"15.6\"\n");
+        assert_eq!(d.family, DistroFamily::Suse);
+    }
+
+    #[test]
+    fn parses_alpine() {
+        let d = DistroInfo::parse(
+            "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID=3.22.1\nPRETTY_NAME=\"Alpine Linux v3.22\"\n",
+        );
+        assert_eq!(d.family, DistroFamily::Alpine);
+        assert_eq!(d.family.package_manager(), PackageManager::Apk);
+        assert_eq!(d.version_id, "3.22.1");
     }
 
     #[test]

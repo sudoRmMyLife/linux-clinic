@@ -24,7 +24,7 @@ impl Check for PackagesCheck {
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
         let pm = ctx.distro.family.package_manager();
         if pm == PackageManager::Unknown {
-            return CheckOutcome::skipped("package check supports pacman/apt/dnf");
+            return CheckOutcome::skipped("package check supports pacman/apt/dnf/zypper/apk");
         }
         let mut findings = Vec::new();
         if let Some(f) = cache_finding(pm) {
@@ -49,6 +49,8 @@ fn cache_dir(pm: PackageManager) -> Option<&'static Path> {
         PackageManager::Pacman => Some(Path::new("/var/cache/pacman/pkg")),
         PackageManager::Apt => Some(Path::new("/var/cache/apt/archives")),
         PackageManager::Dnf => Some(Path::new("/var/cache/dnf")),
+        PackageManager::Zypper => Some(Path::new("/var/cache/zypp/packages")),
+        PackageManager::Apk => Some(Path::new("/var/cache/apk")),
         PackageManager::Unknown => None,
     }
 }
@@ -89,6 +91,16 @@ fn cache_finding(pm: PackageManager) -> Option<Finding> {
             "dnf",
             vec!["clean".to_string(), "packages".to_string()],
             "Delete cached RPM packages",
+        ),
+        PackageManager::Zypper => (
+            "zypper",
+            vec!["clean".to_string()],
+            "Delete cached RPM packages",
+        ),
+        PackageManager::Apk => (
+            "apk",
+            vec!["cache".to_string(), "clean".to_string()],
+            "Delete cached .apk package files",
         ),
         PackageManager::Unknown => return None,
     };
@@ -156,6 +168,16 @@ fn orphans_finding(pm: PackageManager) -> Option<Finding> {
                 .filter(|l| !l.is_empty())
                 .collect()
         }
+        PackageManager::Zypper => {
+            let out = sys::run_capture("zypper", &["--no-refresh", "packages", "--unneeded"])?;
+            if !out.success {
+                return None;
+            }
+            parse_zypper_packages(&out.stdout)
+        }
+        // apk tracks dependencies against the world file and removes
+        // unneeded ones itself, so there is no orphan list to report.
+        PackageManager::Apk => return None,
         PackageManager::Unknown => return None,
     };
     if orphans.is_empty() {
@@ -166,6 +188,8 @@ fn orphans_finding(pm: PackageManager) -> Option<Finding> {
         PackageManager::Pacman => "sudo pacman -Rns $(pacman -Qdtq)",
         PackageManager::Apt => "sudo apt-get autoremove",
         PackageManager::Dnf => "sudo dnf autoremove",
+        PackageManager::Zypper => "sudo zypper remove --clean-deps (add the package names above)",
+        PackageManager::Apk => "",
         PackageManager::Unknown => "",
     };
     Some(
@@ -221,6 +245,23 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
             let out = sys::run_capture("dnf", &["check-update", "--cacheonly", "-q"])?;
             (parse_dnf_check_update(&out.stdout), 0)
         }
+        PackageManager::Zypper => {
+            let out = sys::run_capture("zypper", &["--no-refresh", "list-updates"])?;
+            if !out.success {
+                return None;
+            }
+            (parse_zypper_updates(&out.stdout), 0)
+        }
+        PackageManager::Apk => {
+            // `apk version` compares installed packages with the
+            // local index only. It never fetches, so the count is
+            // as fresh as the last `apk update`.
+            let out = sys::run_capture("apk", &["version", "-l", "<"])?;
+            if !out.success {
+                return None;
+            }
+            (parse_apk_version(&out.stdout), 0)
+        }
         PackageManager::Unknown => return None,
     };
     if count == 0 {
@@ -239,6 +280,8 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
         PackageManager::Pacman => "sudo pacman -Syu",
         PackageManager::Apt => "sudo apt update && sudo apt upgrade",
         PackageManager::Dnf => "sudo dnf upgrade",
+        PackageManager::Zypper => "sudo zypper update",
+        PackageManager::Apk => "sudo apk update && sudo apk upgrade",
         PackageManager::Unknown => "",
     };
     let security_note = if security > 0 {
@@ -308,6 +351,45 @@ fn parse_apt_upgradable(stdout: &str) -> (usize, usize) {
     (total, security)
 }
 
+/// Package names from a `zypper packages` table. Rows look like
+/// `i | @System | libfoo | 1.0-1 | x86_64`; the header and the
+/// separator line carry no install status and are skipped.
+fn parse_zypper_packages(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|l| {
+            let fields: Vec<&str> = l.split('|').collect();
+            if fields.len() < 5 || !fields[0].contains('i') {
+                return None;
+            }
+            let name = fields[2].trim();
+            if name.is_empty() {
+                None
+            } else {
+                Some(name.to_string())
+            }
+        })
+        .collect()
+}
+
+/// Count update rows in `zypper list-updates` output. Rows carry a
+/// `v` status (`v | repo | name | current | available | arch`).
+fn parse_zypper_updates(stdout: &str) -> usize {
+    stdout
+        .lines()
+        .filter(|l| {
+            let fields: Vec<&str> = l.split('|').collect();
+            fields.len() >= 5 && fields[0].trim() == "v"
+        })
+        .count()
+}
+
+/// Count upgradable lines in `apk version -l '<'` output. Lines
+/// look like `musl-1.2.5-r0 < 1.2.5-r1`.
+fn parse_apk_version(stdout: &str) -> usize {
+    stdout.lines().filter(|l| l.contains(" < ")).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +404,26 @@ mod tests {
     fn parses_dnf_check_update() {
         let s = "vim.x86_64  9.1-1  updates\nopenssl.x86_64  3.0-2  updates\n\nObsoleting Packages\nvim-minimal.x86_64  9.1-1  updates\n";
         assert_eq!(parse_dnf_check_update(s), 2);
+    }
+
+    #[test]
+    fn parses_zypper_packages() {
+        let s = "Loading repository data...\nReading installed packages...\nS  | Repository | Name   | Version | Arch\n---+------------+--------+---------+-------\ni  | @System    | libfoo | 1.0-1   | x86_64\ni  | @System    | libbar | 2.1-3   | noarch\n";
+        assert_eq!(parse_zypper_packages(s), vec!["libfoo", "libbar"]);
+    }
+
+    #[test]
+    fn parses_zypper_updates() {
+        let s = "Loading repository data...\nReading installed packages...\n\nS | Repository | Name    | Current Version | Available Version | Arch\n--+------------+---------+-----------------+-------------------+-------\nv | Main       | openssl | 3.0.1-1         | 3.0.2-1           | x86_64\nv | Main       | vim     | 9.1-1           | 9.1-2             | x86_64\n";
+        assert_eq!(parse_zypper_updates(s), 2);
+        assert_eq!(parse_zypper_updates("No updates found.\n"), 0);
+    }
+
+    #[test]
+    fn parses_apk_version() {
+        let s = "musl-1.2.5-r0 < 1.2.5-r1\nbusybox-1.36.1-r0 < 1.36.1-r2\n";
+        assert_eq!(parse_apk_version(s), 2);
+        assert_eq!(parse_apk_version(""), 0);
     }
 
     #[test]

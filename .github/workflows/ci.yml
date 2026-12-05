@@ -27,6 +27,60 @@ jobs:
       - name: Build release
         run: cargo build --release -p clinic
 
+  # Distro coverage: the full test suite plus a real checkup run
+  # inside a container of each supported family, so detection and
+  # package tooling are proven against each family's own
+  # os-release and tools instead of being assumed. The smoke run
+  # asserts the detected family in the JSON report.
+  distro:
+    name: Distro ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Debian 12
+            image: debian:12
+            family: debian
+            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc
+          - label: Ubuntu 24.04
+            image: ubuntu:24.04
+            family: debian
+            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc
+          - label: Arch Linux
+            image: archlinux:latest
+            family: arch
+            setup: pacman -Syu --noconfirm curl git gcc
+          - label: Fedora
+            image: fedora:latest
+            family: fedora
+            setup: dnf install -y curl git gcc
+          - label: openSUSE Tumbleweed
+            image: opensuse/tumbleweed:latest
+            family: suse
+            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc
+          - label: Alpine
+            image: alpine:latest
+            family: alpine
+            setup: apk add --no-cache curl git build-base bash
+    steps:
+      - name: Install build tools
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --workspace
+      - name: Smoke run on this distro
+        run: |
+          cargo build --release -p clinic
+          ./target/release/clinic --version
+          ./target/release/clinic check --json > check.json
+          grep -q '"schema_version": 1' check.json
+          grep -q '"family": "${{ matrix.family }}"' check.json
+          ./target/release/clinic check --flex
+
   # Packaging definitions (packaging/README.md) must keep building:
   # a broken .deb or .rpm definition fails here, not on release day.
   packages:

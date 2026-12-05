@@ -59,7 +59,7 @@ cargo deb -p clinic          # Debian/Ubuntu, needs cargo-deb
 cargo generate-rpm -p crates/clinic-cli # Fedora/RHEL, needs cargo-generate-rpm
 ```
 
-Supports Arch, Debian/Ubuntu, and Fedora families (pacman/apt/dnf aware). Static musl binaries for x86_64 and aarch64.
+Supports the Arch, Debian/Ubuntu, Fedora, SUSE and Alpine families (pacman/apt/dnf/zypper/apk aware), with the full test suite and a live checkup run in CI containers for each family. Static musl binaries for x86_64 and aarch64.
 
 ## Usage
 

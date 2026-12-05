@@ -36,7 +36,7 @@ impl Check for KernelsCheck {
             DistroFamily::Debian => debian(&running),
             DistroFamily::Fedora => fedora(&running),
             DistroFamily::Arch => arch(),
-            DistroFamily::Unknown => {
+            DistroFamily::Suse | DistroFamily::Alpine | DistroFamily::Unknown => {
                 CheckOutcome::skipped("kernel check supports Arch/Debian/Fedora families")
             }
         }

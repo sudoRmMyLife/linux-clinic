@@ -351,6 +351,8 @@ impl Executor {
                         "dnf",
                         "pacman",
                         "paccache",
+                        "zypper",
+                        "apk",
                         "snap",
                         "timedatectl",
                         "mv",
@@ -1458,6 +1460,27 @@ mod tests {
         )
         .with_warning("The first correction can step the clock.");
         assert!(ex.validate_plan(&plan).is_ok());
+    }
+
+    #[test]
+    fn zypper_and_apk_cache_plans_validate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        for program in ["zypper", "apk"] {
+            let plan = FixPlan::new(
+                "Clean the package cache",
+                Safety::Confirm,
+                vec![FixStep::Command {
+                    program: program.into(),
+                    args: vec!["clean".into()],
+                    sudo: true,
+                    description: "Delete cached package files".into(),
+                    undo: None,
+                }],
+            )
+            .with_warning("Cached packages are deleted.");
+            assert!(ex.validate_plan(&plan).is_ok(), "{}", program);
+        }
     }
 
     #[test]
