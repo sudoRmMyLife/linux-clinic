@@ -66,8 +66,21 @@ jobs:
             family: alpine
             setup: apk add --no-cache curl git build-base bash
     steps:
+      # Mirror sync flakes (a metadata file referenced by the repo
+      # but not yet on the mirror) fail setup through no fault of
+      # the code; retry a few times before giving up.
       - name: Install build tools
-        run: ${{ matrix.setup }}
+        run: |
+          attempt=1
+          until ${{ matrix.setup }}; do
+            if [ "$attempt" -ge 3 ]; then
+              echo "setup failed after $attempt attempts"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "setup attempt failed; retrying in 30 seconds"
+            sleep 30
+          done
       - uses: actions/checkout@v4
       # Rust is installed with rustup through sh, not the
       # rust-toolchain action: that action runs its steps with
