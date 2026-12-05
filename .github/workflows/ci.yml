@@ -60,7 +60,7 @@ jobs:
           - label: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
             family: suse
-            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc glibc-devel bash && ln -sf /usr/bin/bash /usr/local/bin/bash && bash --version
+            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc glibc-devel
           - label: Alpine
             image: alpine:latest
             family: alpine
@@ -69,7 +69,15 @@ jobs:
       - name: Install build tools
         run: ${{ matrix.setup }}
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Rust is installed with rustup through sh, not the
+      # rust-toolchain action: that action runs its steps with
+      # bash, and the Tumbleweed container exec cannot resolve
+      # bash for composite action steps even though bash is
+      # installed and runs in plain run steps.
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Test
         run: cargo test --workspace
       - name: Smoke run on this distro
