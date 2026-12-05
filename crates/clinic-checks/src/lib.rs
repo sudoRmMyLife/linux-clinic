@@ -24,6 +24,7 @@ pub mod packages;
 pub mod ports;
 pub mod reboot_required;
 pub mod ssh_perms;
+pub mod time_locale;
 pub mod timers;
 pub mod trash_check;
 pub mod world_writable;
@@ -50,6 +51,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(timers::TimersCheck),
         Box::new(reboot_required::RebootRequiredCheck),
         Box::new(battery::BatteryHealthCheck),
+        Box::new(time_locale::TimeLocaleCheck),
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),

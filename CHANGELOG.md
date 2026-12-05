@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- New `time-locale` check: examines the time and language settings every program quietly trusts. It flags a timezone link pointing at a zone file that no longer exists (programs fall back to UTC without saying so), `/etc/timezone` disagreeing with `/etc/localtime`, a clock that is not synchronized while no NTP service runs (the fix turns NTP on with `timedatectl set-ntp true`, asks first, warns that the first correction can step the clock, and undo turns NTP back off), a hardware clock kept in local time (a Low note, because dual-boot machines sometimes set that deliberately), and a configured locale that was never generated, which is what makes programs print "Cannot set LC_ALL" warnings and fall back to the C locale. Locale matching is lenient about codeset spelling (`en_US.UTF-8` matches the generated `en_US.utf8`), the C and POSIX locales are never flagged, and a missing `/etc/localtime` alone raises nothing, so containers stay quiet. Timezone and locale findings are report only with the exact command for the distro family, because those choices belong to the user.
+
 ## 0.3.0 (2026-12-05)
 
 ### Added

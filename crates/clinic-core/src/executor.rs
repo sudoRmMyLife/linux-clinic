@@ -352,6 +352,7 @@ impl Executor {
                         "pacman",
                         "paccache",
                         "snap",
+                        "timedatectl",
                         "mv",
                     ];
                     let mut programs = vec![program.as_str()];
@@ -1432,6 +1433,31 @@ mod tests {
         )
         .with_warning("Things are removed.");
         assert!(ex.validate_plan(&bad_plan).is_err());
+    }
+
+    #[test]
+    fn timedatectl_ntp_plan_validates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        let plan = FixPlan::new(
+            "Turn on network time synchronization",
+            Safety::Confirm,
+            vec![FixStep::Command {
+                program: "timedatectl".into(),
+                args: vec!["set-ntp".into(), "true".into()],
+                sudo: true,
+                description: "Enable NTP so the clock stays synchronized".into(),
+                undo: Some(Box::new(FixStep::Command {
+                    program: "timedatectl".into(),
+                    args: vec!["set-ntp".into(), "false".into()],
+                    sudo: true,
+                    description: "Turn NTP back off".into(),
+                    undo: None,
+                })),
+            }],
+        )
+        .with_warning("The first correction can step the clock.");
+        assert!(ex.validate_plan(&plan).is_ok());
     }
 
     #[test]

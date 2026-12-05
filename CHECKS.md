@@ -130,6 +130,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `timers` | Services | Timers that will never fire: broken unit files, enabled but not running, no next run scheduled, or firing a missing or masked service. Starting a stopped timer is offered with a stop undo; the rest are report only |
 | `reboot-required` | Packages | Kernel updated, reboot pending |
 | `battery-health` | Hygiene | Battery full-charge capacity against design capacity; worn batteries below 80% and battery-reported failures (report only) |
+| `time-locale` | Hygiene | Timezone pointing at a missing zone file, `/etc/timezone` disagreeing with `/etc/localtime`, clock not synchronized with NTP off (fix turns NTP on, undo turns it off), hardware clock kept in local time, configured locale never generated (report only) |
 | `ssh-perms` | Hygiene | SSH key/config permissions |
 | `world-writable` | Hygiene | World-writable paths under `$HOME` |
 | `ports` | Hygiene | Listening ports + risky exposures |
