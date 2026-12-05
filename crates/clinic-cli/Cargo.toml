@@ -15,6 +15,45 @@ readme = "../../README.md"
 name = "clinic"
 path = "src/main.rs"
 
+# Package definitions, see packaging/README.md. The package name is
+# linux-clinic in every format; the binary stays /usr/bin/clinic.
+[package.metadata.deb]
+name = "linux-clinic"
+maintainer = "Mehdi Rajabi <erfankqz@gmail.com>"
+copyright = "2026, Mehdi Rajabi"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Linux Clinic examines a Linux system like a doctor: it scores disk, \
+boot, services, junk, hygiene and package freshness from 0 to 100, \
+explains every deducted point in plain language, and offers fixes \
+that are previewed first, delete to trash instead of the void, and \
+can be undone. No telemetry, no account, no network calls."""
+depends = "$auto"
+recommends = "smartmontools"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/clinic", "usr/bin/", "755"],
+    ["../../README.md", "usr/share/doc/linux-clinic/README.md", "644"],
+    ["../../CHANGELOG.md", "usr/share/doc/linux-clinic/CHANGELOG.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "linux-clinic"
+summary = "Linux health check and system cleaner with safe, undoable fixes"
+license = "MIT"
+url = "https://linux-clinic.vercel.app"
+release = "1"
+assets = [
+    { source = "target/release/clinic", dest = "/usr/bin/clinic", mode = "755" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/linux-clinic/LICENSE", mode = "644", doc = true },
+    { source = "../../README.md", dest = "/usr/share/doc/linux-clinic/README.md", mode = "644", doc = true },
+    { source = "../../CHANGELOG.md", dest = "/usr/share/doc/linux-clinic/CHANGELOG.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.recommends]
+smartmontools = "*"
+
 [dependencies]
 clinic-core = { path = "../clinic-core", version = "0.3.0" }
 clinic-checks = { path = "../clinic-checks", version = "0.3.0" }

@@ -1,0 +1,38 @@
+# Maintainer: Mehdi Rajabi <erfankqz@gmail.com>
+pkgname=linux-clinic
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="Linux health check and system cleaner: health score, plain-language diagnosis, safe fixes with undo"
+arch=('x86_64' 'aarch64')
+url="https://linux-clinic.vercel.app"
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+optdepends=('smartmontools: drive health checks from SMART data')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/sudoRmMyLife/linux-clinic/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('d64e538309e4fa2de9b2dbdd94133a73fc5491e8c8b79ea665a6b1e799bcc33f')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  # The v0.3.0 lockfile predates the version bump, so fetch refreshes
+  # the workspace entries before the offline build.
+  cargo fetch --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  CARGO_TARGET_DIR=target cargo build --release --offline -p clinic
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  CARGO_TARGET_DIR=target cargo test --release --offline --workspace
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "target/release/clinic" "$pkgdir/usr/bin/clinic"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
+}

@@ -52,6 +52,13 @@ Builds from source; needs a Rust toolchain. The crate lives at [crates.io/crates
 
 **GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify the SHA-256, and put `clinic` on your PATH.
 
+**Packages (.deb, .rpm, AUR):** package definitions for Debian/Ubuntu, Fedora/RHEL and Arch live in [packaging/](packaging/README.md). Release builds attach the .deb and .rpm next to the tarballs, and the Arch PKGBUILD builds from the release tarball. To build a package yourself:
+
+```bash
+cargo deb -p clinic          # Debian/Ubuntu, needs cargo-deb
+cargo generate-rpm -p crates/clinic-cli # Fedora/RHEL, needs cargo-generate-rpm
+```
+
 Supports Arch, Debian/Ubuntu, and Fedora families (pacman/apt/dnf aware). Static musl binaries for x86_64 and aarch64.
 
 ## Usage

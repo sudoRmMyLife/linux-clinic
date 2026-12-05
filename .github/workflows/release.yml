@@ -73,3 +73,33 @@ jobs:
             ${{ env.ALIAS_TARBALL }}
             ${{ env.ALIAS_TARBALL }}.sha256
           generate_release_notes: false
+
+  # Native packages built from the definitions in packaging/ (see
+  # packaging/README.md), attached next to the tarballs. The CI
+  # packages job runs the same commands on every push.
+  packages:
+    name: Build packages
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install packaging tools
+        run: |
+          cargo install cargo-deb --locked
+          cargo install cargo-generate-rpm --locked
+      - name: Build .deb and .rpm
+        run: |
+          cargo deb -p clinic
+          cargo build --release -p clinic
+          cargo generate-rpm -p crates/clinic-cli
+          ls -lh target/debian/*.deb target/generate-rpm/*.rpm
+          dpkg-deb --contents target/debian/*.deb
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+          generate_release_notes: false

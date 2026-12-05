@@ -26,3 +26,31 @@ jobs:
         run: cargo test --workspace
       - name: Build release
         run: cargo build --release -p clinic
+
+  # Packaging definitions (packaging/README.md) must keep building:
+  # a broken .deb or .rpm definition fails here, not on release day.
+  packages:
+    name: Build packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install packaging tools
+        run: |
+          cargo install cargo-deb --locked
+          cargo install cargo-generate-rpm --locked
+      - name: Build .deb
+        run: cargo deb -p clinic
+      - name: Build .rpm
+        run: |
+          cargo build --release -p clinic
+          cargo generate-rpm -p crates/clinic-cli
+      - name: Inspect packages
+        run: |
+          ls -lh target/debian/*.deb target/generate-rpm/*.rpm
+          dpkg-deb --info target/debian/*.deb
+          dpkg-deb --contents target/debian/*.deb
+          sudo apt-get update && sudo apt-get install -y rpm
+          rpm -qpi target/generate-rpm/*.rpm
+          rpm -qpl target/generate-rpm/*.rpm

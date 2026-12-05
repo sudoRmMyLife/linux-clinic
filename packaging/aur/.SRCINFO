@@ -1,0 +1,16 @@
+pkgbase = linux-clinic
+	pkgdesc = Linux health check and system cleaner: health score, plain-language diagnosis, safe fixes with undo
+	pkgver = 0.3.0
+	pkgrel = 1
+	url = https://linux-clinic.vercel.app
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	optdepends = smartmontools: drive health checks from SMART data
+	source = linux-clinic-0.3.0.tar.gz::https://github.com/sudoRmMyLife/linux-clinic/archive/refs/tags/v0.3.0.tar.gz
+	sha256sums = d64e538309e4fa2de9b2dbdd94133a73fc5491e8c8b79ea665a6b1e799bcc33f
+
+pkgname = linux-clinic
