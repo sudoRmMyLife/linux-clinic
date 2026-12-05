@@ -127,6 +127,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `giant-files` | Disk | Giant untouched files (report only) |
 | `boot-blame` | Boot | Slow boot units with safe-to-disable verdicts |
 | `failed-units` | Services | Failed units + likely fixes |
+| `timers` | Services | Timers that will never fire: broken unit files, enabled but not running, no next run scheduled, or firing a missing or masked service. Starting a stopped timer is offered with a stop undo; the rest are report only |
 | `reboot-required` | Packages | Kernel updated, reboot pending |
 | `battery-health` | Hygiene | Battery full-charge capacity against design capacity; worn batteries below 80% and battery-reported failures (report only) |
 | `ssh-perms` | Hygiene | SSH key/config permissions |

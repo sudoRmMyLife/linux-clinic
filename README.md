@@ -23,7 +23,7 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 |---|---|
 | **Disk** | systemd journal size, Docker images/build cache/volumes, dev artifact graveyards (`node_modules`, `target/`, `.venv` in idle projects), `~/.cache` hogs, old kernels, package caches, trash, core dumps, giant forgotten files, filesystem and inode pressure |
 | **Boot** | `systemd-analyze blame` translated into verdicts: "cups.service adds 6.1s to boot, safe to disable if you have no printer" |
-| **Services** | Failed systemd units with their last error line and a plain-language likely fix; reboot-required detection after kernel updates |
+| **Services** | Failed systemd units with their last error line and a plain-language likely fix; timers that will never fire (broken unit files, enabled but not running, missing or masked target services); reboot-required detection after kernel updates |
 | **Hygiene & packages** | SSH key permissions, world-writable files, listening ports inventory (with risky-port warnings), worn laptop batteries, orphan packages, pending updates, old snap revisions, unused flatpak runtimes and leftover app data, distro releases past (or near) their support end date |
 
 ## The health score, explained
