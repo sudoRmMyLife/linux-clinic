@@ -44,11 +44,11 @@ jobs:
           - label: Debian 12
             image: debian:12
             family: debian
-            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc
+            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc libc6-dev
           - label: Ubuntu 24.04
             image: ubuntu:24.04
             family: debian
-            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc
+            setup: apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates gcc libc6-dev
           - label: Arch Linux
             image: archlinux:latest
             family: arch
@@ -60,7 +60,7 @@ jobs:
           - label: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
             family: suse
-            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc
+            setup: zypper --non-interactive refresh && zypper --non-interactive install curl git gcc glibc-devel bash
           - label: Alpine
             image: alpine:latest
             family: alpine
