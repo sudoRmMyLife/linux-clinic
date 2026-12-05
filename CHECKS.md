@@ -128,6 +128,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `boot-blame` | Boot | Slow boot units with safe-to-disable verdicts |
 | `failed-units` | Services | Failed units + likely fixes |
 | `reboot-required` | Packages | Kernel updated, reboot pending |
+| `battery-health` | Hygiene | Battery full-charge capacity against design capacity; worn batteries below 80% and battery-reported failures (report only) |
 | `ssh-perms` | Hygiene | SSH key/config permissions |
 | `world-writable` | Hygiene | World-writable paths under `$HOME` |
 | `ports` | Hygiene | Listening ports + risky exposures |
