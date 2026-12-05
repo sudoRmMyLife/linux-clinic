@@ -23,6 +23,7 @@ pub mod kernels;
 pub mod packages;
 pub mod ports;
 pub mod reboot_required;
+pub mod smart;
 pub mod ssh_perms;
 pub mod time_locale;
 pub mod timers;
@@ -40,6 +41,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(artifacts::ArtifactsCheck),
         Box::new(cache_hogs::CacheHogsCheck),
         Box::new(kernels::KernelsCheck),
+        Box::new(smart::SmartHealthCheck),
         Box::new(packages::PackagesCheck),
         Box::new(app_packages::AppPackagesCheck),
         Box::new(distro_eol::DistroEolCheck),

@@ -151,6 +151,7 @@ version = "0.3.0"
 dependencies = [
  "clinic-core",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 

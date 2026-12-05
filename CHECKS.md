@@ -100,7 +100,7 @@ and reasons still show. See [docs/tools.md](docs/tools.md#configuration).
 
 | Category | Weight | For |
 |---|---|---|
-| `DiskPressure` | 25 | Filesystem/inode fullness |
+| `DiskPressure` | 25 | Filesystem/inode fullness, drive health |
 | `Boot` | 20 | Boot time and slow units |
 | `FailedServices` | 20 | Failed units |
 | `ReclaimableJunk` | 15 | Space that safe fixes can reclaim |
@@ -119,6 +119,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
 | `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
 | `old-kernels` | Disk | Old kernels with their module and header packages (keep running + 1 fallback; a newer kernel waiting for a reboot is never removed) |
+| `smart-health` | Disk | Drive health from SMART data: failing verdicts, crossed maker warning lines, reallocated, pending and uncorrectable sectors, SSD and NVMe write-life wear, low spare blocks, drive temperature. One capped finding per drive (report only; needs `smartctl`, and reading drive data usually needs administrator access, stated plainly when missing) |
 | `packages` | Packages | Package cache, orphans, pending updates |
 | `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
 | `distro-eol` | Packages | Release past (or near) its support end date; no security updates (report only) |

@@ -10,6 +10,7 @@ description = "Diagnostic checks for Linux Clinic: disk, boot, services, hygiene
 [dependencies]
 clinic-core = { path = "../clinic-core", version = "0.3.0" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
