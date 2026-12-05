@@ -1,12 +1,18 @@
-//! Old kernels: keep the running one plus one fallback, treat the rest.
+//! Old kernels: keep the running one plus a fallback, treat the rest.
 //!
-//! Safety rules, in order: the running kernel is never removed; a kernel
-//! newer than the running one is never removed either, because it is the
-//! one waiting for a reboot; and one fallback older than the running
-//! kernel always stays, so the machine keeps two bootable kernels.
-//! Sizes come from the package database and are reported as "about"
-//! numbers, because generated files such as the initramfs are not part
-//! of a package's recorded size.
+//! Safety rules, in order: the running kernel is never removed, and
+//! the machine always keeps at least two bootable kernels. How the
+//! kept set is chosen follows each family's own convention: Debian
+//! keeps the running kernel plus the newest older one, and a kernel
+//! newer than the running one (waiting for a reboot) is never
+//! removed; Fedora and SUSE keep the two newest plus the running
+//! one, which is what dnf and SUSE's purge-kernels do by default,
+//! and SUSE additionally honors kernels the user pinned in
+//! multiversion.kernels. Arch and Alpine keep one version per
+//! flavor, so there the check only reports extra flavors and never
+//! chooses. Sizes come from the package database and are reported
+//! as "about" numbers, because generated files such as the
+//! initramfs are not part of a package's recorded size.
 
 use std::cmp::Ordering;
 
@@ -30,15 +36,19 @@ impl Check for KernelsCheck {
     fn run(&self, ctx: &CheckContext) -> CheckOutcome {
         let running = running_kernel();
         match ctx.distro.family {
-            DistroFamily::Debian | DistroFamily::Fedora if running.is_empty() => {
+            DistroFamily::Debian | DistroFamily::Fedora | DistroFamily::Suse
+                if running.is_empty() =>
+            {
                 CheckOutcome::skipped("could not determine the running kernel")
             }
             DistroFamily::Debian => debian(&running),
             DistroFamily::Fedora => fedora(&running),
+            DistroFamily::Suse => suse(&running),
             DistroFamily::Arch => arch(),
-            DistroFamily::Suse | DistroFamily::Alpine | DistroFamily::Unknown => {
-                CheckOutcome::skipped("kernel check supports Arch/Debian/Fedora families")
-            }
+            DistroFamily::Alpine => alpine(&running),
+            DistroFamily::Unknown => CheckOutcome::skipped(
+                "kernel check supports Arch/Debian/Fedora/SUSE/Alpine families",
+            ),
         }
     }
 }
@@ -172,12 +182,17 @@ fn debian(running: &str) -> CheckOutcome {
         2.0,
         if bytes > 0 {
             format!(
-                "{} removable old kernels ({})",
+                "{} removable old {} ({})",
                 sel.removable.len(),
+                kernel_word(sel.removable.len()),
                 sys::human_bytes(bytes)
             )
         } else {
-            format!("{} removable old kernels", sel.removable.len())
+            format!(
+                "{} removable old {}",
+                sel.removable.len(),
+                kernel_word(sel.removable.len())
+            )
         },
     ))
     .with_fix(
@@ -382,12 +397,17 @@ fn fedora(running: &str) -> CheckOutcome {
         2.0,
         if sel.bytes > 0 {
             format!(
-                "{} removable old kernels ({})",
+                "{} removable old {} ({})",
                 sel.removable.len(),
+                kernel_word(sel.removable.len()),
                 sys::human_bytes(sel.bytes)
             )
         } else {
-            format!("{} removable old kernels", sel.removable.len())
+            format!(
+                "{} removable old {}",
+                sel.removable.len(),
+                kernel_word(sel.removable.len())
+            )
         },
     ))
     .with_fix(
@@ -604,6 +624,573 @@ fn parse_pacman_size(text: &str) -> Option<u64> {
     }
 }
 
+// ------------------------------------------------------------------ SUSE
+
+/// Kernel flavor packages that carry a bootable kernel on SUSE.
+/// Anything else named kernel-* is a companion of one of these, a
+/// shared build package, or something the check does not understand
+/// and therefore never touches.
+const SUSE_MAIN_PACKAGES: &[&str] = &[
+    "kernel-default",
+    "kernel-preempt",
+    "kernel-rt",
+    "kernel-azure",
+    "kernel-vanilla",
+    "kernel-longterm",
+    "kernel-default-base",
+];
+
+/// Companion packages that belong to one flavor at one version:
+/// extra and optional modules, and the flavor's build headers.
+const SUSE_COMPANION_SUFFIXES: &[&str] = &["-extra", "-optional", "-devel"];
+
+/// Build packages shared across flavors at one version. These go
+/// only when their version is removable for every flavor that has
+/// it, so a kept flavor never loses its build headers.
+const SUSE_SHARED_PACKAGES: &[&str] = &["kernel-devel", "kernel-syms", "kernel-source"];
+
+fn suse(running: &str) -> CheckOutcome {
+    let mut query: Vec<&str> = vec![
+        "-q",
+        "--queryformat",
+        "%{NAME} %{VERSION}-%{RELEASE} %{ARCH} %{SIZE}\\n",
+    ];
+    let mut names: Vec<String> = Vec::new();
+    for main in SUSE_MAIN_PACKAGES {
+        names.push(main.to_string());
+        for suffix in SUSE_COMPANION_SUFFIXES {
+            names.push(format!("{}{}", main, suffix));
+        }
+    }
+    for shared in SUSE_SHARED_PACKAGES {
+        names.push(shared.to_string());
+    }
+    query.extend(names.iter().map(|n| n.as_str()));
+    // rpm exits nonzero when a named package is not installed, but
+    // it still prints the ones that are, so judge by parsed output.
+    let out = match sys::run_capture("rpm", &query) {
+        Some(o) => o,
+        None => return CheckOutcome::skipped("rpm unavailable"),
+    };
+    let pkgs = parse_suse_kernels(&out.stdout);
+    if !pkgs.iter().any(|p| is_suse_main(&p.name)) {
+        return CheckOutcome::skipped("rpm returned no kernel packages");
+    }
+    let running_base = suse_running_base(running);
+    let config = std::fs::read_to_string("/etc/zypp/zypp.conf")
+        .map(|text| parse_multiversion_kernels(&text))
+        .unwrap_or_default();
+    let sel = select_suse_removable(&pkgs, &running_base, &config);
+    if sel.removable.is_empty() {
+        return CheckOutcome::clean();
+    }
+
+    let (args, bytes) = suse_removal_packages(&pkgs, &sel);
+    let removable_list = sel
+        .removable
+        .iter()
+        .map(|(name, version)| format!("{} {}", name, version))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let size_note = if bytes > 0 {
+        format!(
+            " With their module and header packages they take about {}.",
+            sys::human_bytes(bytes)
+        )
+    } else {
+        String::new()
+    };
+    let config_note = if sel.kept_by_config.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Your multiversion.kernels setting also keeps {}, so those stay.",
+            sel.kept_by_config.join(", ")
+        )
+    };
+    let reboot_note = if sel.newer_waiting {
+        " A newer kernel is already installed; reboot to start using it. \
+         The running kernel is never removed by this cleanup."
+    } else {
+        ""
+    };
+
+    let mut finding = Finding::new(
+        "old-kernels",
+        "old-kernels",
+        Family::Disk,
+        format!(
+            "{} old {} can be removed",
+            sel.removable.len(),
+            kernel_word(sel.removable.len())
+        ),
+        format!(
+            "SUSE keeps several kernel versions side by side; you are \
+             running {}. The older ones ({}) only take space in /boot and \
+             /usr/lib/modules.{} Keeping the two newest of each flavor and \
+             the running kernel is plenty, which is also what SUSE's own \
+             purge-kernels keeps by default.{}{} Module packages built \
+             only for a removed kernel go with it, because they cannot \
+             work without it.",
+            running, removable_list, size_note, config_note, reboot_note
+        ),
+        Severity::Low,
+    )
+    .with_deduction(Deduction::new(
+        ScoreCategory::ReclaimableJunk,
+        2.0,
+        if bytes > 0 {
+            format!(
+                "{} removable old {} ({})",
+                sel.removable.len(),
+                kernel_word(sel.removable.len()),
+                sys::human_bytes(bytes)
+            )
+        } else {
+            format!(
+                "{} removable old {}",
+                sel.removable.len(),
+                kernel_word(sel.removable.len())
+            )
+        },
+    ))
+    .with_fix(
+        FixPlan::new(
+            "Remove old kernels beyond the newest two per flavor",
+            Safety::Confirm,
+            vec![FixStep::Command {
+                program: "zypper".into(),
+                args: {
+                    let mut a = vec![
+                        "--non-interactive".into(),
+                        "remove".into(),
+                        "--no-clean-deps".into(),
+                    ];
+                    a.extend(args);
+                    a
+                },
+                sudo: true,
+                description: "Remove old kernel versions with their module and header packages"
+                    .into(),
+                undo: None,
+            }],
+        )
+        .with_warning(
+            "Removed kernels cannot be restored by the clinic. The two \
+             newest kernels of each flavor and the running kernel stay \
+             installed, so the machine keeps bootable kernels to fall \
+             back on.",
+        ),
+    );
+    if bytes > 0 {
+        finding = finding.with_impact(Impact::bytes(bytes));
+    }
+    CheckOutcome::findings(vec![finding])
+}
+
+struct SusePkg {
+    name: String,
+    /// VERSION-RELEASE, e.g. "6.4.0-150600.23.7.1".
+    version: String,
+    arch: String,
+    size: u64,
+}
+
+fn is_suse_main(name: &str) -> bool {
+    SUSE_MAIN_PACKAGES.contains(&name)
+}
+
+/// Parse rpm queryformat lines like
+/// "kernel-default 6.4.0-150600.23.7.1 x86_64 12345678". Lines such
+/// as "package kernel-rt is not installed" do not match the shape
+/// and are ignored.
+fn parse_suse_kernels(stdout: &str) -> Vec<SusePkg> {
+    let mut pkgs = Vec::new();
+    for line in stdout.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() != 4 || !fields[0].starts_with("kernel") {
+            continue;
+        }
+        if !fields[1].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(size) = fields[3].parse::<u64>() {
+            pkgs.push(SusePkg {
+                name: fields[0].to_string(),
+                version: fields[1].to_string(),
+                arch: fields[2].to_string(),
+                size,
+            });
+        }
+    }
+    pkgs
+}
+
+/// The running SUSE kernel without its flavor suffix: uname reports
+/// "6.4.0-150600.23.7-default", the rpm version is the part before
+/// the flavor. Only a trailing alphabetic segment is stripped.
+fn suse_running_base(running: &str) -> String {
+    match running.rsplit_once('-') {
+        Some((base, flavor))
+            if !flavor.is_empty() && flavor.chars().all(|c| c.is_ascii_alphabetic()) =>
+        {
+            base.to_string()
+        }
+        _ => running.to_string(),
+    }
+}
+
+/// Whether an rpm VERSION-RELEASE is the kernel uname describes.
+/// The rpm release carries a build number that uname drops:
+/// rpm "5.14.21-150500.55.44.1" is uname "5.14.21-150500.55.44".
+/// A trailing run of numeric dot segments counts as that build
+/// number; anything else is a different kernel.
+fn suse_version_matches(version: &str, base: &str) -> bool {
+    if version == base {
+        return true;
+    }
+    match version.strip_prefix(base) {
+        Some(rest) => {
+            rest.len() > 1
+                && rest.starts_with('.')
+                && rest[1..]
+                    .split('.')
+                    .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_digit()))
+        }
+        None => false,
+    }
+}
+
+/// Tokens of the uncommented `multiversion.kernels` line in
+/// zypp.conf ("latest,latest-1,running", an explicit version, or
+/// "oldest"). The last uncommented line wins.
+fn parse_multiversion_kernels(conf: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for line in conf.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("multiversion.kernels") {
+            if let Some((_, value)) = rest.split_once('=') {
+                tokens = value
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+            }
+        }
+    }
+    tokens
+}
+
+struct SuseSelection {
+    /// (package name, version) pairs that may be removed.
+    removable: Vec<(String, String)>,
+    /// Versions kept only because multiversion.kernels pins them,
+    /// named in the finding so the user sees their setting honored.
+    kept_by_config: Vec<String>,
+    /// True when a kept kernel is newer than the running one.
+    newer_waiting: bool,
+}
+
+/// Per flavor, keep the two newest versions and the running one,
+/// plus anything multiversion.kernels pins (latest-N, oldest+N, or
+/// an explicit version). The clinic floor never drops below two
+/// newest plus running, even when the config keeps less, so the
+/// machine always keeps a fallback.
+fn select_suse_removable(pkgs: &[SusePkg], running_base: &str, config: &[String]) -> SuseSelection {
+    let mut removable: Vec<(String, String)> = Vec::new();
+    let mut kept_by_config: Vec<String> = Vec::new();
+    let mut newer_waiting = false;
+    for main in SUSE_MAIN_PACKAGES {
+        let mut versions: Vec<String> = pkgs
+            .iter()
+            .filter(|p| p.name == *main)
+            .map(|p| p.version.clone())
+            .collect();
+        versions.sort_by(|a, b| sys::version_cmp(a, b));
+        versions.dedup();
+        if versions.is_empty() {
+            continue;
+        }
+        // A version newer than the running kernel is waiting for a
+        // reboot. The running kernel's own rpm build number does
+        // not count: it matches the running base above.
+        if versions.iter().any(|v| {
+            sys::version_cmp(v, running_base) == Ordering::Greater
+                && !suse_version_matches(v, running_base)
+        }) {
+            newer_waiting = true;
+        }
+        let mut keep: Vec<String> = versions.iter().rev().take(2).cloned().collect();
+        for v in &versions {
+            if suse_version_matches(v, running_base) && !keep.contains(v) {
+                keep.push(v.clone());
+            }
+        }
+        for token in config {
+            let pinned: Vec<String> = match token.as_str() {
+                "latest" => versions.last().cloned().into_iter().collect(),
+                "running" => versions
+                    .iter()
+                    .filter(|v| suse_version_matches(v, running_base))
+                    .cloned()
+                    .collect(),
+                "oldest" => versions.first().cloned().into_iter().collect(),
+                _ => {
+                    if let Some(n) = token
+                        .strip_prefix("latest-")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        versions.iter().rev().nth(n).cloned().into_iter().collect()
+                    } else if let Some(n) = token
+                        .strip_prefix("oldest+")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        versions.get(n).cloned().into_iter().collect()
+                    } else if token.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                        // An explicit version pin, matched the same
+                        // way as the running kernel so a pin without
+                        // the build number still holds.
+                        versions
+                            .iter()
+                            .filter(|v| suse_version_matches(v, token))
+                            .cloned()
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+            for v in pinned {
+                if !keep.contains(&v) {
+                    keep.push(v.clone());
+                    let label = format!("{} {}", main, v);
+                    if !kept_by_config.contains(&label) {
+                        kept_by_config.push(label);
+                    }
+                }
+            }
+        }
+        for v in &versions {
+            if !keep.contains(v) {
+                removable.push((main.to_string(), v.clone()));
+            }
+        }
+    }
+    SuseSelection {
+        removable,
+        kept_by_config,
+        newer_waiting,
+    }
+}
+
+/// The exact package arguments for the removal command, with the
+/// combined size: each removable kernel, its flavor companions at
+/// the same version, and shared build packages whose version is
+/// removable for every flavor that has it.
+fn suse_removal_packages(pkgs: &[SusePkg], sel: &SuseSelection) -> (Vec<String>, u64) {
+    let is_removable =
+        |name: &str, version: &str| sel.removable.iter().any(|(n, v)| n == name && v == version);
+    // A version is fully removable when no flavor keeps it: every
+    // main package installed at that version is removable.
+    let fully_removable = |version: &str| {
+        let mains: Vec<&SusePkg> = pkgs
+            .iter()
+            .filter(|p| is_suse_main(&p.name) && p.version == version)
+            .collect();
+        !mains.is_empty() && mains.iter().all(|p| is_removable(&p.name, version))
+    };
+    let mut args: Vec<String> = Vec::new();
+    let mut bytes: u64 = 0;
+    for pkg in pkgs {
+        let wanted = if is_suse_main(&pkg.name) {
+            is_removable(&pkg.name, &pkg.version)
+        } else if SUSE_SHARED_PACKAGES.contains(&pkg.name.as_str()) {
+            fully_removable(&pkg.version)
+        } else {
+            SUSE_MAIN_PACKAGES.iter().any(|main| {
+                pkg.name
+                    .strip_prefix(main)
+                    .is_some_and(|suffix| SUSE_COMPANION_SUFFIXES.contains(&suffix))
+                    && is_removable(main, &pkg.version)
+            })
+        };
+        if wanted {
+            args.push(format!("{}-{}.{}", pkg.name, pkg.version, pkg.arch));
+            bytes += pkg.size;
+        }
+    }
+    args.sort();
+    args.dedup();
+    (args, bytes)
+}
+
+// ---------------------------------------------------------------- Alpine
+
+/// Kernel flavors Alpine ships as linux-<flavor> packages. Older
+/// flavors stay listed so a long-lived install is still read
+/// correctly.
+const ALPINE_FLAVORS: &[&str] = &[
+    "lts", "virt", "stable", "edge", "rpi", "rpi2", "rpi4", "hardened", "vanilla",
+];
+
+fn alpine(running: &str) -> CheckOutcome {
+    // apk replaces a kernel flavor in place on upgrade, so old
+    // versions never pile up. What piles up is flavors: each is a
+    // full kernel in /boot and /lib/modules.
+    let out = match sys::run_capture("apk", &["info", "-v"]) {
+        Some(o) => o,
+        None => return CheckOutcome::skipped("apk unavailable"),
+    };
+    let flavors = parse_alpine_flavors(&out.stdout);
+    if flavors.is_empty() {
+        return CheckOutcome::skipped("no kernel packages found in the apk database");
+    }
+    if flavors.len() <= 2 {
+        return CheckOutcome::clean();
+    }
+
+    let sizes = alpine_sizes(&flavors);
+    let total: u64 = sizes.iter().map(|(_, s)| s).sum();
+    let flavor_list = flavors
+        .iter()
+        .map(|(flavor, version)| {
+            let size = sizes
+                .iter()
+                .find(|(n, _)| n == flavor)
+                .map(|(_, s)| *s)
+                .unwrap_or(0);
+            if size > 0 {
+                format!("linux-{} {} ({})", flavor, version, sys::human_bytes(size))
+            } else {
+                format!("linux-{} {}", flavor, version)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let total_note = if total > 0 {
+        format!(" Together they take {}.", sys::human_bytes(total))
+    } else {
+        String::new()
+    };
+    let running_note = match alpine_running_flavor(running) {
+        Some(flavor) if flavors.iter().any(|(f, _)| f == flavor) => {
+            format!(" You are running the linux-{} flavor.", flavor)
+        }
+        _ => String::new(),
+    };
+
+    let mut finding = Finding::new(
+        "old-kernels",
+        "old-kernels",
+        Family::Disk,
+        format!("{} kernel flavors installed", flavors.len()),
+        format!(
+            "Alpine keeps one version per kernel flavor (apk replaces it \
+             in place on upgrade), and you have {}: {}. Each is a full \
+             kernel in /boot and /lib/modules.{}{} If you only boot one \
+             or two, removing the others with `sudo apk del \
+             linux-<flavor>` frees real space. The clinic will not \
+             choose for you: which kernel you boot is your call.",
+            flavors.len(),
+            flavor_list,
+            total_note,
+            running_note
+        ),
+        Severity::Info,
+    )
+    .with_deduction(Deduction::new(
+        ScoreCategory::ReclaimableJunk,
+        1.0,
+        format!("{} kernel flavors installed", flavors.len()),
+    ));
+    if total > 0 {
+        finding = finding.with_impact(Impact::bytes(total));
+    }
+    CheckOutcome::findings(vec![finding])
+}
+
+/// Kernel flavor packages from `apk info -v` output: (flavor,
+/// version) pairs. Module subpackages such as linux-lts-dev do not
+/// parse as a version and are ignored.
+fn parse_alpine_flavors(stdout: &str) -> Vec<(String, String)> {
+    let mut flavors: Vec<(String, String)> = Vec::new();
+    for line in stdout.lines() {
+        let Some(rest) = line.trim().strip_prefix("linux-") else {
+            continue;
+        };
+        // rest looks like "lts-6.12.9-r0": flavor, version, release.
+        let mut parts = rest.split('-');
+        let (Some(flavor), Some(version), Some(release)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if parts.next().is_some()
+            || !ALPINE_FLAVORS.contains(&flavor)
+            || !version.chars().next().is_some_and(|c| c.is_ascii_digit())
+            || !release.starts_with('r')
+            || !release[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let pair = (flavor.to_string(), version.to_string());
+        if !flavors.contains(&pair) {
+            flavors.push(pair);
+        }
+    }
+    flavors.sort();
+    flavors
+}
+
+/// The flavor of the running Alpine kernel: uname reports
+/// "6.12.9-0-lts", the flavor is the trailing token.
+fn alpine_running_flavor(running: &str) -> Option<&str> {
+    let flavor = running.rsplit('-').next()?;
+    if ALPINE_FLAVORS.contains(&flavor) {
+        Some(flavor)
+    } else {
+        None
+    }
+}
+
+fn alpine_sizes(flavors: &[(String, String)]) -> Vec<(String, u64)> {
+    let names: Vec<String> = flavors
+        .iter()
+        .map(|(f, _)| format!("linux-{}", f))
+        .collect();
+    let mut args: Vec<&str> = vec!["info", "-s"];
+    args.extend(names.iter().map(|n| n.as_str()));
+    match sys::run_capture("apk", &args) {
+        Some(o) => parse_apk_sizes(&o.stdout),
+        None => Vec::new(),
+    }
+}
+
+/// Parse `apk info -s` lines like
+/// "linux-lts-6.12.9-r0 installed size: 64 MiB".
+fn parse_apk_sizes(stdout: &str) -> Vec<(String, u64)> {
+    let mut sizes = Vec::new();
+    for line in stdout.lines() {
+        let Some((package, size_text)) = line.split_once("installed size:") else {
+            continue;
+        };
+        let package = package.trim();
+        let Some(rest) = package.strip_prefix("linux-") else {
+            continue;
+        };
+        let Some(flavor) = rest.split('-').next() else {
+            continue;
+        };
+        if let Some(bytes) = parse_pacman_size(size_text.trim()) {
+            sizes.push((flavor.to_string(), bytes));
+        }
+    }
+    sizes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,5 +1374,212 @@ mod tests {
         );
         assert_eq!(parse_pacman_size("512 B"), Some(512));
         assert_eq!(parse_pacman_size("nonsense"), None);
+    }
+
+    fn suse_pkg(name: &str, version: &str, size: u64) -> SusePkg {
+        SusePkg {
+            name: name.to_string(),
+            version: version.to_string(),
+            arch: "x86_64".to_string(),
+            size,
+        }
+    }
+
+    #[test]
+    fn parses_suse_kernels_and_ignores_missing_packages() {
+        let s = "kernel-default 6.4.0-150600.23.7.1 x86_64 90000000\n\
+                 kernel-default-extra 6.4.0-150600.23.7.1 x86_64 20000000\n\
+                 package kernel-rt is not installed\n";
+        let pkgs = parse_suse_kernels(s);
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(pkgs[0].name, "kernel-default");
+        assert_eq!(pkgs[0].version, "6.4.0-150600.23.7.1");
+        assert_eq!(pkgs[0].size, 90_000_000);
+    }
+
+    #[test]
+    fn suse_running_match_ignores_the_build_number() {
+        // uname drops the rpm build number: rpm ...44.1 runs as ...44.
+        assert!(suse_version_matches(
+            "5.14.21-150500.55.44.1",
+            "5.14.21-150500.55.44"
+        ));
+        assert!(suse_version_matches("6.12.4-1.1", "6.12.4-1"));
+        assert!(suse_version_matches("6.12.4-1", "6.12.4-1"));
+        assert!(!suse_version_matches("6.12.4-2.1", "6.12.4-1"));
+        assert!(!suse_version_matches("6.12.4-1.1", "6.12.4-2"));
+        assert_eq!(
+            suse_running_base("6.4.0-150600.23.7-default"),
+            "6.4.0-150600.23.7"
+        );
+        assert_eq!(suse_running_base("6.4.0-150600.23.7"), "6.4.0-150600.23.7");
+    }
+
+    #[test]
+    fn suse_selection_keeps_newest_two_and_running() {
+        let pkgs = vec![
+            suse_pkg("kernel-default", "6.4.0-150600.23.7.1", 90),
+            suse_pkg("kernel-default", "6.4.0-150600.21.3.1", 89),
+            suse_pkg("kernel-default", "6.4.0-150600.18.1.1", 88),
+            suse_pkg("kernel-default", "6.4.0-150600.15.1.1", 87),
+        ];
+        let sel = select_suse_removable(&pkgs, "6.4.0-150600.23.7", &[]);
+        assert_eq!(
+            sel.removable,
+            vec![
+                ("kernel-default".into(), "6.4.0-150600.15.1.1".into()),
+                ("kernel-default".into(), "6.4.0-150600.18.1.1".into()),
+            ]
+        );
+        assert!(!sel.newer_waiting);
+    }
+
+    #[test]
+    fn suse_selection_protects_an_older_running_kernel() {
+        // Running the oldest of four: the two newest and the running
+        // one stay, only the second-oldest may go.
+        let pkgs = vec![
+            suse_pkg("kernel-default", "6.4.0-150600.23.7.1", 90),
+            suse_pkg("kernel-default", "6.4.0-150600.21.3.1", 89),
+            suse_pkg("kernel-default", "6.4.0-150600.18.1.1", 88),
+            suse_pkg("kernel-default", "6.4.0-150600.15.1.1", 87),
+        ];
+        let sel = select_suse_removable(&pkgs, "6.4.0-150600.15.1", &[]);
+        assert_eq!(
+            sel.removable,
+            vec![("kernel-default".into(), "6.4.0-150600.18.1.1".into())]
+        );
+        assert!(sel.newer_waiting);
+    }
+
+    #[test]
+    fn suse_selection_honors_config_pins() {
+        let pkgs = vec![
+            suse_pkg("kernel-default", "6.4.0-150600.23.7.1", 90),
+            suse_pkg("kernel-default", "6.4.0-150600.21.3.1", 89),
+            suse_pkg("kernel-default", "6.4.0-150600.18.1.1", 88),
+            suse_pkg("kernel-default", "6.4.0-150600.15.1.1", 87),
+        ];
+        // "oldest" pins the GA kernel; an explicit pin without the
+        // build number holds too. The clinic floor still keeps the
+        // two newest.
+        let config = vec!["oldest".to_string()];
+        let sel = select_suse_removable(&pkgs, "6.4.0-150600.23.7", &config);
+        assert_eq!(
+            sel.removable,
+            vec![("kernel-default".into(), "6.4.0-150600.18.1.1".into())]
+        );
+        assert_eq!(
+            sel.kept_by_config,
+            vec!["kernel-default 6.4.0-150600.15.1.1".to_string()]
+        );
+        let config = vec!["6.4.0-150600.18.1".to_string()];
+        let sel = select_suse_removable(&pkgs, "6.4.0-150600.23.7", &config);
+        assert_eq!(
+            sel.removable,
+            vec![("kernel-default".into(), "6.4.0-150600.15.1.1".into())]
+        );
+        // latest-2 keeps the third newest as well.
+        let config = vec!["latest-2".to_string()];
+        let sel = select_suse_removable(&pkgs, "6.4.0-150600.23.7", &config);
+        assert_eq!(
+            sel.removable,
+            vec![("kernel-default".into(), "6.4.0-150600.15.1.1".into())]
+        );
+    }
+
+    #[test]
+    fn parses_multiversion_kernels_config() {
+        let conf = "#multiversion.kernels = latest,running\n\
+                    multiversion = provides:multiversion(kernel)\n\
+                    multiversion.kernels = latest,latest-1,running\n";
+        assert_eq!(
+            parse_multiversion_kernels(conf),
+            vec!["latest", "latest-1", "running"]
+        );
+        assert!(parse_multiversion_kernels("#multiversion.kernels = latest\n").is_empty());
+        assert!(parse_multiversion_kernels("").is_empty());
+    }
+
+    #[test]
+    fn suse_removal_names_companions_and_shared_packages() {
+        // default has three versions (oldest removable), preempt
+        // keeps the shared version, so kernel-devel at that version
+        // must stay while default's own companions go.
+        let pkgs = vec![
+            suse_pkg("kernel-default", "6.4.0-3.1", 90),
+            suse_pkg("kernel-default", "6.4.0-2.1", 89),
+            suse_pkg("kernel-default", "6.4.0-1.1", 88),
+            suse_pkg("kernel-default-extra", "6.4.0-1.1", 20),
+            suse_pkg("kernel-default-devel", "6.4.0-1.1", 10),
+            suse_pkg("kernel-preempt", "6.4.0-1.1", 91),
+            suse_pkg("kernel-preempt", "6.4.0-0.1", 87),
+            suse_pkg("kernel-devel", "6.4.0-1.1", 30),
+            suse_pkg("kernel-devel", "6.4.0-0.1", 29),
+        ];
+        let sel = select_suse_removable(&pkgs, "6.4.0-3", &[]);
+        assert_eq!(
+            sel.removable,
+            vec![("kernel-default".into(), "6.4.0-1.1".into())]
+        );
+        let (args, bytes) = suse_removal_packages(&pkgs, &sel);
+        assert_eq!(
+            args,
+            vec![
+                "kernel-default-6.4.0-1.1.x86_64".to_string(),
+                "kernel-default-devel-6.4.0-1.1.x86_64".to_string(),
+                "kernel-default-extra-6.4.0-1.1.x86_64".to_string(),
+            ]
+        );
+        assert_eq!(bytes, 88 + 20 + 10);
+        // With preempt also dropping 6.4.0-1.1, the shared
+        // kernel-devel at that version joins the removal.
+        let pkgs2 = vec![
+            suse_pkg("kernel-default", "6.4.0-3.1", 90),
+            suse_pkg("kernel-default", "6.4.0-2.1", 89),
+            suse_pkg("kernel-default", "6.4.0-1.1", 88),
+            suse_pkg("kernel-preempt", "6.4.0-3.1", 91),
+            suse_pkg("kernel-preempt", "6.4.0-2.1", 90),
+            suse_pkg("kernel-preempt", "6.4.0-1.1", 89),
+            suse_pkg("kernel-devel", "6.4.0-1.1", 30),
+        ];
+        let sel2 = select_suse_removable(&pkgs2, "6.4.0-3", &[]);
+        let (args2, bytes2) = suse_removal_packages(&pkgs2, &sel2);
+        assert!(args2.contains(&"kernel-devel-6.4.0-1.1.x86_64".to_string()));
+        assert_eq!(bytes2, 88 + 89 + 30);
+    }
+
+    #[test]
+    fn parses_alpine_flavors() {
+        let s = "busybox-1.36.1-r0\n\
+                 linux-lts-6.12.9-r0\n\
+                 linux-lts-dev-6.12.9-r0\n\
+                 linux-virt-6.12.9-r0\n\
+                 linux-stable-6.15.1-r1\n\
+                 musl-1.2.5-r0\n";
+        assert_eq!(
+            parse_alpine_flavors(s),
+            vec![
+                ("lts".to_string(), "6.12.9".to_string()),
+                ("stable".to_string(), "6.15.1".to_string()),
+                ("virt".to_string(), "6.12.9".to_string()),
+            ]
+        );
+        assert!(parse_alpine_flavors("busybox-1.36.1-r0\n").is_empty());
+        assert_eq!(alpine_running_flavor("6.12.9-0-lts"), Some("lts"));
+        assert_eq!(alpine_running_flavor("6.12.9-0-virt"), Some("virt"));
+        assert_eq!(alpine_running_flavor("6.12.9"), None);
+    }
+
+    #[test]
+    fn parses_apk_sizes() {
+        let s = "linux-lts-6.12.9-r0 installed size: 64 MiB\n\
+                 linux-virt-6.12.9-r0 installed size: 32 MiB\n";
+        let sizes = parse_apk_sizes(s);
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0].0, "lts");
+        assert_eq!(sizes[0].1, 64 * 1024 * 1024);
+        assert_eq!(sizes[1].1, 32 * 1024 * 1024);
+        assert!(parse_apk_sizes("nothing here\n").is_empty());
     }
 }

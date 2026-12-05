@@ -118,7 +118,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `docker-space` | Disk | Docker dangling images, build cache, volumes |
 | `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
 | `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
-| `old-kernels` | Disk | Old kernels with their module and header packages (keep running + 1 fallback; a newer kernel waiting for a reboot is never removed) |
+| `old-kernels` | Disk | Old kernels with their module and header packages. Debian keeps the running kernel plus one fallback and never removes a newer kernel waiting for a reboot; Fedora and SUSE keep the two newest plus the running one (SUSE also honors `multiversion.kernels` pins); Arch and Alpine report extra kernel flavors only, since the clinic will not choose which kernel you boot |
 | `smart-health` | Disk | Drive health from SMART data: failing verdicts, crossed maker warning lines, reallocated, pending and uncorrectable sectors, SSD and NVMe write-life wear, low spare blocks, drive temperature. One capped finding per drive (report only; needs `smartctl`, and reading drive data usually needs administrator access, stated plainly when missing) |
 | `packages` | Packages | Package cache, orphans, pending updates |
 | `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
