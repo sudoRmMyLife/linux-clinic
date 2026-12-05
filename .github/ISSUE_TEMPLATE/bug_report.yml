@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in the clinic behaves wrongly
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The details below make the bug
+        reproducible, which is most of the fix.
+  - type: input
+    id: version
+    attributes:
+      label: Clinic version
+      description: Output of `clinic --version`
+      placeholder: "clinic 0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distro
+      description: Name and version, or the PRETTY_NAME line from /etc/os-release
+      placeholder: "Debian GNU/Linux 12 (bookworm)"
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command you ran and what it did
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What the clinic should have done instead
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        The relevant part of `clinic check --json` or the terminal
+        output. Redact paths or names you care about. If a fix
+        misbehaved, the matching line from
+        ~/.local/share/clinic/undo.jsonl shows exactly what ran.
+      render: text
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: A fix changed something it should not have, or undo did not restore it

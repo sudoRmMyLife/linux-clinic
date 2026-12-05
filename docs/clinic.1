@@ -1,0 +1,370 @@
+.\" Linux Clinic manual page. Keep in sync with `clinic --help`:
+.\" a test in crates/clinic-cli fails when a command or flag
+.\" is missing here.
+.TH CLINIC 1 "December 2026" "Linux Clinic 0.3.0" "User Commands"
+.SH NAME
+clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes with undo
+.SH SYNOPSIS
+.B clinic
+[\fB\-\-config\fR \fIPATH\fR]
+[\fICOMMAND\fR]
+.br
+.B clinic check
+[\fB\-\-json\fR | \fB\-\-flex\fR] [\fB\-\-demo\fR]
+.br
+.B clinic fix
+[\fIID\fR | \fB\-\-all\-safe\fR] [\fB\-\-yes\fR] [\fB\-\-dry\-run\fR]
+.br
+.B clinic undo
+.br
+.B clinic card
+[\fB\-\-term\fR] [\fB\-\-out\fR \fIPATH\fR] [\fB\-\-demo\fR]
+.br
+.B clinic demo
+.br
+.B clinic vitals
+[\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR] [\fB\-\-sample\-ms\fR \fIN\fR]
+.br
+.B clinic logs
+[\fB\-\-json\fR] [\fB\-\-since\fR \fITIME\fR] [\fB\-\-lines\fR \fIN\fR]
+[\fB\-\-limit\fR \fIN\fR] [\fB\-\-unit\fR \fIUNIT\fR]
+.br
+.B clinic net
+[\fB\-\-json\fR] [\fB\-\-limit\fR \fIN\fR] [\fB\-\-all\fR]
+.br
+.B clinic config
+[\fB\-\-init\fR]
+.SH DESCRIPTION
+.B Linux Clinic
+examines a Linux system the way a doctor examines a patient. It runs a
+set of read-only checks over disk space, boot time, services, junk,
+hygiene, and package freshness, scores the system from 0 to 100, and
+explains every deducted point in plain language, with the numbers
+behind it.
+.PP
+Findings that can be repaired safely carry a fix. A fix is always
+previewed first with the exact commands it will run, deletions go to
+the trash instead of the void, and every applied fix is recorded so
+.B clinic undo
+can reverse it. Steps that cannot be undone, such as purging an old
+kernel or emptying old trash, say so before they run and ask first.
+.PP
+Run without a command on a terminal,
+.B clinic
+opens the interactive interface: browse findings, read the diagnosis,
+preview a fix, apply it, and rescan. When output is piped or
+redirected, it prints the text report instead, so
+.B clinic | head
+and similar pipelines behave.
+.PP
+The clinic makes no network calls, has no account, and collects no
+telemetry. Checks that need a tool the system does not have, or
+administrator access it was not given, skip with the exact reason
+instead of guessing.
+.SH COMMANDS
+.SS check
+Run a checkup and print the report. Nothing on the system changes,
+apart from the checkup snapshot described under
+.BR FILES .
+.TP
+.B \-\-json
+Print the report as JSON for scripts and CI. The JSON carries a
+.B schema_version
+field (currently 1); the schema is versioned, and a change that breaks
+existing readers raises the version. Machine-facing runs skip the
+home-directory snapshot walk.
+.TP
+.B \-\-flex
+Print a one-line score summary, made for sharing.
+.TP
+.B \-\-demo
+Use built-in demo data instead of scanning this machine. Nothing is
+scanned or saved. For screenshots and samples.
+.SS fix
+Apply a fix. With an
+.I ID
+(the finding id shown by
+.BR "clinic check" ),
+apply that one fix. The exact commands are printed first and
+confirmation is asked unless
+.B \-\-yes
+is given. After applying, the clinic rescans and reports the score
+before and after. A finding with no automatic fix prints its
+explanation instead. An unknown id suggests the closest current id.
+.TP
+.B \-\-all\-safe
+Apply every fix marked safe. All previews print before anything runs,
+fixes that validation refuses are reported and left out, and one
+confirmation covers the rest.
+.TP
+.B \-\-yes
+Skip confirmation prompts. Previews are still printed.
+.TP
+.B \-\-dry\-run
+Print the exact commands and change nothing.
+.SS undo
+Reverse the last applied fix: files come back from the trash, services
+and settings return to their previous state. Steps that were permanent
+by nature are reported as such, with the exact command that ran. If
+part of an undo fails, the remaining restore actions stay recorded, so
+fixing the cause and running
+.B clinic undo
+again finishes the job.
+.SS card
+Write a shareable score card as an SVG file
+.RB ( clinic\-card.svg
+by default), showing the score, per-category bars, and top findings.
+.TP
+.B \-\-term
+Print a compact text card for terminals and chat instead of writing a
+file. Color is used on a terminal and dropped when piped, when
+.B NO_COLOR
+is set, or when
+.B TERM
+is dumb. With
+.BR \-\-out ,
+the plain form is written to the file.
+.TP
+.B \-\-out \fIPATH\fR
+Write the card to
+.IR PATH .
+.TP
+.B \-\-demo
+Build the card from demo data. Nothing is scanned or saved.
+.SS demo
+Run the interactive interface with demo data. Nothing on disk
+changes. Needs a terminal.
+.SS vitals
+Show how the machine is doing right now: processor, memory, swap,
+load, uptime, pressure, temperatures, and the top processes, with a
+plain-language overall read. Reads procfs and sysfs only; missing
+sensors or restricted procfs are reported as unavailable instead of
+failing.
+.TP
+.B \-\-json
+Print the report as JSON.
+.TP
+.B \-\-top \fIN\fR
+How many processes to list in each top list. Default 8.
+.TP
+.B \-\-sample\-ms \fIN\fR
+Milliseconds between the two processor samples. Default 250.
+.SS logs
+Digest recent system errors from the journal (falling back to log
+files, then dmesg), grouped so repeats count once. Each group shows a
+sample line, a plain-language hint, and a suggested command that is
+printed, never run.
+.TP
+.B \-\-json
+Print the digest as JSON.
+.TP
+.B \-\-since \fITIME\fR
+Time window passed to journalctl, for example "24 hours ago" or
+"yesterday". Default "24 hours ago".
+.TP
+.B \-\-lines \fIN\fR
+Maximum journal entries to scan. Default 2000.
+.TP
+.B \-\-limit \fIN\fR
+Maximum error groups to show. Default 12.
+.TP
+.B \-\-unit \fIUNIT\fR
+Only this unit, for example sshd.service.
+.SS net
+List listening ports and active connections from the kernel socket
+tables, named by process where possible. Each listener gets an
+expected or worth-a-look read with the reason. Sends no network
+traffic and does no name lookups.
+.TP
+.B \-\-json
+Print the report as JSON.
+.TP
+.B \-\-limit \fIN\fR
+Maximum active connections to list. Default 25.
+.TP
+.B \-\-all
+Also list transitional connection states such as TIME_WAIT.
+.SS config
+Show the effective configuration: files loaded, ignored checks, trash
+directory, score weights, and thresholds.
+.TP
+.B \-\-init
+Write a starter config file with every option explained in comments.
+Refuses to overwrite an existing file. Settings found at the legacy
+config location are migrated across, not replaced.
+.SS help
+Print help for the clinic or for one command, for example
+.BR "clinic help fix" .
+.SH OPTIONS
+.TP
+.B \-\-config \fIPATH\fR
+Use this config file instead of the default locations. A missing or
+malformed file named here is an error, because the user named it;
+problems in the default files are warnings, and the layers that parsed
+still apply. This option is global: it may appear before or after the
+command.
+.TP
+.B \-h, \-\-help
+Print help and exit.
+.TP
+.B \-V, \-\-version
+Print the version and exit.
+.SH "SAFETY MODEL"
+Every fix follows the same rules:
+.IP \(bu 2
+Preview first. The exact commands print before anything runs, in the
+terminal interface, in
+.BR "clinic fix" ,
+and under
+.BR \-\-dry\-run .
+.IP \(bu 2
+Trash, never delete. File removals move files to the freedesktop
+trash with restore metadata, so
+.B clinic undo
+puts them back where they were.
+.IP \(bu 2
+Undo is recorded before it is needed. Every applied fix appends a
+record to the undo log; if recording fails, the fix rolls back.
+.IP \(bu 2
+Permanent steps ask and warn. Emptying old trash, vacuuming the
+journal, cleaning package caches, and purging old kernels cannot be
+restored; the preview says so in plain words.
+.IP \(bu 2
+Guards refuse unsafe plans. Empty plans, trash or permission targets
+outside the safe areas, and plans marked safe that contain permanent
+steps are refused. Paths listed in
+.B protected_paths
+are never touched.
+.IP \(bu 2
+No safe home, no scan. Checkups examine the home folder, so the
+clinic refuses to run when HOME is unset, relative, or the filesystem
+root and no passwd entry matches, instead of scanning the wrong place.
+.SH CONFIGURATION
+Configuration is optional; defaults apply without a file. The primary
+file is
+.IR ~/.config/linux\-clinic/config.toml
+(honoring XDG_CONFIG_HOME). The legacy file
+.IR ~/.config/clinic/config.toml
+is still read first when present, and the primary file is layered on
+top of it. A malformed file is skipped with a warning instead of
+discarding the other file's settings. Unknown keys and implausible
+threshold values are rejected with a plain message, so typos fail
+loudly instead of being ignored.
+.PP
+Run
+.B clinic config \-\-init
+to write a starter file with every option explained, and
+.B clinic config
+to see the effective settings. The main settings:
+.TP
+.B ignored_checks
+Check ids to skip entirely, for example ["ports"].
+.TP
+.B protected_paths
+Paths no fix may ever touch.
+.TP
+.B trash_dir
+Where trashed files go. Default: the freedesktop trash under the XDG
+data directory, ~/.local/share/Trash.
+.TP
+.B [thresholds]
+Numbers that decide when a check speaks up: journal_cap_mb (500),
+artifact_age_days (90), giant_file_bytes (1 GiB), giant_age_days
+(180), trash_age_days (30), cache_hog_min_bytes (500 MiB), and
+journal_min_report_bytes (100 MiB).
+.TP
+.B [score_weights]
+Relative shares for the six score categories: disk-pressure, boot,
+failed-services, reclaimable-junk, hygiene, and package-freshness.
+Weights scale to the 0 to 100 range; a weight of 0 stops a category
+from affecting the score while its findings still show.
+.SH FILES
+.TP
+.I ~/.config/linux\-clinic/config.toml
+Primary configuration file.
+.TP
+.I ~/.config/clinic/config.toml
+Legacy configuration file, layered under the primary one.
+.TP
+.I ~/.local/share/Trash
+Default trash directory (XDG data directory based). Files removed by
+fixes land here with restore metadata.
+.TP
+.I ~/.local/share/clinic/undo.jsonl
+Undo log: one record per applied fix, consumed by
+.BR "clinic undo" .
+.TP
+.I ~/.local/share/clinic/snapshots.json
+Checkup snapshots used for change tracking between runs (the last 20
+are kept). Machine-facing runs (JSON, flex, card) do not write
+snapshots.
+.SH ENVIRONMENT
+.TP
+.B HOME
+The home folder to examine. Must be an absolute path to a real home
+directory; see the safety model.
+.TP
+.B XDG_CONFIG_HOME, XDG_DATA_HOME
+Override the configuration and data directories, per the XDG base
+directory specification.
+.TP
+.B NO_COLOR
+When set, text cards and terminal output stay plain.
+.TP
+.B TERM
+A value of dumb keeps the clinic in text mode instead of opening the
+interactive interface.
+.SH EXAMPLES
+Run a checkup:
+.PP
+.RS
+.B clinic check
+.RE
+.PP
+Preview a fix without changing anything:
+.PP
+.RS
+.B clinic fix journal\-size \-\-dry\-run
+.RE
+.PP
+Apply every safe fix, then change your mind:
+.PP
+.RS
+.B clinic fix \-\-all\-safe
+.br
+.B clinic undo
+.RE
+.PP
+Fail a CI job when the score drops below 80:
+.PP
+.RS
+.B clinic check \-\-json | jq \-e '.score.total >= 80'
+.RE
+.PP
+Share the score in chat:
+.PP
+.RS
+.B clinic card \-\-term
+.RE
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success. A checkup that finds problems still exits 0; findings are a
+report, not a failure. Read the JSON score for automation.
+.TP
+.B 1
+An error stopped the command: a bad config file named with
+.BR \-\-config ,
+an unknown fix id, a failed fix, or no safe home directory. The
+reason prints to standard error as "clinic: ...".
+.SH "SEE ALSO"
+.BR systemctl (1),
+.BR journalctl (1),
+.BR smartctl (8),
+.BR timedatectl (1)
+.PP
+The check catalog, with what every check looks at and what its fix
+does, lives in CHECKS.md in the source repository. Project home:
+https://linux-clinic.vercel.app
+.SH AUTHOR
+Mehdi Rajabi. Linux Clinic is free software under the MIT license.

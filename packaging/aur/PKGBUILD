@@ -32,6 +32,11 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 "target/release/clinic" "$pkgdir/usr/bin/clinic"
+  # The v0.3.0 tarball predates the man page; install it when the
+  # source carries one. Drop the guard at the next version bump.
+  if [[ -f docs/clinic.1 ]]; then
+    install -Dm644 docs/clinic.1 "$pkgdir/usr/share/man/man1/clinic.1"
+  fi
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"

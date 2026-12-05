@@ -1,0 +1,50 @@
+name: New check request
+description: Propose a health check the clinic does not run yet
+title: "[Check] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A good check examines one thing, explains it in plain
+        words, and either fixes it safely (preview first, trash
+        instead of deletion, undo recorded) or honestly says no
+        safe fix exists. The authoring guide in CHECKS.md shows
+        the shape.
+  - type: input
+    id: subject
+    attributes:
+      label: What should the clinic examine?
+      placeholder: "Leftover Timeshift snapshots older than 90 days"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter?
+      description: What goes wrong for the user when this is unhealthy
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How can the clinic detect it?
+      description: >-
+        The files, commands, or system data that prove the state,
+        and which distros they apply to. Read-only evidence only:
+        a check never changes the system to find out.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: What would a safe fix do?
+      description: >-
+        The exact repair, or why no safe automatic fix exists and
+        the finding should be report only with guidance.
+  - type: checkboxes
+    id: pick-up
+    attributes:
+      label: Picking it up
+      options:
+        - label: I would like to write this check myself

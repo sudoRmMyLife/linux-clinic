@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Project site
+    url: https://linux-clinic.vercel.app
+    about: What the clinic is, install options, and the health score explained
+  - name: Check authoring guide
+    url: https://github.com/sudoRmMyLife/linux-clinic/blob/main/CHECKS.md
+    about: How to write a check, for the easiest way into the codebase

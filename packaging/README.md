@@ -69,6 +69,10 @@ AUR files carry the version by hand, so on each release:
    (`sha256sum` of the GitHub tag archive, or `updpkgsums`).
 3. Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`
    and check it matches the PKGBUILD.
+4. Update the version in the `docs/clinic.1` header (a test fails
+   until it matches), and drop the man page existence guard in the
+   PKGBUILD `package()` once the tagged source carries the page.
+   Every format installs the page to `/usr/share/man/man1/clinic.1`.
 
 ## Release and CI wiring
 

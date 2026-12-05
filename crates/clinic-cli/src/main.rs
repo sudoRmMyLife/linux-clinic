@@ -23,7 +23,8 @@ use clinic_core::{
 #[command(
     name = "clinic",
     version,
-    about = "Linux Clinic: take your penguin to the vet. A Linux doctor that diagnoses your system and fixes it safely."
+    about = "Linux Clinic: take your penguin to the vet. A Linux doctor that diagnoses your system and fixes it safely.",
+    long_about = "Linux Clinic examines a Linux system the way a doctor examines a patient. It runs read-only checks over disk space, boot time, services, junk, hygiene, and package freshness, scores the system from 0 to 100, and explains every deducted point in plain language.\n\nFindings that can be repaired safely carry a fix. A fix is always previewed first with the exact commands it will run, deletions go to the trash instead of the void, and every applied fix is recorded so `clinic undo` can reverse it. Steps that cannot be undone say so before they run and ask first.\n\nRun without a command on a terminal to open the interactive interface. When output is piped, the text report prints instead. The clinic makes no network calls and collects no telemetry. A full manual page ships with the native packages (man clinic) and lives in docs/clinic.1 in the source repository."
 )]
 struct Cli {
     /// Use this config file instead of the default locations
@@ -658,4 +659,82 @@ fn confirm(prompt: &str) -> bool {
         return false;
     }
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+#[cfg(test)]
+mod man_page_tests {
+    use clap::CommandFactory;
+
+    const MAN_PAGE: &str = include_str!("../../../docs/clinic.1");
+
+    /// Roff escapes hyphens as `\-`; compare against the plain form.
+    fn man_text() -> String {
+        MAN_PAGE.replace("\\-", "-")
+    }
+
+    #[test]
+    fn man_page_covers_every_command_and_flag() {
+        let man = man_text();
+        let cmd = super::Cli::command();
+        for arg in cmd.get_arguments() {
+            if let Some(long) = arg.get_long() {
+                assert!(
+                    man.contains(&format!("--{long}")),
+                    "man page is missing the global flag --{long}"
+                );
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            assert!(
+                man.contains(sub.get_name()),
+                "man page is missing the {} command",
+                sub.get_name()
+            );
+            for arg in sub.get_arguments() {
+                if let Some(long) = arg.get_long() {
+                    assert!(
+                        man.contains(&format!("--{long}")),
+                        "man page is missing --{long} for {}",
+                        sub.get_name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn man_page_has_the_standard_sections() {
+        for section in [
+            ".SH NAME",
+            ".SH SYNOPSIS",
+            ".SH DESCRIPTION",
+            ".SH COMMANDS",
+            ".SH OPTIONS",
+            ".SH CONFIGURATION",
+            ".SH FILES",
+            ".SH ENVIRONMENT",
+            ".SH EXAMPLES",
+            ".SH \"EXIT STATUS\"",
+            ".SH \"SEE ALSO\"",
+        ] {
+            assert!(MAN_PAGE.contains(section), "man page is missing {section}");
+        }
+    }
+
+    #[test]
+    fn man_page_names_the_current_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(
+            MAN_PAGE.contains(&format!("Linux Clinic {version}")),
+            "man page header does not name version {version}; update docs/clinic.1"
+        );
+    }
+
+    #[test]
+    fn man_page_uses_plain_punctuation() {
+        assert!(
+            !MAN_PAGE.contains('\u{2014}'),
+            "man page contains an em dash"
+        );
+    }
 }

@@ -83,6 +83,8 @@ clinic config       # show the effective configuration
 
 The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
 
+A manual page ships with the native packages (`man clinic`) and lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. `clinic --help` carries the short version.
+
 In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.
 
 Configuration lives at `~/.config/linux-clinic/config.toml` (thresholds, ignored checks, score weights, protected paths, trash directory). The older `~/.config/clinic/config.toml` path is still read when present and layered under the new file, so existing setups keep working. `clinic config` shows the effective settings and `clinic config --init` creates a starter file with every option explained (migrating legacy settings instead of replacing them). See [docs/tools.md](docs/tools.md#configuration) and [CHECKS.md](CHECKS.md) for the full check catalog.

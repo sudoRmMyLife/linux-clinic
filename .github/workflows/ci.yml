@@ -24,6 +24,16 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      # The man page must render without roff errors and carry the
+      # sections readers expect. A test in clinic-cli separately
+      # fails when a command or flag is missing from the page.
+      - name: Man page renders
+        run: |
+          sudo apt-get update && sudo apt-get install -y groff-base
+          groff -man -Tascii docs/clinic.1 > clinic.txt
+          grep -q "SYNOPSIS" clinic.txt
+          grep -q "clinic fix" clinic.txt
+          grep -q "EXIT STATUS" clinic.txt
       - name: Build release
         run: cargo build --release -p clinic
 

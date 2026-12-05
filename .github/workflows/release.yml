@@ -54,7 +54,8 @@ jobs:
           version="${GITHUB_REF_NAME}"
           tarball="clinic-${version}-${{ matrix.target }}.tar.gz"
           cp "target/${{ matrix.target }}/release/clinic" clinic
-          tar -czf "$tarball" clinic
+          cp docs/clinic.1 clinic.1
+          tar -czf "$tarball" clinic clinic.1
           sha256sum "$tarball" > "$tarball.sha256"
           echo "TARBALL=$tarball" >> "$GITHUB_ENV"
           # Version-less alias of the same bytes, so install.sh can
