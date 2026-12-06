@@ -15,7 +15,7 @@ clinic
 
 One command gives you a full checkup: 22 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
 
-Beyond the checkup, the clinic carries a few more tools: `clinic vitals` explains how the machine is doing right now, `clinic logs` digests recent system errors into plain language, `clinic net` explains what is listening and what is connected, and `clinic space` shows where the disk space went, folder by folder (new on main, next release). All read-only, all local, no network calls.
+Beyond the checkup, the clinic carries a few more tools: `clinic vitals` explains how the machine is doing right now, `clinic logs` digests recent system errors into plain language, `clinic net` explains what is listening and what is connected, `clinic space` shows where the disk space went, folder by folder, and `clinic boot` explains how the last boot went and where the time went (both new on main, next release). All read-only, all local, no network calls.
 
 The current release is **0.3.0** (2026-12-05) with 20 checks. Main is a little ahead of it: SUSE and Alpine coverage, SMART drive health, time and locale sanity, native .deb and .rpm packages, a man page, and a written JSON contract are merged and ship in the next weekly release. Where this README describes those, it says so.
 
@@ -81,13 +81,14 @@ clinic vitals       # how the machine is doing right now, explained
 clinic logs         # recent system errors, grouped, each with a hint
 clinic net          # listening ports and connections, explained
 clinic space        # where the disk space went, folder by folder (new on main)
+clinic boot         # how the last boot went, and where the time went (new on main)
 clinic config       # show the effective configuration
 clinic completions bash # print a shell completion script (bash, zsh, fish)
 ```
 
-The tools (`vitals`, `logs`, `net`, `space`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
+The tools (`vitals`, `logs`, `net`, `space`, `boot`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
 
-All five reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`, `space`) for scripts and CI. On main, each document carries a `schema_version` (all five at version 1) and follows the written contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. In the 0.3.0 release only the checkup report carries `schema_version`, and there is no `space` command yet; both arrive in the next release. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
+All six reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`, `space`, `boot`) for scripts and CI. On main, each document carries a `schema_version` (all six at version 1) and follows the written contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. In the 0.3.0 release only the checkup report carries `schema_version`, and there are no `space` or `boot` commands yet; all of it arrives in the next release. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
 
 A manual page lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. Starting with the next release it also ships with the native packages and in the release tarballs, so `man clinic` works after a package install. `clinic --help` carries the short version.
 

@@ -117,6 +117,15 @@ _arguments "${_arguments_options[@]}" : \
 '::path -- Folder to scan (default\: your home folder):_files' \
 && ret=0
 ;;
+(boot)
+_arguments "${_arguments_options[@]}" : \
+'--top=[How many slowest units to list]:TOP:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -181,6 +190,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(boot)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -214,11 +227,17 @@ _clinic_commands() {
 'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \
 'net:List listening ports and active connections, explained by process with an expected or worth-a-look read. Sends no network traffic' \
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
+'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'clinic commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__boot_commands] )) ||
+_clinic__subcmd__boot_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic boot commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__card_commands] )) ||
 _clinic__subcmd__card_commands() {
@@ -262,11 +281,17 @@ _clinic__subcmd__help_commands() {
 'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \
 'net:List listening ports and active connections, explained by process with an expected or worth-a-look read. Sends no network traffic' \
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
+'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'clinic help commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__boot_commands] )) ||
+_clinic__subcmd__help__subcmd__boot_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help boot commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__help__subcmd__card_commands] )) ||
 _clinic__subcmd__help__subcmd__card_commands() {

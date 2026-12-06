@@ -1,6 +1,6 @@
 # JSON output contract
 
-Five commands print JSON for scripts and CI:
+Six commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -9,8 +9,9 @@ Five commands print JSON for scripts and CI:
 | `clinic logs --json` | The log digest |
 | `clinic net --json` | The network report |
 | `clinic space --json` | The space report |
+| `clinic boot --json` | The boot report |
 
-This page is the contract for those five documents. It says what
+This page is the contract for those six documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -67,14 +68,14 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The five documents use two rules, frozen per document:
+The six documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, and space reports always carry their fields and
-  use null for "no value". A vitals report on a machine whose
+- The vitals, logs, net, space, and boot reports always carry their
+  fields and use null for "no value". A vitals report on a machine whose
   memory figures cannot be read has `"memory": null`.
 
 New fields follow the rule of the document they join.
@@ -330,6 +331,50 @@ Nested objects:
 Sizes are apparent sizes (file byte lengths). A sparse file can
 occupy less on disk than its length; `filesystem` carries the
 authoritative disk figures.
+
+## The boot report (`clinic boot --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `Fast boot`, `Normal boot`, `Slow boot`, `Worth a look`, or `No boot timing data`. Display text; use `total_seconds`, `failed_units`, and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `total_seconds` | number or null | Total boot time when systemd reported one (firmware to finished). Null when only some phases were reported, as in containers and virtual machines |
+| `phases` | array | Boot phases in boot order. Empty when systemd reported no phase split |
+| `target` | string or null | The target systemd says was reached, such as `graphical.target`; null when not reported |
+| `target_reached_seconds` | number or null | When that target was reached, seconds into the userspace phase |
+| `system_state` | string or null | `systemctl is-system-running` state (`running`, `degraded`, `starting`, and friends); null when it cannot be read |
+| `slowest` | array | Slowest-starting units, slowest first (ties by unit name), at most the `--top` count (clamped to 1-100) |
+| `hidden_units` | integer | Timed units beyond the `--top` cap |
+| `units_measured` | integer | Units with timing data in total |
+| `critical_chain` | array | The chain of units the boot waited on, target first, at most 15 steps |
+| `failed_units` | array of strings | Units in a failed state right now, at most 20 |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+Nested objects:
+
+- `phases[]`: `phase` (`firmware`, `loader`, `kernel`, `initrd`,
+  or `userspace`), `seconds` (number), `percent_of_total` (number,
+  share of `total_seconds`, or of the summed phases when no total
+  was reported; 0 when neither exists), `explanation` (prose).
+- `slowest[]`: `unit` (unit name), `seconds` (number; how long
+  the unit took to start. Units start in parallel, so these times
+  overlap and do not add up to the boot total),
+  `percent_of_userspace` (number, share of the userspace phase
+  for scale, capped at 100; 0 when the userspace time is
+  unknown), `note` (prose on what the unit does, or null for
+  units the clinic does not recognize).
+- `critical_chain[]`: `unit`, `active_at_seconds` (number; when
+  the unit became active, seconds after userspace start),
+  `start_seconds` (number, or null when systemd did not report
+  how long the unit took to start).
+
+Times come from systemd's own accounting (`systemd-analyze time`,
+`blame`, and `critical-chain`). A blame time can pass the moment
+the target was reached, because a unit can finish starting after
+the boot is declared done; that is why `percent_of_userspace` is
+a scale, not a slice.
 
 ## Files that are not part of this contract
 

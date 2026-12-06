@@ -1,5 +1,5 @@
-//! Text rendering for the `vitals`, `logs`, `net`, `space`, and
-//! `config` commands.
+//! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
+//! and `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
@@ -422,6 +423,129 @@ pub fn render_space(report: &SpaceReport) -> String {
     out
 }
 
+/// Boot times span milliseconds to minutes. The shared
+/// human_seconds rounds everything under a minute to one decimal,
+/// which turns a 55ms unit into "0.0s"; boot lists keep the
+/// milliseconds systemd reported.
+fn fmt_duration(seconds: f64) -> String {
+    if seconds < 1.0 {
+        format!("{}ms", (seconds * 1000.0).round() as u64)
+    } else {
+        sys::human_seconds(seconds)
+    }
+}
+
+pub fn render_boot(report: &BootReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic boot: how this boot went, and where the time went.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    if !report.phases.is_empty() {
+        match report.total_seconds {
+            Some(total) => out.push_str(&format!("Boot phases (total {}):\n", fmt_duration(total))),
+            None => out.push_str("Boot phases (no full total reported):\n"),
+        }
+        for p in &report.phases {
+            out.push_str(&format!(
+                "  {:<24} {:>9} {:>5.1}%\n",
+                p.phase.label(),
+                fmt_duration(p.seconds),
+                p.percent_of_total
+            ));
+            out.push_str(&format!("      {}\n", p.explanation));
+        }
+        out.push('\n');
+    }
+
+    if let (Some(target), Some(reached)) = (&report.target, report.target_reached_seconds) {
+        out.push_str(&format!(
+            "{} was reached {} into the services phase.\n",
+            target,
+            fmt_duration(reached)
+        ));
+    }
+    if let Some(state) = &report.system_state {
+        out.push_str(&format!("System state: {}\n", state));
+    }
+    if report.target.is_some() || report.system_state.is_some() {
+        out.push('\n');
+    }
+
+    if !report.slowest.is_empty() {
+        out.push_str(&format!(
+            "Slowest units ({} measured; times overlap because units start in parallel):\n",
+            report.units_measured
+        ));
+        for u in &report.slowest {
+            let share = if u.percent_of_userspace > 0.0 {
+                format!(", {:.0}% of the services phase", u.percent_of_userspace)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "  {:>9}  {}{}\n",
+                fmt_duration(u.seconds),
+                u.unit,
+                share
+            ));
+            if let Some(note) = &u.note {
+                out.push_str(&format!("      {}\n", note));
+            }
+        }
+        if report.hidden_units > 0 {
+            out.push_str(&format!(
+                "  ... and {} more. Raise --top to see them.\n",
+                report.hidden_units
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.critical_chain.is_empty() {
+        out.push_str("Critical chain (the units the boot waited on, in order):\n");
+        for (i, step) in report.critical_chain.iter().enumerate() {
+            let took = match step.start_seconds {
+                Some(s) => format!(", took {}", fmt_duration(s)),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  {:>2}. {} ready at {}{}\n",
+                i + 1,
+                step.unit,
+                fmt_duration(step.active_at_seconds),
+                took
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.failed_units.is_empty() {
+        out.push_str(&format!(
+            "Failed units ({}): {}\n\n",
+            report.failed_units.len(),
+            report.failed_units.join(", ")
+        ));
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Boot only reads systemd's timing records; it changes nothing. For the units that are safe to disable, with previews and undo, run `clinic check`.\n");
+    out
+}
+
 pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic configuration\n\n");
@@ -658,6 +782,29 @@ mod tests {
         assert!(text.contains("movie.mp4"));
         assert!(text.contains("never deletes"));
         assert!(text.contains("Filesystem totals could not be read"));
+    }
+
+    #[test]
+    fn boot_render_shows_phases_units_and_chain() {
+        use clinic_core::boot::{collect_from as boot_collect_from, BootOptions};
+        let report = boot_collect_from(
+            Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
+            Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n"),
+            Some("graphical.target @14.213s\n\u{2514}\u{2500}NetworkManager-wait-online.service @12.000s +11.900s\n"),
+            Some("running"),
+            Some(""),
+            &BootOptions::default(),
+        );
+        let text = render_boot(&report);
+        assert!(text.contains("how this boot went"));
+        assert!(text.contains("Boot phases (total 24.5s)"));
+        assert!(text.contains("Firmware"));
+        assert!(text.contains("graphical.target was reached"));
+        assert!(text.contains("Slowest units (2 measured"));
+        assert!(text.contains("NetworkManager-wait-online.service"));
+        assert!(text.contains("the printing system"));
+        assert!(text.contains("Critical chain"));
+        assert!(text.contains("changes nothing"));
     }
 
     #[test]

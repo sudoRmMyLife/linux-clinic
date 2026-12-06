@@ -9,11 +9,14 @@
 //! - `check`: the check trait and report runner.
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
-//! - `vitals`, `logdigest`, `net`, `space`: read-only system tools behind the
-//!   `clinic vitals`, `clinic logs`, `clinic net`, and `clinic space`
-//!   commands. They only read local system state (procfs, sysfs, the
-//!   journal, log files, folder sizes) and never make network calls.
+//! - `vitals`, `logdigest`, `net`, `space`, `boot`: read-only system tools
+//!   behind the `clinic vitals`, `clinic logs`, `clinic net`, `clinic
+//!   space`, and `clinic boot` commands. They only read local system
+//!   state (procfs, sysfs, the journal, log files, folder sizes, boot
+//!   timing) and never make network calls. `boot` also carries the
+//!   unit knowledge base the boot-blame check judges with.
 
+pub mod boot;
 pub mod check;
 pub mod config;
 pub mod distro;
@@ -30,6 +33,7 @@ pub mod space;
 pub mod sys;
 pub mod vitals;
 
+pub use boot::{collect_boot, BootOptions, BootReport};
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
 pub use distro::{DistroFamily, DistroInfo, PackageManager};

@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The five `--json` outputs are a promise to scripts and CI, written
+//! The six `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -16,6 +16,7 @@ mod tests {
     use serde::Serialize;
     use serde_json::Value;
 
+    use crate::boot::{self, BootOptions, BootReport};
     use crate::check::{run_checks, Check, CheckContext, CheckOutcome, Report};
     use crate::config::Config;
     use crate::distro::{DistroFamily, DistroInfo};
@@ -990,6 +991,110 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: SpaceReport = serde_json::from_value(v).expect("old space JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+    // ---- boot -------------------------------------------------------------
+
+    #[test]
+    fn boot_shape() {
+        let report = boot::collect_from(
+            Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
+            Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n  500ms dbus.service\n"),
+            Some("graphical.target @14.213s\n\u{2514}\u{2500}NetworkManager-wait-online.service @12.000s +11.900s\n"),
+            Some("running"),
+            Some(""),
+            &BootOptions { top: 2 },
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "total_seconds",
+                "phases",
+                "target",
+                "target_reached_seconds",
+                "system_state",
+                "slowest",
+                "hidden_units",
+                "units_measured",
+                "critical_chain",
+                "failed_units",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert!((v["total_seconds"].as_f64().unwrap() - 24.513).abs() < 0.001);
+        assert_eq!(v["target"], "graphical.target");
+        assert_eq!(v["system_state"], "running");
+        assert_eq!(v["units_measured"], 3);
+        assert_eq!(v["hidden_units"], 1);
+
+        let phases = v["phases"].as_array().unwrap();
+        assert_eq!(phases.len(), 4);
+        expect_keys(
+            &phases[0],
+            &["phase", "seconds", "percent_of_total", "explanation"],
+        );
+        assert_eq!(phases[0]["phase"], "firmware");
+        assert_eq!(phases[3]["phase"], "userspace");
+        // Phase shares of the reported total add up to about 100.
+        let share_sum: f64 = phases
+            .iter()
+            .map(|p| p["percent_of_total"].as_f64().unwrap())
+            .sum();
+        assert!((share_sum - 100.0).abs() < 1.0, "shares sum to {share_sum}");
+
+        // Slowest sorts slowest first; the note is null for units
+        // the clinic does not recognize, never absent.
+        let slowest = v["slowest"].as_array().unwrap();
+        assert_eq!(slowest.len(), 2);
+        expect_keys(
+            &slowest[0],
+            &["unit", "seconds", "percent_of_userspace", "note"],
+        );
+        assert_eq!(slowest[0]["unit"], "NetworkManager-wait-online.service");
+        assert_eq!(
+            slowest[0]["note"],
+            "waiting for the network before finishing boot"
+        );
+
+        let chain = v["critical_chain"].as_array().unwrap();
+        assert_eq!(chain.len(), 2);
+        expect_keys(&chain[0], &["unit", "active_at_seconds", "start_seconds"]);
+        assert!(chain[0]["start_seconds"].is_null());
+        assert!((chain[1]["start_seconds"].as_f64().unwrap() - 11.9).abs() < 0.001);
+
+        assert_round_trip::<BootReport>(&v);
+
+        // Without timing data the optional fields are null, never
+        // absent (the tools rule for optional fields).
+        let bare = boot::collect_from(None, None, None, None, None, &BootOptions::default());
+        let v = value(&bare);
+        assert!(v["total_seconds"].is_null());
+        assert!(v["target"].is_null());
+        assert!(v["target_reached_seconds"].is_null());
+        assert!(v["system_state"].is_null());
+        assert_eq!(v["verdict"], "No boot timing data");
+
+        // Enum spellings.
+        assert_eq!(value(&boot::BootPhaseKind::Initrd), "initrd");
+        assert_eq!(value(&boot::BootPhaseKind::Userspace), "userspace");
+    }
+
+    #[test]
+    fn boot_old_json_still_loads() {
+        let report = boot::collect_from(None, None, None, None, None, &BootOptions::default());
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

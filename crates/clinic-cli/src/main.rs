@@ -16,9 +16,9 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_logs, collect_net, collect_space, collect_vitals, run_checks, CheckContext, Config,
-    Executor, LogOptions, NetOptions, Report, Safety, Snapshot, SnapshotStore, SpaceOptions,
-    VitalsOptions,
+    collect_boot, collect_logs, collect_net, collect_space, collect_vitals, run_checks,
+    BootOptions, CheckContext, Config, Executor, LogOptions, NetOptions, Report, Safety, Snapshot,
+    SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -143,6 +143,16 @@ enum Commands {
         /// Also scan mounted filesystems inside the folder
         #[arg(long)]
         cross_filesystems: bool,
+    },
+    /// Explain this boot: how long it took, where the time went,
+    /// the slowest units, and whether it finished cleanly. Read-only
+    Boot {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// How many slowest units to list
+        #[arg(long, default_value_t = 10)]
+        top: usize,
     },
     /// Show the effective configuration, or create a starter config file
     Config {
@@ -270,6 +280,7 @@ fn run() -> Result<()> {
             top,
             cross_filesystems,
         }) => cmd_space(path, json, top, cross_filesystems),
+        Some(Commands::Boot { json, top }) => cmd_boot(json, top),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -397,6 +408,16 @@ fn cmd_space(path: Option<PathBuf>, json: bool, top: usize, cross_filesystems: b
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_space(&report));
+    }
+    Ok(())
+}
+
+fn cmd_boot(json: bool, top: usize) -> Result<()> {
+    let report = collect_boot(&BootOptions { top });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_boot(&report));
     }
     Ok(())
 }

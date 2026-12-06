@@ -36,6 +36,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 [\fIPATH\fR] [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
 [\fB\-\-cross\-filesystems\fR]
 .br
+.B clinic boot
+[\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -226,6 +229,26 @@ How many entries to list in each list. Default 15.
 .B \-\-cross\-filesystems
 Also scan mounted filesystems inside the folder. By default they are
 left out and counted, so the scan stays on one disk.
+.SS boot
+Explain how this boot went and where the time went. Reports the
+boot phases (firmware, boot loader, kernel, early boot, and
+services) with each phase's time and share of the total, the
+slowest-starting units with a plain-language note on what each
+does, the critical chain of units the boot waited on, and any
+units in a failed state. Unit start times overlap because units
+start in parallel, so the slowest list is a ranking, not slices
+of the total. Read-only: boot reads systemd's timing records and
+changes nothing. For the units that are safe to disable, with
+previews and undo, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-top \fIN\fR
+How many slowest units to list. Default 10.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -432,6 +455,14 @@ See where the disk space went:
 .B clinic space
 .br
 .B clinic space /var \-\-top 25
+.RE
+.PP
+Explain the last boot:
+.PP
+.RS
+.B clinic boot
+.br
+.B clinic boot \-\-top 25
 .RE
 .SH "EXIT STATUS"
 .TP

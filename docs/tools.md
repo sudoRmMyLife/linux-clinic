@@ -1,11 +1,11 @@
-# Clinic tools: vitals, logs, net, space, and config
+# Clinic tools: vitals, logs, net, space, boot, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
-the network, and where the disk space went. All of them are read-only. None of them makes network calls:
+the network, where the disk space went, and how the last boot went. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
-files, the kernel socket tables, and folder sizes) and explain it in plain language.
+files, the kernel socket tables, folder sizes, and systemd's boot timing) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -158,6 +158,48 @@ Counting rules, stated plainly:
 Space never deletes anything. It is the map; `clinic check` is the
 treatment, with previews, trash, and undo.
 
+## `clinic boot`
+
+How this boot went, and where the time went.
+
+```bash
+clinic boot            # the boot read
+clinic boot --top 25   # longer slowest-units list
+clinic boot --json
+```
+
+The checkup's boot-blame check flags the units that are safe to
+disable and scores a slow boot. Boot answers the wider question
+first: how long did booting take, and which part of it ate the
+time. It reports:
+
+- **The verdict and the read**: fast, normal, slow, or worth a
+  look, with the reasons in plain words (a dominant unit, a long
+  firmware phase, a boot that did not finish cleanly).
+- **Boot phases**: firmware, boot loader, kernel, early boot
+  (initrd), and services, each with its time, its share of the
+  total, and what happens in that phase. When most of the boot
+  happens before Linux starts, the report says so: no service
+  tuning can shorten firmware time.
+- **Slowest units**: the units that took longest to start, with a
+  plain-language note on what each one does (the printing system,
+  the login screen, waiting for the network). Units start in
+  parallel, so these times overlap; the list is a ranking of
+  where to look, not slices of the total. The ones that are safe
+  to disable are `clinic check`'s call, with previews and undo.
+- **Critical chain**: the chain of units the boot actually waited
+  on, in order, with the moment each became ready. A unit can be
+  slow without delaying the boot; the chain shows which ones did.
+- **Failed units**: units in a failed state right now, so a boot
+  that finished degraded says so instead of looking clean.
+
+Boot reads systemd's own timing records (`systemd-analyze time`,
+`blame`, and `critical-chain`, plus `systemctl` for the system
+state). In containers and virtual machines systemd often reports
+only the services phase; the report says the total is partial
+instead of presenting it as the full power-on time. Without
+systemd timing data at all, boot says so and explains why.
+
 ## Configuration
 
 ```bash
@@ -228,10 +270,11 @@ Notes on individual settings:
 
 ## Safety notes for the tools
 
-- Vitals, logs, net, and space never change the system. They read files
+- Vitals, logs, net, space, and boot never change the system. They read files
   and, for logs, run `journalctl` or `dmesg` in read-only modes with
   bounded output. Space reads folder sizes and runs `df` for the
-  filesystem totals.
+  filesystem totals. Boot reads `systemd-analyze` and `systemctl`
+  timing records.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.
