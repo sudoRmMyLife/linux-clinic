@@ -9,14 +9,16 @@
 //! - `check`: the check trait and report runner.
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
-//! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`:
-//!   read-only system tools behind the `clinic vitals`, `clinic logs`,
-//!   `clinic net`, `clinic space`, `clinic boot`, and `clinic
-//!   services` commands. They only read local system state (procfs,
-//!   sysfs, the journal, log files, folder sizes, boot timing,
-//!   service records) and never make network calls. `boot` also
-//!   carries the unit knowledge base the boot-blame check judges
-//!   with and the services tool explains with.
+//! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
+//!   `packages`: read-only system tools behind the `clinic vitals`,
+//!   `clinic logs`, `clinic net`, `clinic space`, `clinic boot`,
+//!   `clinic services`, and `clinic packages` commands. They only
+//!   read local system state (procfs, sysfs, the journal, log
+//!   files, folder sizes, boot timing, service records, package
+//!   records) and never make network calls. `boot` also carries
+//!   the unit knowledge base the boot-blame check judges with and
+//!   the services tool explains with. `packages` carries the
+//!   orphan and update parsers the packages check counts with.
 
 pub mod boot;
 pub mod check;
@@ -29,6 +31,7 @@ pub mod fix;
 mod json_contract;
 pub mod logdigest;
 pub mod net;
+pub mod packages;
 pub mod scoring;
 pub mod services;
 pub mod snapshot;
@@ -47,6 +50,7 @@ pub use finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
 pub use fix::{FixPlan, FixStep, Safety};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use net::{collect_net, NetOptions, NetReport};
+pub use packages::{collect_packages, PackagesOptions, PackagesReport};
 pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{Snapshot, SnapshotStore};

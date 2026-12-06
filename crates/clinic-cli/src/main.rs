@@ -16,9 +16,10 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_logs, collect_net, collect_services, collect_space, collect_vitals,
-    run_checks, BootOptions, CheckContext, Config, Executor, LogOptions, NetOptions, Report,
-    Safety, ServicesOptions, Snapshot, SnapshotStore, SpaceOptions, VitalsOptions,
+    collect_boot, collect_logs, collect_net, collect_packages, collect_services, collect_space,
+    collect_vitals, run_checks, BootOptions, CheckContext, Config, Executor, LogOptions,
+    NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot, SnapshotStore,
+    SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -164,6 +165,16 @@ enum Commands {
         #[arg(long, default_value_t = 15)]
         top: usize,
     },
+    /// Explain what is installed: package count and sizes, the
+    /// biggest packages, orphans, and pending updates. Read-only
+    Packages {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// How many of the biggest packages to list
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -292,6 +303,7 @@ fn run() -> Result<()> {
         }) => cmd_space(path, json, top, cross_filesystems),
         Some(Commands::Boot { json, top }) => cmd_boot(json, top),
         Some(Commands::Services { json, top }) => cmd_services(json, top),
+        Some(Commands::Packages { json, top }) => cmd_packages(json, top),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -439,6 +451,16 @@ fn cmd_services(json: bool, top: usize) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_services(&report));
+    }
+    Ok(())
+}
+
+fn cmd_packages(json: bool, top: usize) -> Result<()> {
+    let report = collect_packages(&PackagesOptions { top });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_packages(&report));
     }
     Ok(())
 }

@@ -1,13 +1,13 @@
-# Clinic tools: vitals, logs, net, space, boot, services, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went, and
-what is running. All of them are read-only. None of them makes network calls:
+what is running, and what is installed. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
-files, the kernel socket tables, folder sizes, and systemd's boot
-timing and service records) and explain it in plain language.
+files, the kernel socket tables, folder sizes, systemd's boot timing and service records, and
+the package manager's records) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -244,6 +244,54 @@ reads `systemctl` output only (`list-unit-files`, `list-units`,
 and `show`); on systems without systemd it says so and explains
 why.
 
+## `clinic packages`
+
+What is installed, and what it takes up.
+
+```bash
+clinic packages            # the packages read
+clinic packages --top 30   # longer biggest list
+clinic packages --json
+```
+
+The checkup already judges packages: cache size with a cleanup
+fix, orphan packages, pending updates. Packages answers the
+wider question first: what is installed on this machine. It
+reports:
+
+- **The verdict and the read**: all quiet or worth a look, with
+  the reasons in plain words (security updates waiting, orphan
+  packages with their combined size, a cache worth cleaning,
+  one package holding a large share of everything installed).
+- **The counts**: packages installed and their total size, how
+  many you chose directly and how many came in as
+  dependencies, the download cache size, and snap and flatpak
+  counts when those are installed.
+- **Biggest packages**: the largest packages by the manager's
+  own installed-size figures, each with a plain-language note
+  on what kind of package it is (the kernel, build headers,
+  firmware, a shared library) when the clinic recognizes the
+  name.
+- **Orphan packages**: dependency packages nothing needs
+  anymore, sized where the manager reports sizes, pointed at
+  `clinic check` for the removal command.
+- **Updates waiting**: the names with an update in the local
+  package lists, with the security count where apt marks it.
+
+Packages reads the manager's local records only (dpkg, rpm,
+pacman, or apk, plus apt-mark, dnf, and zypper list commands).
+Nothing is refreshed and no network call is made, so update
+counts are as fresh as your last list refresh; the report says
+so. Sizes are the manager's installed-size figures, and the
+report states how many packages they cover; `clinic space`
+carries the filesystem truth. Some managers do not mark which
+packages you chose (zypper) or keep an orphan list (apk removes
+unneeded dependencies itself); the report names those gaps
+instead of guessing. On Arch, packages from outside the
+official repositories (the AUR or local builds) are counted and
+named as worth remembering at upgrade time. On apt systems,
+packages held back from updates are counted too.
+
 ## Configuration
 
 ```bash
@@ -314,12 +362,14 @@ Notes on individual settings:
 
 ## Safety notes for the tools
 
-- Vitals, logs, net, space, boot, and services never change the
+- Vitals, logs, net, space, boot, services, and packages never change the
   system. They read files and, for logs, run `journalctl` or
   `dmesg` in read-only modes with bounded output. Space reads
   folder sizes and runs `df` for the filesystem totals. Boot
   reads `systemd-analyze` and `systemctl` timing records.
-  Services reads `systemctl` service records.
+  Services reads `systemctl` service records. Packages reads
+  the package manager's local records and list commands, and
+  refreshes nothing.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.

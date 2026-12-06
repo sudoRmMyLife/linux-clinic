@@ -1,5 +1,5 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! `services`, and `config` commands.
+//! `services`, `packages`, and `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -11,6 +11,7 @@ use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
+use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
 use clinic_core::sys;
@@ -665,6 +666,128 @@ pub fn render_services(report: &ServicesReport) -> String {
     out
 }
 
+fn package_line(entry: &PackageEntry) -> String {
+    let mut facts: Vec<String> = Vec::new();
+    if let Some(bytes) = entry.size_bytes {
+        facts.push(sys::human_bytes(bytes));
+    } else {
+        facts.push("size not reported".to_string());
+    }
+    if let Some(version) = &entry.version {
+        facts.push(version.clone());
+    }
+    match entry.manual {
+        Some(true) => facts.push("chosen by you".to_string()),
+        Some(false) => facts.push("dependency".to_string()),
+        None => {}
+    }
+    format!("  {} ({})\n", entry.name, facts.join(", "))
+}
+
+pub fn render_packages(report: &PackagesReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic packages: what is installed, and what it takes up.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let s = &report.summary;
+    let mut summary_parts: Vec<String> = vec![format!("Installed: {}", s.installed)];
+    if let Some(bytes) = s.total_size_bytes {
+        summary_parts.push(format!("total size {}", sys::human_bytes(bytes)));
+    }
+    if let (Some(manual), Some(deps)) = (s.manual_count, s.dependency_count) {
+        summary_parts.push(format!("chosen by you {}, dependencies {}", manual, deps));
+    }
+    if let Some(cache) = s.cache_bytes {
+        summary_parts.push(format!("download cache {}", sys::human_bytes(cache)));
+    }
+    out.push_str(&format!(
+        "{} ({} on {}).\n\n",
+        summary_parts.join(". "),
+        manager_label(report.package_manager),
+        report.distro_name
+    ));
+
+    if !report.biggest.is_empty() {
+        out.push_str("Biggest packages:\n");
+        for entry in &report.biggest {
+            out.push_str(&package_line(entry));
+            if let Some(text) = &entry.note {
+                out.push_str(&format!("      {}\n", text));
+            }
+        }
+        if report.hidden_biggest > 0 {
+            out.push_str(&format!(
+                "  ... and {} more. Raise --top to see them.\n",
+                report.hidden_biggest
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.orphans.is_empty() {
+        let count = s.orphan_count.unwrap_or(report.orphans.len());
+        out.push_str(&format!(
+            "Orphan packages ({}; installed as dependencies, needed by nothing now):\n",
+            count
+        ));
+        for entry in &report.orphans {
+            out.push_str(&package_line(entry));
+            if let Some(text) = &entry.note {
+                out.push_str(&format!("      {}\n", text));
+            }
+        }
+        if report.hidden_orphans > 0 {
+            out.push_str(&format!("  ... and {} more.\n", report.hidden_orphans));
+        }
+        out.push('\n');
+    }
+
+    if !report.updates.is_empty() {
+        let count = s.pending_updates.unwrap_or(report.updates.len());
+        let security = match s.security_updates {
+            Some(n) if n > 0 => format!(" ({} security)", n),
+            _ => String::new(),
+        };
+        out.push_str(&format!("Updates waiting ({}{}):\n", count, security));
+        for name in &report.updates {
+            out.push_str(&format!("  {}\n", name));
+        }
+        if report.hidden_updates > 0 {
+            out.push_str(&format!("  ... and {} more.\n", report.hidden_updates));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Packages only reads the package manager's local records; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out
+}
+
+fn manager_label(pm: clinic_core::PackageManager) -> &'static str {
+    match pm {
+        clinic_core::PackageManager::Pacman => "pacman",
+        clinic_core::PackageManager::Apt => "apt",
+        clinic_core::PackageManager::Dnf => "dnf",
+        clinic_core::PackageManager::Zypper => "zypper",
+        clinic_core::PackageManager::Apk => "apk",
+        clinic_core::PackageManager::Unknown => "unknown package manager",
+    }
+}
+
 pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic configuration\n\n");
@@ -951,6 +1074,38 @@ mod tests {
         assert!(text.contains("the printing system"));
         assert!(text.contains("Failed services (1):"));
         assert!(text.contains("sshd.service"));
+        assert!(text.contains("changes nothing"));
+    }
+
+    #[test]
+    fn packages_render_shows_biggest_orphans_and_updates() {
+        use clinic_core::packages::{
+            collect_from as packages_collect_from, PackagesInput, PackagesOptions,
+        };
+        use clinic_core::DistroInfo;
+        let distro =
+            DistroInfo::parse("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n");
+        let report = packages_collect_from(
+            &distro,
+            PackagesInput {
+                inventory: Some("ii \ttexlive-full\t900000\t2023.1\tall\nii \tlibssl3t64\t6000\t3.0.13-1\tamd64\n"),
+                manual: Some("texlive-full\n"),
+                orphans: Some("Remv libssl3t64 [3.0]\n"),
+                updates: Some("Listing...\nopenssl/noble-security 3.0 amd64 [upgradable from: 2.9]\n"),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        let text = render_packages(&report);
+        assert!(text.contains("what is installed"));
+        assert!(text.contains("Overall: Worth a look"));
+        assert!(text.contains("Installed: 2"));
+        assert!(text.contains("Biggest packages:"));
+        assert!(text.contains("texlive-full (879 MB, 2023.1, chosen by you)"));
+        assert!(text.contains("Orphan packages (1;"));
+        assert!(text.contains("libssl3t64"));
+        assert!(text.contains("shared library"));
+        assert!(text.contains("Updates waiting (1 (1 security))"));
         assert!(text.contains("changes nothing"));
     }
 

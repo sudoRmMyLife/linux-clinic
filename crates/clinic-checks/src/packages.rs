@@ -2,6 +2,10 @@
 
 use std::path::Path;
 
+use clinic_core::packages::{
+    apk_update_names, apt_autoremove_names, apt_upgradable, dnf_update_names, zypper_package_names,
+    zypper_update_names,
+};
 use clinic_core::sys;
 use clinic_core::{
     Check, CheckContext, CheckOutcome, Deduction, Family, Finding, FixPlan, FixStep, Impact,
@@ -155,7 +159,7 @@ fn orphans_finding(pm: PackageManager) -> Option<Finding> {
         }
         PackageManager::Apt => {
             let out = sys::run_capture("apt-get", &["-s", "autoremove"])?;
-            parse_apt_autoremove(&out.stdout)
+            apt_autoremove_names(&out.stdout)
         }
         PackageManager::Dnf => {
             let out = sys::run_capture("dnf", &["repoquery", "--unneeded", "--cacheonly", "-q"])?;
@@ -173,7 +177,7 @@ fn orphans_finding(pm: PackageManager) -> Option<Finding> {
             if !out.success {
                 return None;
             }
-            parse_zypper_packages(&out.stdout)
+            zypper_package_names(&out.stdout)
         }
         // apk tracks dependencies against the world file and removes
         // unneeded ones itself, so there is no orphan list to report.
@@ -220,16 +224,6 @@ fn orphans_finding(pm: PackageManager) -> Option<Finding> {
     )
 }
 
-/// Parse `apt-get -s autoremove` "Remv pkg [ver]" lines.
-fn parse_apt_autoremove(stdout: &str) -> Vec<String> {
-    stdout
-        .lines()
-        .filter_map(|l| l.strip_prefix("Remv "))
-        .filter_map(|rest| rest.split_whitespace().next())
-        .map(|s| s.to_string())
-        .collect()
-}
-
 fn updates_finding(pm: PackageManager) -> Option<Finding> {
     let (count, security) = match pm {
         PackageManager::Pacman => {
@@ -239,18 +233,19 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
         }
         PackageManager::Apt => {
             let out = sys::run_capture("apt", &["list", "--upgradable"])?;
-            parse_apt_upgradable(&out.stdout)
+            let (names, security) = apt_upgradable(&out.stdout);
+            (names.len(), security)
         }
         PackageManager::Dnf => {
             let out = sys::run_capture("dnf", &["check-update", "--cacheonly", "-q"])?;
-            (parse_dnf_check_update(&out.stdout), 0)
+            (dnf_update_names(&out.stdout).len(), 0)
         }
         PackageManager::Zypper => {
             let out = sys::run_capture("zypper", &["--no-refresh", "list-updates"])?;
             if !out.success {
                 return None;
             }
-            (parse_zypper_updates(&out.stdout), 0)
+            (zypper_update_names(&out.stdout).len(), 0)
         }
         PackageManager::Apk => {
             // `apk version` compares installed packages with the
@@ -260,7 +255,7 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
             if !out.success {
                 return None;
             }
-            (parse_apk_version(&out.stdout), 0)
+            (apk_update_names(&out.stdout).len(), 0)
         }
         PackageManager::Unknown => return None,
     };
@@ -315,120 +310,4 @@ fn updates_finding(pm: PackageManager) -> Option<Finding> {
             format!("{} pending updates{}", count, security_note),
         )),
     )
-}
-
-/// Count update lines in `dnf check-update -q` output. The trailing
-/// "Obsoleting Packages" section lists replacements a second time and
-/// must not double the count.
-fn parse_dnf_check_update(stdout: &str) -> usize {
-    let mut count = 0;
-    for line in stdout.lines() {
-        if line.starts_with("Obsoleting Packages") {
-            break;
-        }
-        if line.split_whitespace().count() >= 3 {
-            count += 1;
-        }
-    }
-    count
-}
-
-/// Count upgradable lines in `apt list --upgradable` output.
-fn parse_apt_upgradable(stdout: &str) -> (usize, usize) {
-    let mut total = 0;
-    let mut security = 0;
-    for line in stdout.lines() {
-        if line.starts_with("Listing") || line.trim().is_empty() {
-            continue;
-        }
-        if line.contains("[upgradable from") {
-            total += 1;
-            if line.contains("-security") {
-                security += 1;
-            }
-        }
-    }
-    (total, security)
-}
-
-/// Package names from a `zypper packages` table. Rows look like
-/// `i | @System | libfoo | 1.0-1 | x86_64`; the header and the
-/// separator line carry no install status and are skipped.
-fn parse_zypper_packages(stdout: &str) -> Vec<String> {
-    stdout
-        .lines()
-        .filter_map(|l| {
-            let fields: Vec<&str> = l.split('|').collect();
-            if fields.len() < 5 || !fields[0].contains('i') {
-                return None;
-            }
-            let name = fields[2].trim();
-            if name.is_empty() {
-                None
-            } else {
-                Some(name.to_string())
-            }
-        })
-        .collect()
-}
-
-/// Count update rows in `zypper list-updates` output. Rows carry a
-/// `v` status (`v | repo | name | current | available | arch`).
-fn parse_zypper_updates(stdout: &str) -> usize {
-    stdout
-        .lines()
-        .filter(|l| {
-            let fields: Vec<&str> = l.split('|').collect();
-            fields.len() >= 5 && fields[0].trim() == "v"
-        })
-        .count()
-}
-
-/// Count upgradable lines in `apk version -l '<'` output. Lines
-/// look like `musl-1.2.5-r0 < 1.2.5-r1`.
-fn parse_apk_version(stdout: &str) -> usize {
-    stdout.lines().filter(|l| l.contains(" < ")).count()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_apt_autoremove() {
-        let s = "Reading package lists...\nThe following packages will be REMOVED:\n  libfoo libbar\nRemv libfoo [1.0]\nRemv libbar [2.0]\n";
-        assert_eq!(parse_apt_autoremove(s), vec!["libfoo", "libbar"]);
-    }
-
-    #[test]
-    fn parses_dnf_check_update() {
-        let s = "vim.x86_64  9.1-1  updates\nopenssl.x86_64  3.0-2  updates\n\nObsoleting Packages\nvim-minimal.x86_64  9.1-1  updates\n";
-        assert_eq!(parse_dnf_check_update(s), 2);
-    }
-
-    #[test]
-    fn parses_zypper_packages() {
-        let s = "Loading repository data...\nReading installed packages...\nS  | Repository | Name   | Version | Arch\n---+------------+--------+---------+-------\ni  | @System    | libfoo | 1.0-1   | x86_64\ni  | @System    | libbar | 2.1-3   | noarch\n";
-        assert_eq!(parse_zypper_packages(s), vec!["libfoo", "libbar"]);
-    }
-
-    #[test]
-    fn parses_zypper_updates() {
-        let s = "Loading repository data...\nReading installed packages...\n\nS | Repository | Name    | Current Version | Available Version | Arch\n--+------------+---------+-----------------+-------------------+-------\nv | Main       | openssl | 3.0.1-1         | 3.0.2-1           | x86_64\nv | Main       | vim     | 9.1-1           | 9.1-2             | x86_64\n";
-        assert_eq!(parse_zypper_updates(s), 2);
-        assert_eq!(parse_zypper_updates("No updates found.\n"), 0);
-    }
-
-    #[test]
-    fn parses_apk_version() {
-        let s = "musl-1.2.5-r0 < 1.2.5-r1\nbusybox-1.36.1-r0 < 1.36.1-r2\n";
-        assert_eq!(parse_apk_version(s), 2);
-        assert_eq!(parse_apk_version(""), 0);
-    }
-
-    #[test]
-    fn parses_apt_upgradable() {
-        let s = "Listing... Done\nvim/noble-updates 2:9.1 amd64 [upgradable from: 2:9.0]\nopenssl/noble-security 3.0 amd64 [upgradable from: 2.9]\n";
-        assert_eq!(parse_apt_upgradable(s), (2, 1));
-    }
 }

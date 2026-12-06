@@ -1,6 +1,6 @@
 # JSON output contract
 
-Seven commands print JSON for scripts and CI:
+Eight commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -11,8 +11,9 @@ Seven commands print JSON for scripts and CI:
 | `clinic space --json` | The space report |
 | `clinic boot --json` | The boot report |
 | `clinic services --json` | The services report |
+| `clinic packages --json` | The packages report |
 
-This page is the contract for those seven documents. It says what
+This page is the contract for those eight documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -69,13 +70,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The seven documents use two rules, frozen per document:
+The eight documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, and services reports always
+- The vitals, logs, net, space, boot, services, and packages reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -426,6 +427,69 @@ never zero. Enabled-but-stopped is not an error state: many
 services start on demand, woken by a socket, a timer, or another
 service. One-shot services that finished cleanly are counted in
 `summary.finished` and appear in no list.
+
+## The packages report (`clinic packages --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `All quiet`, `Worth a look`, or `No package data`. Display text; use the `summary` counts and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `distro_name`, `distro_id` | string | Distro display name and id from os-release |
+| `package_manager` | string | `pacman`, `apt`, `dnf`, `zypper`, `apk`, or `unknown` |
+| `summary` | object | Counts and totals; see below |
+| `biggest` | array | Biggest packages first, packages without a size last, ties by name then arch. At most the `--top` count (clamped to 1-200) |
+| `hidden_biggest` | integer | Installed packages beyond the `--top` cap |
+| `orphans` | array | Orphan packages, biggest first where sizes are known, ties by name then arch, at most 50 |
+| `hidden_orphans` | integer | Orphan packages beyond the cap |
+| `updates` | array of strings | Names of packages with an update waiting in the local lists, by name, duplicates removed, at most 50 |
+| `hidden_updates` | integer | Pending updates beyond the cap |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+`summary` fields: `installed` (packages in the manager's
+records; dpkg counts only the installed state, rpm skips the
+gpg-pubkey key records), `size_known` (installed packages with a
+known size), `total_size_bytes` (sum of the known installed
+sizes; null when no package reports a size), `manual_count`
+(packages the user chose directly; null when the manager does
+not mark packages that way, as zypper does not),
+`dependency_count` (the rest; null when `manual_count` is null),
+`foreign_count` (Arch packages from outside the official
+repositories; null on other managers), `held_count` (apt
+packages held back from updates; null on other managers),
+`orphan_count` (dependency packages nothing needs anymore; null
+on apk, which removes them itself, or when the list could not be
+read), `orphan_size_bytes` (combined size of the orphans with a
+known size; null when the count is unknown or no orphan reports
+a size), `pending_updates` (updates waiting in the local lists,
+counted after duplicate removal so it agrees with the `updates`
+list; null when the list could not be read), `security_updates`
+(security updates among the pending ones; only apt marks them,
+so null on other managers), `cache_bytes` (downloaded package
+cache size; null when the cache directory does not exist),
+`snap_packages`, `flatpak_apps`, `flatpak_runtimes` (counts, or
+null when snap or flatpak is not installed).
+
+Nested objects:
+
+- `biggest[]` and `orphans[]` share one shape: `name` (package
+  name), `version` (installed version, or null), `arch` (package
+  architecture, or null), `size_bytes` (installed size from the
+  manager's own figures, or null when it reports none), `manual`
+  (true when the user chose the package directly, false for a
+  dependency, or null when the manager does not mark packages
+  that way), `note` (prose on what kind of package this is, or
+  null for names the clinic does not recognize).
+
+Sizes are the manager's installed-size figures (dpkg
+Installed-Size, rpm SIZE, pacman installed size, apk installed
+size). They describe what the manager accounts to each package;
+the filesystem totals in `clinic space` are the disk truth.
+Update and orphan counts come from the local package lists only:
+nothing is refreshed, so the counts are as fresh as the last
+list refresh. An orphan name the inventory does not carry still
+counts, with null size and version.
 
 ## Files that are not part of this contract
 

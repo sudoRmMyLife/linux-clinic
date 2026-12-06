@@ -135,6 +135,15 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(packages)
+_arguments "${_arguments_options[@]}" : \
+'--top=[How many of the biggest packages to list]:TOP:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -207,6 +216,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(packages)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -242,6 +255,7 @@ _clinic_commands() {
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
+'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -297,6 +311,7 @@ _clinic__subcmd__help_commands() {
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
+'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -353,6 +368,11 @@ _clinic__subcmd__help__subcmd__net_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help net commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__help__subcmd__packages_commands] )) ||
+_clinic__subcmd__help__subcmd__packages_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help packages commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help__subcmd__services_commands] )) ||
 _clinic__subcmd__help__subcmd__services_commands() {
     local commands; commands=()
@@ -382,6 +402,11 @@ _clinic__subcmd__logs_commands() {
 _clinic__subcmd__net_commands() {
     local commands; commands=()
     _describe -t commands 'clinic net commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__packages_commands] )) ||
+_clinic__subcmd__packages_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic packages commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__services_commands] )) ||
 _clinic__subcmd__services_commands() {

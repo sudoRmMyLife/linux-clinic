@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The seven `--json` outputs are a promise to scripts and CI, written
+//! The eight `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -24,6 +24,7 @@ mod tests {
     use crate::fix::{FixPlan, FixStep, Safety};
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
+    use crate::packages::{self, PackagesInput, PackagesOptions, PackagesReport};
     use crate::scoring::Mood;
     use crate::services::{self, ScopeInput, ServicesOptions, ServicesReport};
     use crate::space::{self, SpaceOptions, SpaceReport};
@@ -1234,6 +1235,161 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: ServicesReport = serde_json::from_value(v).expect("old services JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- packages ---------------------------------------------------------
+
+    #[test]
+    fn packages_shape() {
+        let distro =
+            DistroInfo::parse("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n");
+        let report = packages::collect_from(
+            &distro,
+            PackagesInput {
+                inventory: Some("ii \ttexlive-full\t900000\t2023.1\tall\nii \tlibssl3t64\t6000\t3.0.13-1\tamd64\nii \tbash\t3000\t5.2-1\tamd64\n"),
+                manual: Some("texlive-full\nbash\n"),
+                held: Some("bash\n"),
+                orphans: Some("Remv libssl3t64 [3.0]\n"),
+                updates: Some("Listing...\nopenssl/noble-security 3.0 amd64 [upgradable from: 2.9]\nvim/noble-updates 9.1 amd64 [upgradable from: 9.0]\n"),
+                cache_bytes: Some(1024),
+                ..Default::default()
+            },
+            &PackagesOptions { top: 2 },
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "distro_name",
+                "distro_id",
+                "package_manager",
+                "summary",
+                "biggest",
+                "hidden_biggest",
+                "orphans",
+                "hidden_orphans",
+                "updates",
+                "hidden_updates",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+        assert_eq!(v["distro_id"], "ubuntu");
+        assert_eq!(v["package_manager"], "apt");
+        assert_eq!(v["hidden_biggest"], 1);
+        assert_eq!(v["hidden_orphans"], 0);
+        assert_eq!(v["hidden_updates"], 0);
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "installed",
+                "size_known",
+                "total_size_bytes",
+                "manual_count",
+                "dependency_count",
+                "foreign_count",
+                "held_count",
+                "orphan_count",
+                "orphan_size_bytes",
+                "pending_updates",
+                "security_updates",
+                "cache_bytes",
+                "snap_packages",
+                "flatpak_apps",
+                "flatpak_runtimes",
+            ],
+        );
+        assert_eq!(summary["installed"], 3);
+        assert_eq!(summary["size_known"], 3);
+        assert_eq!(summary["total_size_bytes"], 909_000u64 * 1024);
+        assert_eq!(summary["manual_count"], 2);
+        assert_eq!(summary["dependency_count"], 1);
+        // Foreign packages are an Arch distinction: null on apt.
+        assert!(summary["foreign_count"].is_null());
+        assert_eq!(summary["held_count"], 1);
+        assert_eq!(summary["orphan_count"], 1);
+        assert_eq!(summary["orphan_size_bytes"], 6000u64 * 1024);
+        assert_eq!(summary["pending_updates"], 2);
+        assert_eq!(summary["security_updates"], 1);
+        assert_eq!(summary["cache_bytes"], 1024);
+        // No snap or flatpak input: null, never absent.
+        assert!(summary["snap_packages"].is_null());
+        assert!(summary["flatpak_apps"].is_null());
+        assert!(summary["flatpak_runtimes"].is_null());
+
+        // Biggest sorts by size; optional fields are null,
+        // never absent.
+        let biggest = v["biggest"].as_array().unwrap();
+        assert_eq!(biggest.len(), 2);
+        expect_keys(
+            &biggest[0],
+            &["name", "version", "arch", "size_bytes", "manual", "note"],
+        );
+        assert_eq!(biggest[0]["name"], "texlive-full");
+        assert_eq!(biggest[0]["version"], "2023.1");
+        assert_eq!(biggest[0]["arch"], "all");
+        assert_eq!(biggest[0]["size_bytes"], 900_000u64 * 1024);
+        assert_eq!(biggest[0]["manual"], true);
+        assert!(biggest[0]["note"].is_null());
+        assert_eq!(biggest[1]["name"], "libssl3t64");
+        assert_eq!(biggest[1]["manual"], false);
+        assert!(biggest[1]["note"].as_str().unwrap().contains("library"));
+
+        let orphans = v["orphans"].as_array().unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0]["name"], "libssl3t64");
+        assert_eq!(orphans[0]["size_bytes"], 6000u64 * 1024);
+
+        // Update names sort by name.
+        assert_eq!(v["updates"], serde_json::json!(["openssl", "vim"]));
+
+        assert_round_trip::<PackagesReport>(&v);
+
+        // Without package records the totals are null, never
+        // absent, and the verdict says so.
+        let bare = packages::collect_from(
+            &distro,
+            PackagesInput::default(),
+            &PackagesOptions::default(),
+        );
+        let v = value(&bare);
+        assert_eq!(v["verdict"], "No package data");
+        assert!(v["summary"]["total_size_bytes"].is_null());
+        assert!(v["summary"]["manual_count"].is_null());
+        assert!(v["summary"]["pending_updates"].is_null());
+
+        // Enum spellings.
+        assert_eq!(value(&crate::distro::PackageManager::Pacman), "pacman");
+        assert_eq!(value(&crate::distro::PackageManager::Apt), "apt");
+        assert_eq!(value(&crate::distro::PackageManager::Dnf), "dnf");
+        assert_eq!(value(&crate::distro::PackageManager::Zypper), "zypper");
+        assert_eq!(value(&crate::distro::PackageManager::Apk), "apk");
+        assert_eq!(value(&crate::distro::PackageManager::Unknown), "unknown");
+    }
+
+    #[test]
+    fn packages_old_json_still_loads() {
+        let distro = DistroInfo::parse("NAME=\"Arch Linux\"\nID=arch\n");
+        let report = packages::collect_from(
+            &distro,
+            PackagesInput::default(),
+            &PackagesOptions::default(),
+        );
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: PackagesReport = serde_json::from_value(v).expect("old packages JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

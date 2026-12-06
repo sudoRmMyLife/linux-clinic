@@ -42,6 +42,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic services
 [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
 .br
+.B clinic packages
+[\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -274,6 +277,32 @@ field (currently 1); see docs/JSON.md for the contract.
 .B \-\-top \fIN\fR
 How many running services to list, heaviest first where memory
 is known. Default 15.
+.SS packages
+Explain what is installed. Reports how many packages are
+installed and their total size, how many you chose directly
+and how many came in as dependencies, the biggest packages
+with a plain-language note on what kind of package each is,
+orphan packages that nothing needs anymore, updates waiting
+in the local package lists (with the security count where apt
+marks it), the downloaded package cache size, and snap and
+flatpak counts when those are installed. On Arch, packages
+from outside the official repositories are counted; on apt
+systems, packages held back from updates are counted. Sizes
+are the package manager's own installed-size figures, and the
+report states how many packages they cover. Read-only:
+packages reads the package manager's local records (dpkg,
+rpm, pacman, or apk), refreshes nothing, and changes nothing,
+so update counts are as fresh as your last list refresh. For
+the cache cleanup and the orphan removal commands, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-top \fIN\fR
+How many of the biggest packages to list. Default 15.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -496,6 +525,14 @@ See what is running, and what each service does:
 .B clinic services
 .br
 .B clinic services \-\-json
+.RE
+.PP
+See what is installed, and what it takes up:
+.PP
+.RS
+.B clinic packages
+.br
+.B clinic packages \-\-top 30
 .RE
 .SH "EXIT STATUS"
 .TP
