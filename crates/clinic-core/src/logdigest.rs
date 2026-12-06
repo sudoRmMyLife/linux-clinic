@@ -97,8 +97,22 @@ pub struct LogGroup {
     pub signature: String,
     pub count: usize,
     pub worst_priority: u8,
+    /// When the first entry in the group was seen, as display text.
+    /// The text shape follows the source (journal entries use
+    /// RFC 3339 UTC, classic log files keep their own date text,
+    /// kernel lines say "boot +Ns"), so scripts should use
+    /// `first_seen_unix` for arithmetic.
     pub first_seen: String,
+    /// When the last entry in the group was seen, as display text.
     pub last_seen: String,
+    /// Unix seconds of the first entry, when the source carries a
+    /// real timestamp. Null for log-file and kernel sources.
+    #[serde(default)]
+    pub first_seen_unix: Option<u64>,
+    /// Unix seconds of the last entry, when the source carries a
+    /// real timestamp. Null for log-file and kernel sources.
+    #[serde(default)]
+    pub last_seen_unix: Option<u64>,
     /// One real example line, unmodified.
     pub sample: String,
     pub hint: String,
@@ -108,6 +122,10 @@ pub struct LogGroup {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogDigest {
+    /// JSON schema version for scripts and CI. Bumped only when a
+    /// change breaks existing consumers; see docs/JSON.md.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub generated_at_unix: u64,
     pub generated_at: String,
     pub source: LogSource,
@@ -129,6 +147,10 @@ pub struct LogDigest {
 pub struct BusiestUnit {
     pub unit: String,
     pub count: usize,
+}
+
+fn default_schema_version() -> u32 {
+    1
 }
 
 pub fn priority_label(priority: u8) -> &'static str {
@@ -191,8 +213,9 @@ pub fn collect_logs(options: &LogOptions) -> LogDigest {
 
     let now = sys::now_unix();
     LogDigest {
+        schema_version: default_schema_version(),
         generated_at_unix: now,
-        generated_at: sys::format_datetime(now),
+        generated_at: sys::format_datetime_z(now),
         source: LogSource::None,
         source_detail: "No log source was readable on this system.".to_string(),
         window: format!("since {}", options.since),
@@ -224,8 +247,9 @@ pub fn build_digest(
     let notes = digest_notes(&entries, &groups, hidden_groups);
     let now = sys::now_unix();
     LogDigest {
+        schema_version: default_schema_version(),
         generated_at_unix: now,
-        generated_at: sys::format_datetime(now),
+        generated_at: sys::format_datetime_z(now),
         source,
         source_detail,
         window,
@@ -351,6 +375,8 @@ pub fn group_entries(entries: &[LogEntry], limit: usize) -> (Vec<LogGroup>, usiz
                 worst_priority: acc.worst_priority,
                 first_seen: acc.first.timestamp_text.clone(),
                 last_seen: acc.last.timestamp_text.clone(),
+                first_seen_unix: acc.first.timestamp_unix,
+                last_seen_unix: acc.last.timestamp_unix,
                 sample: acc.last.message.clone(),
                 hint,
                 suggested_command,
@@ -631,7 +657,7 @@ fn journal_entry(value: &serde_json::Value) -> Option<LogEntry> {
         .and_then(|s| s.parse::<u64>().ok())
         .map(|micros| micros / 1_000_000);
     let timestamp_text = timestamp_unix
-        .map(sys::format_datetime)
+        .map(sys::format_datetime_z)
         .unwrap_or_else(|| "unknown time".to_string());
     let unit = value
         .get("_SYSTEMD_UNIT")
@@ -845,7 +871,7 @@ mod tests {
     fn entry(unit: &str, message: &str, priority: u8, ts: u64) -> LogEntry {
         LogEntry {
             timestamp_unix: Some(ts),
-            timestamp_text: sys::format_datetime(ts),
+            timestamp_text: sys::format_datetime_z(ts),
             unit: unit.to_string(),
             priority,
             message: message.to_string(),
@@ -927,8 +953,10 @@ mod tests {
         assert_eq!(groups[0].worst_priority, 2);
         let ssh = groups.iter().find(|g| g.count == 3).unwrap();
         assert_eq!(ssh.unit, "sshd.service");
-        assert_eq!(ssh.first_seen, sys::format_datetime(100));
-        assert_eq!(ssh.last_seen, sys::format_datetime(300));
+        assert_eq!(ssh.first_seen, sys::format_datetime_z(100));
+        assert_eq!(ssh.last_seen, sys::format_datetime_z(300));
+        assert_eq!(ssh.first_seen_unix, Some(100));
+        assert_eq!(ssh.last_seen_unix, Some(300));
     }
 
     #[test]

@@ -313,7 +313,7 @@ pub fn demo_report() -> Report {
     Report {
         schema_version: 1,
         generated_at_unix: 1_796_400_000,
-        generated_at: "2026-12-04T18:00:00".to_string(),
+        generated_at: "2026-12-04T18:00:00Z".to_string(),
         distro: DistroInfo {
             id: "arch".into(),
             name: "Arch Linux".into(),

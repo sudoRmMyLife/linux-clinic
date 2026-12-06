@@ -6,7 +6,10 @@ right now, what has been going wrong in the logs, and what is talking on
 the network. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, and the kernel socket tables) and explain it in plain language.
-Every command also accepts `--json` for scripts.
+Every command also accepts `--json` for scripts. Each JSON document
+carries a `schema_version` field and follows the contract in
+[JSON.md](JSON.md): field meanings, missing-versus-null rules, and
+what counts as a breaking change.
 
 ## `clinic vitals`
 

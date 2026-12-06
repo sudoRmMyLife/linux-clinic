@@ -83,6 +83,8 @@ clinic config       # show the effective configuration
 
 The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
 
+All four reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`) for scripts and CI. Each document carries a `schema_version` and follows the contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
+
 A manual page ships with the native packages (`man clinic`) and lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. `clinic --help` carries the short version.
 
 In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.

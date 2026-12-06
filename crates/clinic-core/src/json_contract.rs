@@ -1,0 +1,861 @@
+//! Contract tests for the public JSON documents.
+//!
+//! The four `--json` outputs are a promise to scripts and CI, written
+//! down in docs/JSON.md. These tests pin the shape of that promise:
+//! the exact key set of every object, which optional fields are
+//! omitted and which are null, the spelling of every enum value, and
+//! the timestamp format. When one of these tests fails, the change
+//! is either a deliberate schema change (update docs/JSON.md and
+//! this file in the same commit, and bump `schema_version` when the
+//! change breaks consumers) or an accident to undo.
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde::Serialize;
+    use serde_json::Value;
+
+    use crate::check::{run_checks, Check, CheckContext, CheckOutcome, Report};
+    use crate::config::Config;
+    use crate::distro::{DistroFamily, DistroInfo};
+    use crate::finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
+    use crate::fix::{FixPlan, FixStep, Safety};
+    use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
+    use crate::net::{self, NetOptions, NetReport, Proto, Scope};
+    use crate::scoring::Mood;
+    use crate::sys;
+    use crate::vitals::{self, NoteLevel, VitalsOptions, VitalsReport};
+
+    fn value<T: Serialize>(v: &T) -> Value {
+        serde_json::to_value(v).expect("report must serialize")
+    }
+
+    /// Sorted key set of a JSON object, so assertions read as the
+    /// exact contract and field order stays irrelevant.
+    fn keys(v: &Value) -> Vec<String> {
+        let mut ks: Vec<String> = v
+            .as_object()
+            .expect("expected a JSON object")
+            .keys()
+            .cloned()
+            .collect();
+        ks.sort();
+        ks
+    }
+
+    fn expect_keys(v: &Value, expected: &[&str]) {
+        let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        expected.sort();
+        assert_eq!(keys(v), expected, "key set drifted for {}", v);
+    }
+
+    fn assert_timestamp(v: &Value) {
+        let unix = v["generated_at_unix"].as_u64().expect("unix timestamp");
+        let text = v["generated_at"].as_str().expect("timestamp text");
+        assert_eq!(text, sys::format_datetime_z(unix));
+        assert!(text.ends_with('Z'), "timestamp must carry the Z: {}", text);
+    }
+
+    fn assert_round_trip<T>(v: &Value)
+    where
+        T: serde::de::DeserializeOwned + Serialize,
+    {
+        let back: T = serde_json::from_value(v.clone()).expect("own JSON must load");
+        assert_eq!(&value(&back), v, "serialize, load, serialize changed shape");
+    }
+
+    // ---- check report -------------------------------------------------
+
+    struct StubCheck;
+
+    impl Check for StubCheck {
+        fn id(&self) -> &'static str {
+            "stub-check"
+        }
+
+        fn family(&self) -> Family {
+            Family::Disk
+        }
+
+        fn run(&self, _ctx: &CheckContext) -> CheckOutcome {
+            let bare = Finding::new(
+                "bare-finding",
+                "stub-check",
+                Family::Hygiene,
+                "A bare finding",
+                "Nothing measurable, no deduction, no fix.",
+                Severity::Low,
+            );
+            let full = Finding::new(
+                "full-finding",
+                "stub-check",
+                Family::Disk,
+                "A full finding",
+                "Carries impact, a deduction, and a fix.",
+                Severity::High,
+            )
+            .with_impact(Impact::bytes(1024))
+            .with_deduction(Deduction::new(
+                ScoreCategory::DiskPressure,
+                2.5,
+                "stub reason",
+            ))
+            .with_fix(
+                FixPlan::new(
+                    "Stub fix",
+                    Safety::Confirm,
+                    vec![
+                        FixStep::Command {
+                            program: "systemctl".into(),
+                            args: vec!["start".into(), "stub.timer".into()],
+                            sudo: true,
+                            description: "Start the timer".into(),
+                            undo: Some(Box::new(FixStep::Command {
+                                program: "systemctl".into(),
+                                args: vec!["stop".into(), "stub.timer".into()],
+                                sudo: true,
+                                description: "Stop the timer again".into(),
+                                undo: None,
+                            })),
+                        },
+                        FixStep::Trash {
+                            paths: vec![PathBuf::from("/home/test/.cache/stub")],
+                            sudo: false,
+                            description: "Trash the stub cache".into(),
+                        },
+                        FixStep::Chmod {
+                            path: PathBuf::from("/home/test/.ssh"),
+                            mode: 0o700,
+                            description: "Tighten permissions".into(),
+                        },
+                        FixStep::EmptyTrashOld {
+                            older_than_days: 30,
+                            description: "Empty old trash".into(),
+                        },
+                    ],
+                )
+                .with_warning("Stub warning"),
+            );
+            CheckOutcome::findings(vec![bare, full])
+        }
+    }
+
+    struct SkippedStub;
+
+    impl Check for SkippedStub {
+        fn id(&self) -> &'static str {
+            "skipped-stub"
+        }
+
+        fn family(&self) -> Family {
+            Family::Packages
+        }
+
+        fn run(&self, _ctx: &CheckContext) -> CheckOutcome {
+            CheckOutcome::skipped("stub tool is not installed")
+        }
+    }
+
+    fn stub_report() -> Report {
+        let ctx = CheckContext {
+            home: PathBuf::from("/home/test"),
+            config: Config::default(),
+            distro: DistroInfo::parse(
+                "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n",
+            ),
+            now_unix: 1_700_000_000,
+        };
+        let checks: Vec<Box<dyn Check>> = vec![Box::new(StubCheck), Box::new(SkippedStub)];
+        run_checks(&checks, &ctx)
+    }
+
+    #[test]
+    fn check_report_shape() {
+        let report = stub_report();
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "distro",
+                "score",
+                "findings",
+                "skipped",
+                "changes",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["changes"], Value::Array(vec![]));
+
+        // Distro without SUPPORT_END omits the key entirely.
+        expect_keys(&v["distro"], &["id", "name", "version_id", "family"]);
+        assert_eq!(v["distro"]["family"], "debian");
+
+        // Score: integer total, fixed category order, reasons sum
+        // to the category deduction.
+        expect_keys(&v["score"], &["total", "mood", "categories"]);
+        assert!(v["score"]["total"].is_u64());
+        let cats = v["score"]["categories"].as_array().unwrap();
+        let order: Vec<&str> = cats
+            .iter()
+            .map(|c| c["category"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "disk-pressure",
+                "boot",
+                "failed-services",
+                "reclaimable-junk",
+                "hygiene",
+                "package-freshness"
+            ]
+        );
+        for cat in cats {
+            expect_keys(cat, &["category", "weight", "deducted", "reasons"]);
+            let listed: f64 = cat["reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["points"].as_f64().unwrap())
+                .sum();
+            let deducted = cat["deducted"].as_f64().unwrap();
+            assert!(
+                (listed - deducted).abs() < 0.01,
+                "reasons must sum to the deduction"
+            );
+            for reason in cat["reasons"].as_array().unwrap() {
+                expect_keys(reason, &["finding_id", "points", "reason"]);
+            }
+        }
+
+        // Findings sort severity first: the High finding leads.
+        let findings = v["findings"].as_array().unwrap();
+        assert_eq!(findings[0]["id"], "full-finding");
+        assert_eq!(findings[1]["id"], "bare-finding");
+
+        // A bare finding omits deduction and fix, and its impact is
+        // an empty object: absence, not null, is the check-report
+        // rule for optional fields.
+        let bare = &findings[1];
+        expect_keys(
+            bare,
+            &[
+                "id",
+                "check_id",
+                "family",
+                "title",
+                "explanation",
+                "severity",
+                "impact",
+            ],
+        );
+        assert_eq!(bare["impact"], serde_json::json!({}));
+        assert_eq!(bare["severity"], "low");
+        assert_eq!(bare["family"], "hygiene");
+
+        // The full finding pins the fix plan shape and step kinds.
+        let full = &findings[0];
+        expect_keys(
+            full,
+            &[
+                "id",
+                "check_id",
+                "family",
+                "title",
+                "explanation",
+                "severity",
+                "impact",
+                "deduction",
+                "fix",
+            ],
+        );
+        assert_eq!(full["impact"], serde_json::json!({"bytes": 1024}));
+        expect_keys(&full["deduction"], &["category", "points", "reason"]);
+        assert_eq!(full["deduction"]["category"], "disk-pressure");
+        let fix = &full["fix"];
+        expect_keys(fix, &["title", "safety", "steps", "warning"]);
+        assert_eq!(fix["safety"], "confirm");
+        let steps = fix["steps"].as_array().unwrap();
+        let kinds: Vec<&str> = steps.iter().map(|s| s["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["command", "trash", "chmod", "empty-trash-old"]);
+        expect_keys(
+            &steps[0],
+            &["kind", "program", "args", "sudo", "description", "undo"],
+        );
+        // The nested undo step has no undo of its own: key omitted.
+        expect_keys(
+            &steps[0]["undo"],
+            &["kind", "program", "args", "sudo", "description"],
+        );
+        expect_keys(&steps[1], &["kind", "paths", "sudo", "description"]);
+        expect_keys(&steps[2], &["kind", "path", "mode", "description"]);
+        assert_eq!(steps[2]["mode"], 0o700);
+        expect_keys(&steps[3], &["kind", "older_than_days", "description"]);
+
+        // Skipped checks name the check and the reason.
+        let skipped = v["skipped"].as_array().unwrap();
+        assert_eq!(skipped.len(), 1);
+        expect_keys(&skipped[0], &["check_id", "reason"]);
+        assert_eq!(skipped[0]["check_id"], "skipped-stub");
+
+        assert_round_trip::<Report>(&v);
+    }
+
+    #[test]
+    fn check_report_distro_support_end_appears_when_known() {
+        let d = DistroInfo::parse(
+            "NAME=\"openSUSE Leap\"\nID=opensuse-leap\nVERSION_ID=\"15.6\"\nSUPPORT_END=\"2026-04-30\"\n",
+        );
+        let v = value(&d);
+        expect_keys(&v, &["id", "name", "version_id", "family", "support_end"]);
+        assert_eq!(v["support_end"], "2026-04-30");
+        assert_eq!(v["family"], "suse");
+    }
+
+    #[test]
+    fn check_report_old_json_still_loads() {
+        // JSON written before schema_version, changes, and
+        // support_end existed must still load, with defaults.
+        let mut v = value(&stub_report());
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.remove("changes");
+        obj.insert("future_field".into(), serde_json::json!(123));
+        let back: Report = serde_json::from_value(v).expect("old report JSON must load");
+        assert_eq!(back.schema_version, 1);
+        assert!(back.changes.is_empty());
+    }
+
+    #[test]
+    fn check_report_enum_spellings() {
+        let spell = |v: Value| v.as_str().unwrap().to_string();
+        assert_eq!(
+            Family::all()
+                .iter()
+                .map(|f| spell(value(f)))
+                .collect::<Vec<_>>(),
+            ["disk", "boot", "services", "hygiene", "packages"]
+        );
+        assert_eq!(
+            [
+                Severity::Info,
+                Severity::Low,
+                Severity::Medium,
+                Severity::High,
+                Severity::Critical
+            ]
+            .iter()
+            .map(|s| spell(value(s)))
+            .collect::<Vec<_>>(),
+            ["info", "low", "medium", "high", "critical"]
+        );
+        assert_eq!(
+            ScoreCategory::all()
+                .iter()
+                .map(|c| spell(value(c)))
+                .collect::<Vec<_>>(),
+            [
+                "disk-pressure",
+                "boot",
+                "failed-services",
+                "reclaimable-junk",
+                "hygiene",
+                "package-freshness"
+            ]
+        );
+        assert_eq!(
+            [
+                Mood::Thriving,
+                Mood::Healthy,
+                Mood::Sluggish,
+                Mood::Critical
+            ]
+            .iter()
+            .map(|m| spell(value(m)))
+            .collect::<Vec<_>>(),
+            ["thriving", "healthy", "sluggish", "critical"]
+        );
+        assert_eq!(
+            [
+                DistroFamily::Arch,
+                DistroFamily::Debian,
+                DistroFamily::Fedora,
+                DistroFamily::Suse,
+                DistroFamily::Alpine,
+                DistroFamily::Unknown
+            ]
+            .iter()
+            .map(|f| spell(value(f)))
+            .collect::<Vec<_>>(),
+            ["arch", "debian", "fedora", "suse", "alpine", "unknown"]
+        );
+        assert_eq!(spell(value(&Safety::Safe)), "safe");
+        assert_eq!(spell(value(&Safety::Confirm)), "confirm");
+    }
+
+    #[test]
+    fn check_report_numbers_stay_finite() {
+        // Non-finite inputs are sanitized at construction, so a
+        // number field never serializes as null.
+        let f = Finding::new("x", "x", Family::Disk, "t", "e", Severity::Low)
+            .with_impact(Impact::seconds(f64::NAN))
+            .with_deduction(Deduction::new(ScoreCategory::Boot, f32::INFINITY, "r"));
+        let v = value(&f);
+        assert_eq!(v["impact"]["seconds"], 0.0);
+        assert_eq!(v["deduction"]["points"], 0.0);
+    }
+
+    // ---- vitals ---------------------------------------------------------
+
+    #[test]
+    fn vitals_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = vitals::collect_from(
+            &dir.path().join("no-proc"),
+            &dir.path().join("no-sys"),
+            &VitalsOptions {
+                top: 5,
+                sample_ms: 0,
+            },
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "cpu",
+                "memory",
+                "load",
+                "uptime_seconds",
+                "pressure",
+                "temperatures",
+                "top_cpu",
+                "top_memory",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        // The tools rule for optional fields is null, never absent.
+        assert!(v["cpu"].is_null());
+        assert!(v["memory"].is_null());
+        assert!(v["load"].is_null());
+        assert!(v["uptime_seconds"].is_null());
+        assert!(v["pressure"].is_null());
+        assert_eq!(v["temperatures"], Value::Array(vec![]));
+        assert!(!v["unavailable"].as_array().unwrap().is_empty());
+        for note in v["notes"].as_array().unwrap() {
+            expect_keys(note, &["level", "text"]);
+        }
+        assert_round_trip::<VitalsReport>(&v);
+    }
+
+    #[test]
+    fn vitals_nested_shapes() {
+        let cpu = vitals::CpuInfo {
+            model: None,
+            cores: 4,
+            busy_percent: 12.5,
+            user_percent: 8.0,
+            system_percent: 3.0,
+            iowait_percent: 1.5,
+            sample_ms: 250,
+        };
+        let v = value(&cpu);
+        expect_keys(
+            &v,
+            &[
+                "model",
+                "cores",
+                "busy_percent",
+                "user_percent",
+                "system_percent",
+                "iowait_percent",
+                "sample_ms",
+            ],
+        );
+        assert!(v["model"].is_null());
+
+        let mem = vitals::MemoryInfo {
+            total_bytes: 16_000_000_000,
+            available_bytes: 8_000_000_000,
+            used_bytes: 8_000_000_000,
+            cached_bytes: 1_000_000_000,
+            swap_total_bytes: 0,
+            swap_used_bytes: 0,
+        };
+        expect_keys(
+            &value(&mem),
+            &[
+                "total_bytes",
+                "available_bytes",
+                "used_bytes",
+                "cached_bytes",
+                "swap_total_bytes",
+                "swap_used_bytes",
+            ],
+        );
+
+        let load = vitals::LoadInfo {
+            one: 0.5,
+            five: 0.4,
+            fifteen: 0.3,
+            running: 1,
+            total_tasks: 100,
+        };
+        expect_keys(
+            &value(&load),
+            &["one", "five", "fifteen", "running", "total_tasks"],
+        );
+
+        let pressure = vitals::Pressure {
+            cpu_some_avg10: Some(1.25),
+            memory_some_avg10: None,
+            io_some_avg10: None,
+        };
+        let v = value(&pressure);
+        expect_keys(
+            &v,
+            &["cpu_some_avg10", "memory_some_avg10", "io_some_avg10"],
+        );
+        assert!(v["memory_some_avg10"].is_null());
+
+        let proc = vitals::ProcessInfo {
+            pid: 42,
+            name: "fixture".into(),
+            command: "fixture --serve".into(),
+            cpu_percent: 150.0,
+            cpu_share_percent: 37.5,
+            rss_bytes: 1024,
+            threads: 2,
+            state: "R".into(),
+        };
+        expect_keys(
+            &value(&proc),
+            &[
+                "pid",
+                "name",
+                "command",
+                "cpu_percent",
+                "cpu_share_percent",
+                "rss_bytes",
+                "threads",
+                "state",
+            ],
+        );
+
+        let temp = vitals::TempReading {
+            label: "cpu".into(),
+            celsius: 55.0,
+        };
+        expect_keys(&value(&temp), &["label", "celsius"]);
+
+        let spell = |v: Value| v.as_str().unwrap().to_string();
+        assert_eq!(
+            [NoteLevel::Good, NoteLevel::Watch, NoteLevel::Look]
+                .iter()
+                .map(|l| spell(value(l)))
+                .collect::<Vec<_>>(),
+            ["good", "watch", "look"]
+        );
+    }
+
+    #[test]
+    fn vitals_old_json_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = vitals::collect_from(
+            &dir.path().join("no-proc"),
+            &dir.path().join("no-sys"),
+            &VitalsOptions {
+                top: 5,
+                sample_ms: 0,
+            },
+        );
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(true));
+        let back: VitalsReport = serde_json::from_value(v).expect("old vitals JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    #[test]
+    fn vitals_parsers_reject_non_finite_numbers() {
+        // JSON cannot carry NaN or infinity; a parser that accepted
+        // one would emit null in a number field.
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("pressure")).unwrap();
+        std::fs::write(proc_root.join("loadavg"), "NaN 0.40 0.30 1/100 999\n").unwrap();
+        std::fs::write(
+            proc_root.join("pressure").join("cpu"),
+            "some avg10=inf avg60=0.00 avg300=0.00 total=0\n",
+        )
+        .unwrap();
+        let report = vitals::collect_from(
+            &proc_root,
+            &dir.path().join("no-sys"),
+            &VitalsOptions {
+                top: 5,
+                sample_ms: 0,
+            },
+        );
+        assert!(report.load.is_none(), "NaN load must not parse");
+        assert!(
+            report.pressure.is_none(),
+            "infinite pressure must not parse"
+        );
+        let text = serde_json::to_string(&report).unwrap();
+        assert!(!text.contains("NaN") && !text.contains("Infinity"));
+    }
+
+    // ---- logs -----------------------------------------------------------
+
+    fn log_entry(unit: &str, message: &str, priority: u8, ts: u64) -> LogEntry {
+        LogEntry {
+            timestamp_unix: Some(ts),
+            timestamp_text: sys::format_datetime_z(ts),
+            unit: unit.to_string(),
+            priority,
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn logs_shape() {
+        let digest = build_digest(
+            vec![
+                log_entry(
+                    "sshd.service",
+                    "Failed password for root from 10.0.0.1 port 22",
+                    3,
+                    100,
+                ),
+                log_entry("kernel", "ACPI Error: AE_NOT_FOUND", 3, 200),
+            ],
+            LogSource::Journal,
+            "test".into(),
+            "since test".into(),
+            12,
+        );
+        let v = value(&digest);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "source",
+                "source_detail",
+                "window",
+                "scanned",
+                "total_errors",
+                "groups",
+                "hidden_groups",
+                "busiest_unit",
+                "notes",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["source"], "journal");
+        assert_eq!(v["scanned"], 2);
+        assert_eq!(v["total_errors"], 2);
+
+        let groups = v["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        for g in groups {
+            expect_keys(
+                g,
+                &[
+                    "unit",
+                    "signature",
+                    "count",
+                    "worst_priority",
+                    "first_seen",
+                    "last_seen",
+                    "first_seen_unix",
+                    "last_seen_unix",
+                    "sample",
+                    "hint",
+                    "suggested_command",
+                ],
+            );
+        }
+        let ssh = groups.iter().find(|g| g["unit"] == "sshd.service").unwrap();
+        assert_eq!(ssh["first_seen_unix"], 100);
+        assert_eq!(ssh["last_seen_unix"], 100);
+        assert_eq!(ssh["first_seen"], "1970-01-01T00:01:40Z");
+        assert!(ssh["suggested_command"].is_string());
+        // The ACPI hint suggests no command: null, not absent.
+        let acpi = groups.iter().find(|g| g["unit"] == "kernel").unwrap();
+        assert!(acpi["suggested_command"].is_null());
+
+        expect_keys(&v["busiest_unit"], &["unit", "count"]);
+        assert_round_trip::<LogDigest>(&v);
+
+        // An empty digest has no busiest unit: null.
+        let empty = build_digest(Vec::new(), LogSource::None, "x".into(), "w".into(), 12);
+        let v = value(&empty);
+        assert!(v["busiest_unit"].is_null());
+        assert_eq!(v["source"], "none");
+    }
+
+    #[test]
+    fn logs_source_spellings_and_old_json() {
+        let spell = |v: Value| v.as_str().unwrap().to_string();
+        assert_eq!(
+            [
+                LogSource::Journal,
+                LogSource::LogFiles,
+                LogSource::KernelLog,
+                LogSource::None
+            ]
+            .iter()
+            .map(|s| spell(value(s)))
+            .collect::<Vec<_>>(),
+            ["journal", "log-files", "kernel-log", "none"]
+        );
+
+        // JSON written before schema_version and the unix group
+        // timestamps must still load.
+        let digest = build_digest(
+            vec![log_entry("app", "disk error on /dev/sda", 3, 50)],
+            LogSource::Journal,
+            "test".into(),
+            "w".into(),
+            12,
+        );
+        let mut v = value(&digest);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!([]));
+        for g in obj["groups"].as_array_mut().unwrap() {
+            let g = g.as_object_mut().unwrap();
+            g.remove("first_seen_unix");
+            g.remove("last_seen_unix");
+        }
+        let back: LogDigest = serde_json::from_value(v).expect("old logs JSON must load");
+        assert_eq!(back.schema_version, 1);
+        assert_eq!(back.groups[0].first_seen_unix, None);
+    }
+
+    // ---- net --------------------------------------------------------------
+
+    #[test]
+    fn net_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        // One loopback listener with no named owner, one established
+        // connection, one TIME_WAIT, one interface.
+        std::fs::write(
+            proc_root.join("net").join("tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 100 0 0 10 0\n   1: 0101A8C0:C350 08080808:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 33333 1 0000000000000000 20 4 30 10 -1\n   2: 0101A8C0:C351 08080808:01BB 06 00000000:00000000 00:00000000 00000000  1000        0 0 1 0000000000000000 20 4 30 10 -1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proc_root.join("net").join("dev"),
+            "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n  eth0: 1000000 100 0 0 0 0 0 0 2000000 200 0 0 0 0 0 0\n",
+        )
+        .unwrap();
+
+        let report = net::collect_from(&proc_root, &NetOptions::default());
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "listeners",
+                "connections",
+                "hidden_connections",
+                "other_states",
+                "interfaces",
+                "notes",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+
+        let listeners = v["listeners"].as_array().unwrap();
+        assert_eq!(listeners.len(), 1);
+        let l = &listeners[0];
+        expect_keys(
+            l,
+            &[
+                "proto",
+                "address",
+                "port",
+                "scope",
+                "process",
+                "service",
+                "verdict",
+                "explanation",
+            ],
+        );
+        assert_eq!(l["proto"], "tcp");
+        assert_eq!(l["scope"], "loopback");
+        assert_eq!(l["port"], 631);
+        // No /proc/<pid>/fd in the fixture: the owner is null.
+        assert!(l["process"].is_null());
+        assert_eq!(l["service"], "printing (CUPS)");
+        assert!(["expected", "worth a look"].contains(&l["verdict"].as_str().unwrap()));
+
+        let conns = v["connections"].as_array().unwrap();
+        assert_eq!(conns.len(), 1);
+        expect_keys(
+            &conns[0],
+            &[
+                "proto",
+                "local",
+                "remote",
+                "state",
+                "remote_kind",
+                "process",
+            ],
+        );
+        assert_eq!(conns[0]["state"], "ESTABLISHED");
+        assert_eq!(conns[0]["remote_kind"], "internet");
+        assert_eq!(v["hidden_connections"], 0);
+
+        let states = v["other_states"].as_array().unwrap();
+        assert_eq!(states.len(), 1);
+        expect_keys(&states[0], &["state", "count", "explanation"]);
+        assert_eq!(states[0]["state"], "TIME_WAIT");
+
+        let ifaces = v["interfaces"].as_array().unwrap();
+        expect_keys(&ifaces[0], &["name", "received_bytes", "sent_bytes"]);
+
+        assert_round_trip::<NetReport>(&v);
+
+        // Enum spellings for the remaining variants.
+        assert_eq!(value(&Proto::Udp), "udp");
+        assert_eq!(value(&Scope::AllInterfaces), "all-interfaces");
+        assert_eq!(value(&Scope::Specific), "specific");
+    }
+
+    #[test]
+    fn net_old_json_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = net::collect_from(&dir.path().join("nope"), &NetOptions::default());
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(null));
+        let back: NetReport = serde_json::from_value(v).expect("old net JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+}

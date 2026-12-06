@@ -130,6 +130,10 @@ pub struct InterfaceInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetReport {
+    /// JSON schema version for scripts and CI. Bumped only when a
+    /// change breaks existing consumers; see docs/JSON.md.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub generated_at_unix: u64,
     pub generated_at: String,
     pub listeners: Vec<ListenerInfo>,
@@ -140,6 +144,10 @@ pub struct NetReport {
     pub interfaces: Vec<InterfaceInfo>,
     pub notes: Vec<String>,
     pub unavailable: Vec<String>,
+}
+
+fn default_schema_version() -> u32 {
+    1
 }
 
 /// Collect the network report from the real system.
@@ -268,8 +276,9 @@ fn build_report(
 
     let now = sys::now_unix();
     NetReport {
+        schema_version: default_schema_version(),
         generated_at_unix: now,
-        generated_at: sys::format_datetime(now),
+        generated_at: sys::format_datetime_z(now),
         listeners,
         connections,
         hidden_connections,

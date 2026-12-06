@@ -155,6 +155,10 @@ pub struct ProcessInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VitalsReport {
+    /// JSON schema version for scripts and CI. Bumped only when a
+    /// change breaks existing consumers; see docs/JSON.md.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub generated_at_unix: u64,
     pub generated_at: String,
     /// One-line summary: "Comfortable", "Busy but coping", or
@@ -171,6 +175,10 @@ pub struct VitalsReport {
     pub top_memory: Vec<ProcessInfo>,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
+}
+
+fn default_schema_version() -> u32 {
+    1
 }
 
 fn percent(part: u64, whole: u64) -> f64 {
@@ -286,8 +294,9 @@ pub fn collect_from(proc_root: &Path, sys_root: &Path, options: &VitalsOptions) 
 
     let now = sys::now_unix();
     VitalsReport {
+        schema_version: default_schema_version(),
         generated_at_unix: now,
-        generated_at: sys::format_datetime(now),
+        generated_at: sys::format_datetime_z(now),
         verdict,
         notes,
         cpu,
@@ -748,9 +757,12 @@ fn parse_loadavg(text: &str) -> Option<LoadInfo> {
     if fields.len() < 4 {
         return None;
     }
-    let one: f64 = fields[0].parse().ok()?;
-    let five: f64 = fields[1].parse().ok()?;
-    let fifteen: f64 = fields[2].parse().ok()?;
+    // Non-finite values are rejected: JSON has no NaN or infinity,
+    // and a parser that let one through would emit null where
+    // consumers expect a number.
+    let one: f64 = fields[0].parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let five: f64 = fields[1].parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let fifteen: f64 = fields[2].parse::<f64>().ok().filter(|v| v.is_finite())?;
     let (running, total_tasks) = match fields[3].split_once('/') {
         Some((r, t)) => (r.parse().unwrap_or(0), t.parse().unwrap_or(0)),
         None => (0, 0),
@@ -767,7 +779,7 @@ fn parse_loadavg(text: &str) -> Option<LoadInfo> {
 fn parse_uptime(text: &str) -> Option<u64> {
     let first = text.split_whitespace().next()?;
     let secs: f64 = first.parse().ok()?;
-    if secs < 0.0 {
+    if !secs.is_finite() || secs < 0.0 {
         return None;
     }
     Some(secs as u64)
@@ -796,7 +808,7 @@ fn parse_pressure_some_avg10(text: &str) -> Option<f64> {
         if let Some(rest) = line.strip_prefix("some ") {
             for field in rest.split_whitespace() {
                 if let Some(v) = field.strip_prefix("avg10=") {
-                    return v.parse().ok();
+                    return v.parse::<f64>().ok().filter(|n| n.is_finite());
                 }
             }
         }

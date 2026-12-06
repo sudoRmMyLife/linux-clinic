@@ -71,7 +71,9 @@ apart from the checkup snapshot described under
 Print the report as JSON for scripts and CI. The JSON carries a
 .B schema_version
 field (currently 1); the schema is versioned, and a change that breaks
-existing readers raises the version. Machine-facing runs skip the
+existing readers raises the version. The full contract (field
+meanings, missing-versus-null rules, enum values) lives in
+docs/JSON.md in the source repository. Machine-facing runs skip the
 home-directory snapshot walk.
 .TP
 .B \-\-flex
@@ -142,7 +144,9 @@ sensors or restricted procfs are reported as unavailable instead of
 failing.
 .TP
 .B \-\-json
-Print the report as JSON.
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .TP
 .B \-\-top \fIN\fR
 How many processes to list in each top list. Default 8.
@@ -156,7 +160,9 @@ sample line, a plain-language hint, and a suggested command that is
 printed, never run.
 .TP
 .B \-\-json
-Print the digest as JSON.
+Print the digest as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .TP
 .B \-\-since \fITIME\fR
 Time window passed to journalctl, for example "24 hours ago" or
@@ -177,7 +183,9 @@ expected or worth-a-look read with the reason. Sends no network
 traffic and does no name lookups.
 .TP
 .B \-\-json
-Print the report as JSON.
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .TP
 .B \-\-limit \fIN\fR
 Maximum active connections to list. Default 25.
@@ -364,7 +372,8 @@ reason prints to standard error as "clinic: ...".
 .BR timedatectl (1)
 .PP
 The check catalog, with what every check looks at and what its fix
-does, lives in CHECKS.md in the source repository. Project home:
+does, lives in CHECKS.md in the source repository, and the JSON
+output contract lives in docs/JSON.md. Project home:
 https://linux-clinic.vercel.app
 .SH AUTHOR
 Mehdi Rajabi. Linux Clinic is free software under the MIT license.

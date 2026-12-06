@@ -30,6 +30,7 @@ cargo run -p clinic -- check    # real checkup of your machine (read-only)
 4. **Degrade gracefully.** Missing tool, odd distro, container without systemd: return `CheckOutcome::skipped(reason)`, never panic.
 5. **No network, no telemetry.** The clinic works offline and phones home to nobody.
 6. **Tests with fixtures.** Parsers get unit tests with sample output; filesystem checks get temp-dir fixtures. `cargo test` must stay green and clippy clean.
+7. **JSON is a contract.** The `--json` documents are a promise to scripts; [docs/JSON.md](docs/JSON.md) writes it down. New fields are additive and carry a serde default, the contract tests in `crates/clinic-core/src/json_contract.rs` and the contract page change in the same commit, and breaking changes bump `schema_version`.
 
 ## Pull requests
 

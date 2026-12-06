@@ -20,6 +20,8 @@ pub mod distro;
 pub mod executor;
 pub mod finding;
 pub mod fix;
+#[cfg(test)]
+mod json_contract;
 pub mod logdigest;
 pub mod net;
 pub mod scoring;

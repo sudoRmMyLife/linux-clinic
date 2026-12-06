@@ -1,0 +1,311 @@
+# JSON output contract
+
+Four commands print JSON for scripts and CI:
+
+| Command | Document |
+|---|---|
+| `clinic check --json` | The checkup report |
+| `clinic vitals --json` | The vitals report |
+| `clinic logs --json` | The log digest |
+| `clinic net --json` | The network report |
+
+This page is the contract for those four documents. It says what
+each field means, which fields may be missing or null, and what
+kind of change counts as breaking. Contract tests in
+`crates/clinic-core/src/json_contract.rs` pin the shapes described
+here; when a test fails, either this page and the tests change in
+the same commit, or the code change was an accident.
+
+## Versioning
+
+Every document carries `schema_version`, an integer that starts at
+1. Each document versions independently: a breaking change to the
+vitals report bumps only the vitals version.
+
+From 1.0 on, the promise is:
+
+- Within one `schema_version`, existing fields keep their name,
+  type, unit, and meaning. Fields are not removed or renamed.
+- Additive changes do not bump the version: a new field, a new
+  check, a new finding id, a new enum value, a new fix step kind.
+  Consumers must tolerate unknown fields and unknown enum values
+  by ignoring them (or skipping the element that carries them),
+  never by failing the whole document.
+- Breaking changes bump the version: removing or renaming a field,
+  changing a type or unit, changing whether an existing optional
+  field is omitted or null, removing or renaming an enum value,
+  changing a documented sort order, changing the timestamp format.
+- Prose is not part of the contract. Titles, explanations, hints,
+  notes, and reasons are written for people and may be reworded in
+  any release. Scripts should key on ids, enum values, and numbers,
+  never on prose wording.
+
+The clinic's own JSON reading follows the same rules: unknown
+fields are ignored, and fields added after version 1 shipped load
+with defaults when they are absent, so JSON written by an older
+clinic still loads in a newer one.
+
+## Rules for every document
+
+- Standard output carries exactly one JSON document, pretty
+  printed, followed by a newline. Warnings and errors go to
+  standard error, so piping standard output into a JSON parser is
+  always safe.
+- Object field order is not guaranteed. Parse the document; do not
+  match on text.
+- `generated_at_unix` is integer seconds since the Unix epoch
+  (UTC). `generated_at` is the same instant as RFC 3339 text in
+  UTC with second precision, for example `2026-12-06T01:31:59Z`.
+- Integers are JSON integers. Floats may print with several
+  decimal places; compare them with a tolerance, not for equality.
+  No field ever carries NaN or infinity: values that cannot be
+  represented are sanitized or rejected while parsing system data.
+- Arrays whose order is documented below keep that order. Arrays
+  of prose lines (`notes`, `unavailable`, `changes`) are in
+  reading order and carry no machine meaning.
+
+### Missing fields and null
+
+The four documents use two rules, frozen per document:
+
+- The checkup report omits optional fields when they have no
+  value. A finding without a fix has no `fix` key; a distro
+  without a support end date has no `support_end` key. Test for
+  presence, not for null.
+- The vitals, logs, and net reports always carry their fields and
+  use null for "no value". A vitals report on a machine whose
+  memory figures cannot be read has `"memory": null`.
+
+New fields follow the rule of the document they join.
+
+## The checkup report (`clinic check --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Document version, currently 1 |
+| `generated_at_unix` | integer | When the checkup ran, epoch seconds |
+| `generated_at` | string | Same instant, RFC 3339 UTC |
+| `distro` | object | Detected distribution, see below |
+| `score` | object | Health score breakdown, see below |
+| `findings` | array | Diagnosed issues, most severe first |
+| `skipped` | array | Checks that could not run, with reasons |
+| `changes` | array of strings | "What changed since last checkup" lines. JSON runs on a real machine do not save snapshots, so this is empty there today; `check --demo --json` shows sample lines |
+
+### `distro`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | os-release `ID`, lowercased (`ubuntu`, `arch`, `unknown`) |
+| `name` | string | Display name from os-release |
+| `version_id` | string | os-release `VERSION_ID`; may be empty |
+| `family` | string | One of `arch`, `debian`, `fedora`, `suse`, `alpine`, `unknown` |
+| `support_end` | string, omitted when unknown | `SUPPORT_END` from os-release, `YYYY-MM-DD` |
+
+### `score`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `total` | integer | Health score, 0 to 100. Floored: any deduction moves it below 100 |
+| `mood` | string | `thriving` (90-100), `healthy` (70-89), `sluggish` (45-69), or `critical` (0-44) |
+| `categories` | array | Always all six categories, in the fixed order below |
+
+Each category object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `category` | string | `disk-pressure`, `boot`, `failed-services`, `reclaimable-junk`, `hygiene`, `package-freshness` (in this order) |
+| `weight` | number | Category weight; the six weights sum to 100 by default |
+| `deducted` | number | Points deducted, capped at the weight |
+| `reasons` | array | One entry per deduction: `finding_id`, `points`, `reason` (prose). The points always sum to `deducted` |
+
+### `findings`
+
+Sorted by severity (most severe first), then by reclaimable bytes,
+then by seconds.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Lookup key for `clinic fix <id>`. Stable for the same subject; a `-2`, `-3` suffix is added when two findings in one report would collide. Read ids from the report you act on |
+| `check_id` | string | Id of the check that produced the finding; the same ids the config ignore list uses |
+| `family` | string | `disk`, `boot`, `services`, `hygiene`, or `packages` |
+| `title` | string | Headline, prose |
+| `explanation` | string | Plain-language explanation, prose |
+| `severity` | string | `info`, `low`, `medium`, `high`, or `critical` |
+| `impact` | object | Measurable cost; always present, may be `{}` |
+| `impact.bytes` | integer, omitted when none | Bytes a fix could reclaim, or bytes at risk |
+| `impact.seconds` | number, omitted when none | Seconds of boot or wait time involved |
+| `deduction` | object, omitted when none | Score deduction: `category`, `points` (positive), `reason` (prose) |
+| `fix` | object, omitted when none | Treatment plan, see below. Absent means report only: no safe automatic fix |
+
+### `fix` and its steps
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | string | What the fix does, prose |
+| `safety` | string | `safe` (eligible for `clinic fix --all-safe`, always reversible) or `confirm` (asks first; may contain irreversible steps) |
+| `steps` | array | Steps in execution order |
+| `warning` | string, omitted when none | Extra warning shown before applying, prose |
+
+Each step is an object tagged by `kind`:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `command` | `program`, `args` (array of strings), `sudo` (boolean), `description`, `undo` (step, omitted when none) | Run one command with exactly this argv; execution never goes through a shell. `undo` is the inverse step, when one exists |
+| `trash` | `paths` (array of strings), `sudo`, `description` | Move paths to the trash with restore metadata. Paths are always valid UTF-8; a fix whose paths are not is dropped and the finding explains why |
+| `chmod` | `path`, `mode`, `description` | Set permission bits. `mode` is the decimal integer of the bits (448 means 0700) |
+| `empty-trash-old` | `older_than_days`, `description` | Permanently delete trash items older than the given days. Irreversible by definition; plans using it are always `confirm` |
+
+Consumers that only read reports (score gates, dashboards) can
+ignore `fix` entirely. Consumers that parse fix plans must skip
+step kinds they do not recognize instead of failing.
+
+### `skipped`
+
+Each entry is `check_id` plus a prose `reason` ("smartctl is not
+installed", "no battery found on this machine"). A skipped check
+never deducts points; it means "not examined", not "healthy".
+
+## The vitals report (`clinic vitals --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `Comfortable`, `Busy but coping`, or `Worth a look`. Display text; use `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `cpu` | object or null | Processor figures, null when `/proc/stat` cannot be read |
+| `memory` | object or null | Memory figures, null when `/proc/meminfo` cannot be read |
+| `load` | object or null | Load averages, null when unreadable |
+| `uptime_seconds` | integer or null | Seconds since boot |
+| `pressure` | object or null | Pressure stall figures; null on kernels without PSI |
+| `temperatures` | array | Sensor readings; empty when none are readable |
+| `top_cpu` | array | Processes by processor use, descending |
+| `top_memory` | array | Processes by memory use, descending |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+Nested objects:
+
+- `cpu`: `model` (string or null), `cores` (integer),
+  `busy_percent`, `user_percent`, `system_percent`,
+  `iowait_percent` (numbers, 0 to 100, measured over the sample),
+  `sample_ms` (integer, the sampling interval used).
+- `memory`: `total_bytes`, `available_bytes` (memory available
+  for new programs without swapping; the number that matters),
+  `used_bytes` (total minus available), `cached_bytes`,
+  `swap_total_bytes`, `swap_used_bytes`. All integers.
+- `load`: `one`, `five`, `fifteen` (numbers), `running`,
+  `total_tasks` (integers).
+- `pressure`: `cpu_some_avg10`, `memory_some_avg10`,
+  `io_some_avg10` (numbers, percent of the last ten seconds spent
+  waiting, or null per field when that file is unreadable).
+- `temperatures[]`: `label` (string), `celsius` (number).
+- `top_cpu[]` and `top_memory[]`: `pid` (integer), `name`,
+  `command` (strings; kernel threads show as `[name]`),
+  `cpu_percent` (number; percent of one core, can pass 100 for
+  multithreaded programs), `cpu_share_percent` (number, 0 to 100,
+  share of the whole machine), `rss_bytes` (integer), `threads`
+  (integer), `state` (the kernel's one-letter process state:
+  `R`, `S`, `D`, `Z`, `T`, `I`, or another kernel letter).
+  Both lists hold at most the `--top` count (clamped to 1-50).
+
+## The log digest (`clinic logs --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `source` | string | `journal`, `log-files`, `kernel-log`, or `none` |
+| `source_detail` | string | How the source was read, prose |
+| `window` | string | The time window covered, prose (for example `since 24 hours ago`) |
+| `scanned` | integer | Entries read from the source |
+| `total_errors` | integer | Error entries that went into grouping |
+| `groups` | array | Grouped errors, most severe first |
+| `hidden_groups` | integer | Groups beyond the `--limit` display cap |
+| `busiest_unit` | object or null | `unit` and `count` of the unit with the most entries; null when there are no entries |
+| `notes` | array of strings | Reading guidance, prose |
+| `unavailable` | array of strings | Sources that could not be read, prose |
+
+Groups sort by worst priority (most severe first), then by count
+descending, then by recency. Each group:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `unit` | string | systemd unit or syslog identifier |
+| `signature` | string | The message with numbers, hex ids, and login usernames blanked out; the grouping label. Display text: grouping details may improve between releases |
+| `count` | integer | Entries in the group |
+| `worst_priority` | integer | Lowest (most severe) syslog priority in the group: 0 emergency to 7 debug |
+| `first_seen`, `last_seen` | string | Display timestamps. Journal entries use RFC 3339 UTC; log-file entries keep the file's own date text; kernel entries say `boot +Ns`. Use the unix fields for arithmetic |
+| `first_seen_unix`, `last_seen_unix` | integer or null | Epoch seconds when the source carries real timestamps (journal); null for log-file and kernel sources |
+| `sample` | string | One real message from the group, unmodified |
+| `hint` | string | What this usually means, prose |
+| `suggested_command` | string or null | A command the reader can run to dig deeper. Printed for the user; the clinic never runs it |
+
+## The network report (`clinic net --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `listeners` | array | Listening ports, sorted by port, then protocol |
+| `connections` | array | Active connections, sorted by process name, then remote address |
+| `hidden_connections` | integer | Connections beyond the `--limit` cap (clamped to 1-200) |
+| `other_states` | array | Counts of transitional TCP states, by count descending |
+| `interfaces` | array | Per-interface byte counters |
+| `notes` | array of strings | Reading guidance, prose |
+| `unavailable` | array of strings | What could not be read, prose |
+
+Each listener:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `proto` | string | `tcp` or `udp` |
+| `address` | string | Display address. The IPv4 and IPv6 forms of one listener merge into one entry, so this can read `0.0.0.0, [::]`. Use `port` and `scope` for logic |
+| `port` | integer | Port number |
+| `scope` | string | `loopback` (this machine only), `all-interfaces`, or `specific` (one interface address) |
+| `process` | object or null | Owning process: `pid`, `name`. Null when the owner belongs to another user and cannot be named without sudo |
+| `service` | string or null | What this port usually is, when recognized (prose) |
+| `verdict` | string | `expected` or `worth a look` |
+| `explanation` | string | Why that verdict, prose |
+
+Each connection: `proto`, `local` and `remote` (display
+`address:port` strings; IPv6 in brackets), `state` (a TCP state
+label such as `ESTABLISHED`, `TIME_WAIT`, `CLOSE_WAIT`, or
+`active` for UDP), `remote_kind` (`this machine`,
+`local network`, or `internet`), and `process` (object or null,
+as above).
+
+Each `other_states` entry: `state` (TCP state label), `count`,
+`explanation` (prose). Each `interfaces` entry: `name`,
+`received_bytes`, `sent_bytes`: the kernel's raw counters since
+boot, which reset when an interface restarts.
+
+## Files that are not part of this contract
+
+The clinic keeps two JSON files of its own:
+`~/.local/share/clinic/snapshots.json` (checkup snapshots for
+change tracking) and `~/.local/share/clinic/undo.jsonl` (the undo
+log, one record per line). These are internal storage, not a
+public API: their shape may change between releases. The clinic
+treats them defensively: an unreadable snapshot file starts change
+tracking fresh, and undo log lines that do not parse are skipped
+and preserved verbatim across rewrites, so a torn line from a
+crash mid-append never bricks undo. Scripts should read the
+`--json` documents, not these files.
+
+## Changing the JSON output
+
+For contributors, the checklist that keeps this contract:
+
+1. Adding a field is fine. Give it a serde default so older JSON
+   still loads, follow the document's missing-or-null rule, and
+   add it to the key-set assertions in `json_contract.rs` and to
+   this page in the same commit.
+2. Adding an enum value or a fix step kind is fine; consumers are
+   required to tolerate unknowns. Document the new value here.
+3. Removing, renaming, retyping, or changing the meaning of
+   anything is breaking: bump that document's `schema_version`,
+   and say so in the changelog.
+4. Never let a non-finite float reach serialization. Sanitize at
+   construction or reject at parse time; JSON has no NaN.
+5. Prose may change freely. Machine fields (ids, enums, numbers,
+   timestamps) may not change meaning silently.
