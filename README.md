@@ -15,6 +15,8 @@ clinic
 
 One command gives you a full checkup: 22 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
 
+The handbook lives at [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/docs): install, first checkup, every command, the safety model, the health score, all checks, configuration, and the JSON contract.
+
 Beyond the checkup, the clinic carries a few more tools: `clinic vitals` explains how the machine is doing right now, `clinic logs` digests recent system errors into plain language, `clinic net` explains what is listening and what is connected, `clinic space` shows where the disk space went, folder by folder, `clinic boot` explains how the last boot went and where the time went, and `clinic services` explains what is running and what each service does (space, boot, and services are new on main, next release). All read-only, all local, no network calls.
 
 The current release is **0.3.0** (2026-12-05) with 20 checks. Main is a little ahead of it: SUSE and Alpine coverage, SMART drive health, time and locale sanity, native .deb and .rpm packages, a man page, and a written JSON contract are merged and ship in the next weekly release. Where this README describes those, it says so.
