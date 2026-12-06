@@ -144,6 +144,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(users)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -220,6 +228,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(users)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -256,6 +268,7 @@ _clinic_commands() {
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
+'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -312,6 +325,7 @@ _clinic__subcmd__help_commands() {
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
+'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -388,6 +402,11 @@ _clinic__subcmd__help__subcmd__undo_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help undo commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__help__subcmd__users_commands] )) ||
+_clinic__subcmd__help__subcmd__users_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help users commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help__subcmd__vitals_commands] )) ||
 _clinic__subcmd__help__subcmd__vitals_commands() {
     local commands; commands=()
@@ -422,6 +441,11 @@ _clinic__subcmd__space_commands() {
 _clinic__subcmd__undo_commands() {
     local commands; commands=()
     _describe -t commands 'clinic undo commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__users_commands] )) ||
+_clinic__subcmd__users_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic users commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__vitals_commands] )) ||
 _clinic__subcmd__vitals_commands() {

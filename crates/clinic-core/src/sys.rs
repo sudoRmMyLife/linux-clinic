@@ -469,6 +469,24 @@ pub fn format_datetime_z(unix: u64) -> String {
     format!("{}Z", format_datetime(unix))
 }
 
+/// Convert a UTC civil date and time to a unix timestamp.
+/// Returns None for out-of-range fields or dates before 1970.
+/// The inverse of `civil_from_unix` (Howard Hinnant's algorithm).
+pub fn unix_from_civil(y: i64, m: u32, d: u32, hh: u32, mm: u32, ss: u32) -> Option<u64> {
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hh as i64 * 3600 + mm as i64 * 60 + ss as i64;
+    u64::try_from(secs).ok()
+}
+
 /// Civil date conversion (Howard Hinnant's algorithm).
 fn civil_from_unix(unix: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (unix / 86_400) as i64;

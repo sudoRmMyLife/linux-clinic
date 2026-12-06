@@ -17,9 +17,9 @@ use clap_complete::{generate, Shell};
 
 use clinic_core::{
     collect_boot, collect_logs, collect_net, collect_packages, collect_services, collect_space,
-    collect_vitals, run_checks, BootOptions, CheckContext, Config, Executor, LogOptions,
-    NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot, SnapshotStore,
-    SpaceOptions, VitalsOptions,
+    collect_users, collect_vitals, run_checks, BootOptions, CheckContext, Config, Executor,
+    LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot,
+    SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -175,6 +175,13 @@ enum Commands {
         #[arg(long, default_value_t = 15)]
         top: usize,
     },
+    /// Explain who can log in: accounts, administrator rights,
+    /// password status, and last logins. Read-only
+    Users {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -304,6 +311,7 @@ fn run() -> Result<()> {
         Some(Commands::Boot { json, top }) => cmd_boot(json, top),
         Some(Commands::Services { json, top }) => cmd_services(json, top),
         Some(Commands::Packages { json, top }) => cmd_packages(json, top),
+        Some(Commands::Users { json }) => cmd_users(json),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -461,6 +469,16 @@ fn cmd_packages(json: bool, top: usize) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_packages(&report));
+    }
+    Ok(())
+}
+
+fn cmd_users(json: bool) -> Result<()> {
+    let report = collect_users();
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_users(&report));
     }
     Ok(())
 }

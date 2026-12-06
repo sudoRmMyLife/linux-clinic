@@ -1,6 +1,6 @@
 # JSON output contract
 
-Eight commands print JSON for scripts and CI:
+Nine commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -12,8 +12,9 @@ Eight commands print JSON for scripts and CI:
 | `clinic boot --json` | The boot report |
 | `clinic services --json` | The services report |
 | `clinic packages --json` | The packages report |
+| `clinic users --json` | The users report |
 
-This page is the contract for those eight documents. It says what
+This page is the contract for those nine documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -70,13 +71,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The eight documents use two rules, frozen per document:
+The nine documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, and packages reports always
+- The vitals, logs, net, space, boot, services, packages, and users reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -490,6 +491,80 @@ Update and orphan counts come from the local package lists only:
 nothing is refreshed, so the counts are as fresh as the last
 list refresh. An orphan name the inventory does not carry still
 counts, with null size and version.
+
+## The users report (`clinic users --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `All quiet`, `Worth a look`, or `No account data`. Display text; use the counts and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `uid_min`, `uid_max` | integer | The personal-account id range from /etc/login.defs (1000 and 60000 when unreadable) |
+| `accounts_total` | integer | Account records read from /etc/passwd |
+| `human_accounts` | integer | Accounts in the personal id range |
+| `system_accounts` | integer | Accounts outside the personal range, root aside (including nobody) |
+| `root_accounts` | integer | Accounts with user id 0; more than 1 means another name holds full root power |
+| `users` | array | Root and personal accounts, by user id then name, at most 500 |
+| `hidden_users` | integer | Personal accounts beyond the cap |
+| `system_login_shells` | array | System accounts whose shell allows a login, by name then user id, at most 100 |
+| `hidden_system_login_shells` | integer | Such accounts beyond the cap |
+| `extra_root_accounts` | array of strings | User id 0 accounts not named root, by name |
+| `empty_password_accounts` | array of strings | Accounts with an empty password, by name |
+| `root_equivalent_group_members` | array | Members of the docker, lxd, and incus-admin groups, by group then user |
+| `failed_logins` | object or null | Failed login pressure from the recent records; null when they could not be read |
+| `shadow_readable` | boolean | Whether /etc/shadow could be read |
+| `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+Nested objects:
+
+- `users[]`: `name`, `uid`, `primary_group` (name of the
+  primary group, or null when the group list could not be
+  read), `full_name` (from the account record, or null),
+  `shell` (login shell; an empty field is reported as
+  /bin/sh), `can_log_in` (the shell exists and allows an
+  interactive login: not nologin, false, true, sync, halt,
+  or shutdown), `password_status` (`set`, `locked`, `empty`,
+  or `unknown`; hashes are never part of the document),
+  `password_last_change_unix` (or null when the shadow file
+  carries no date or forces a change at the next login),
+  `password_expired` (the password has expired or must
+  change at the next login), `account_expires_unix` (or null
+  when the account never expires), `is_administrator` (can
+  run any command as root), `admin_via` (how the rights
+  arrive: `root account`, `sudoers`, `sudoers group rule`,
+  `sudo group`, `wheel group`, or `admin group`; empty when
+  not an administrator), `passwordless_sudo` (sudo runs at
+  least one command without a password; null when the sudo
+  rules could not be read, and for root), `passwordless_root`
+  (sudo runs any command as root without a password; null
+  like `passwordless_sudo`), `limited_sudo` (sudo grants
+  specific commands only), `last_login_unix` (or null when
+  the account has never logged in or the record could not be
+  read), `last_login_from` (host or terminal of the last
+  login, or null), `logged_in_now`, `sessions_now`, `home`,
+  `home_exists`, `home_owned_by_user` (or null when the home
+  folder does not exist).
+- `system_login_shells[]`: `name`, `uid`, `shell`,
+  `password_status` (same values as above).
+- `root_equivalent_group_members[]`: `user`, `group`.
+- `failed_logins`: `sampled` (failed attempts in the records
+  read), `sample_limit` (how many recent records are read at
+  most), `top_user` (account the most failures aimed at, or
+  null when none are recorded), `top_user_count`.
+
+Administrator rights come from the sudo rules when they are
+readable: a group counts only when a rule grants it, so wheel
+membership alone grants nothing on systems whose rules do not
+grant the wheel group. When the rules cannot be read, rights
+fall back to membership in the sudo, wheel, and admin groups,
+and `passwordless_sudo` and `passwordless_root` are null.
+Password status comes from /etc/shadow when readable, else
+from the passwd field where it carries the status itself.
+Only local accounts are listed; accounts from a directory
+service (LDAP, SSSD) are not in /etc/passwd and are named in
+`unavailable` when the system uses one.
 
 ## Files that are not part of this contract
 

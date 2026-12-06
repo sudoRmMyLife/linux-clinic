@@ -10,15 +10,17 @@
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
 //! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
-//!   `packages`: read-only system tools behind the `clinic vitals`,
-//!   `clinic logs`, `clinic net`, `clinic space`, `clinic boot`,
-//!   `clinic services`, and `clinic packages` commands. They only
-//!   read local system state (procfs, sysfs, the journal, log
+//!   `packages`, `users`: read-only system tools behind the
+//!   `clinic vitals`, `clinic logs`, `clinic net`, `clinic
+//!   space`, `clinic boot`, `clinic services`, `clinic
+//!   packages`, and `clinic users` commands. They only read
+//!   local system state (procfs, sysfs, the journal, log
 //!   files, folder sizes, boot timing, service records, package
-//!   records) and never make network calls. `boot` also carries
-//!   the unit knowledge base the boot-blame check judges with and
-//!   the services tool explains with. `packages` carries the
-//!   orphan and update parsers the packages check counts with.
+//!   records, account files) and never make network calls.
+//!   `boot` also carries the unit knowledge base the boot-blame
+//!   check judges with and the services tool explains with.
+//!   `packages` carries the orphan and update parsers the
+//!   packages check counts with.
 
 pub mod boot;
 pub mod check;
@@ -37,6 +39,7 @@ pub mod services;
 pub mod snapshot;
 pub mod space;
 pub mod sys;
+pub mod users;
 pub mod vitals;
 
 pub use boot::{collect_boot, BootOptions, BootReport};
@@ -55,4 +58,5 @@ pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
+pub use users::{collect_users, PasswordStatus, UsersReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};

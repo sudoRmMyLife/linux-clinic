@@ -45,6 +45,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic packages
 [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
 .br
+.B clinic users
+[\fB\-\-json\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -303,6 +306,32 @@ field (currently 1); see docs/JSON.md for the contract.
 .TP
 .B \-\-top \fIN\fR
 How many of the biggest packages to list. Default 15.
+.SS users
+Explain who can log in. Reports the accounts on the machine:
+which personal accounts can log in, who holds administrator
+rights and how those rights arrive (a sudo rule, a sudo group
+rule, or an administrator group when the sudo rules cannot be
+read), each account's password status (set, locked, empty, or
+unknown; hashes are never read into the report), last logins
+and sessions open now, home folder state, system accounts
+whose shell allows a login, members of the container-runtime
+groups (docker, lxd, incus-admin) that can control the machine
+without sudo, and recent failed login attempts. An empty
+password, another user id 0 account, and passwordless sudo
+are named as worth a look. Read-only: users reads the local
+account files (/etc/passwd, /etc/group, /etc/shadow,
+/etc/login.defs, the sudo rules) and the login records
+(lastlog, who, lastb), and changes nothing. The shadow file
+and the sudo rules need administrator access; without it the
+report says what is unknown instead of guessing. Only local
+accounts are listed. For SSH key permissions and other
+fixable findings, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -533,6 +562,14 @@ See what is installed, and what it takes up:
 .B clinic packages
 .br
 .B clinic packages \-\-top 30
+.RE
+.PP
+See who can log in, and who holds the keys:
+.PP
+.RS
+.B clinic users
+.br
+.B clinic users \-\-json
 .RE
 .SH "EXIT STATUS"
 .TP

@@ -1,13 +1,13 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
-the network, where the disk space went, how the last boot went, and
-what is running, and what is installed. All of them are read-only. None of them makes network calls:
+the network, where the disk space went, how the last boot went,
+what is running, what is installed, and who can log in. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
-files, the kernel socket tables, folder sizes, systemd's boot timing and service records, and
-the package manager's records) and explain it in plain language.
+files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
+the package manager's records, and the account files) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -291,6 +291,56 @@ instead of guessing. On Arch, packages from outside the
 official repositories (the AUR or local builds) are counted and
 named as worth remembering at upgrade time. On apt systems,
 packages held back from updates are counted too.
+
+## `clinic users`
+
+Who can log in, and who holds the keys.
+
+```bash
+clinic users            # the users read
+clinic users --json
+```
+
+The checkup already judges the edges of account security: SSH
+key permissions, listening ports. Users answers the wider
+question first: which accounts exist on this machine, which of
+them can log in, and who can administer it. It reports:
+
+- **The verdict and the read**: all quiet or worth a look, with
+  the reasons in plain words (an empty password, another
+  root-power account, passwordless sudo, a service account
+  that can log in like a person, failed logins piling up).
+- **Personal accounts (and root)**: every account in the
+  personal id range from /etc/login.defs, with its shell,
+  password status, administrator rights and how they arrive,
+  last login, sessions open now, and home folder state.
+- **System accounts with a login shell**: service accounts
+  whose shell allows a login, with their password status.
+- **Container-runtime groups**: members of the docker, lxd,
+  and incus-admin groups, which can control the machine
+  through the runtime without sudo.
+- **Failed logins**: how many recent failures are recorded
+  and which account they mostly aimed at.
+
+Password hashes are never read into the report. Each account
+carries only a status (set, locked, empty, or unknown), from
+/etc/shadow when it is readable and from the passwd field
+otherwise; the shadow file needs administrator access, and
+without it the report says the status is unknown instead of
+guessing. An empty password needs no hash to judge: it means
+the login prompt asks for nothing. Administrator rights come
+from the sudo rules when they are readable, so a group counts
+only when a rule grants it (wheel membership alone grants
+nothing where the rules do not grant the wheel group); when
+the rules cannot be read, rights fall back to the sudo,
+wheel, and admin groups and the report says so. Sudo rules
+that use aliases are named as a gap rather than resolved.
+Only local accounts are listed: accounts from a directory
+service (LDAP, SSSD) live outside /etc/passwd, and the report
+names that when the system uses one. Users changes nothing;
+the commands it suggests are printed, never run, and the
+fixable findings (SSH key permissions and friends) stay with
+`clinic check`.
 
 ## Configuration
 

@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The eight `--json` outputs are a promise to scripts and CI, written
+//! The nine `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -29,6 +29,7 @@ mod tests {
     use crate::services::{self, ScopeInput, ServicesOptions, ServicesReport};
     use crate::space::{self, SpaceOptions, SpaceReport};
     use crate::sys;
+    use crate::users::{self, PasswordStatus, UserProbes, UsersInput, UsersReport};
     use crate::vitals::{self, NoteLevel, VitalsOptions, VitalsReport};
 
     fn value<T: Serialize>(v: &T) -> Value {
@@ -1390,6 +1391,247 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: PackagesReport = serde_json::from_value(v).expect("old packages JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- users ------------------------------------------------------------
+
+    fn users_shell_exists(shell: &str) -> bool {
+        matches!(shell, "/bin/bash" | "/usr/sbin/nologin")
+    }
+
+    fn users_home_state(home: &str, _uid: u32) -> (bool, Option<bool>) {
+        if home == "/home/bob" {
+            (false, None)
+        } else {
+            (true, Some(true))
+        }
+    }
+
+    fn users_probes() -> UserProbes<'static> {
+        UserProbes {
+            shell_exists: &users_shell_exists,
+            home_state: &users_home_state,
+        }
+    }
+
+    #[test]
+    fn users_shape() {
+        let report = users::collect_from(
+            UsersInput {
+                passwd: Some(
+                    "root:x:0:0:root:/root:/bin/bash\nsvc:x:150:150:Service:/var/lib/svc:/bin/bash\nalice:x:1000:1000:Alice Liddell,,,:/home/alice:/bin/bash\nbob:x:1001:1001:Bob:/home/bob:/bin/bash\n",
+                ),
+                group: Some("root:x:0:\nsudo:x:27:alice\ndocker:x:999:bob\nalice:x:1000:\nbob:x:1001:\n"),
+                shadow: Some(
+                    "root:*::0:99999:7:::\nsvc:$6$h:20700:0:99999:7:::\nalice:$6$h:20700:0:99999:7:::\nbob::20600:0:99999:7:::\n",
+                ),
+                sudoers: Some("%sudo ALL=(ALL:ALL) ALL\n"),
+                sudoers_present: true,
+                lastlog: Some(
+                    "Username Port From Latest\nalice pts/0 laptop Sun Dec  6 01:23:45 +0000 2026\nbob **Never logged in**\n",
+                ),
+                who: Some("alice pts/0 2026-12-07 01:30 (laptop)\n"),
+                lastb: Some(
+                    "root ssh:notty 203.0.113.9 Mon Dec  7 00:10 - 00:10 (00:00)\n\nbtmp begins Sun Dec  6 22:12:12 2026\n",
+                ),
+                now_unix: 1_796_601_600,
+                ..Default::default()
+            },
+            &users_probes(),
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "uid_min",
+                "uid_max",
+                "accounts_total",
+                "human_accounts",
+                "system_accounts",
+                "root_accounts",
+                "users",
+                "hidden_users",
+                "system_login_shells",
+                "hidden_system_login_shells",
+                "extra_root_accounts",
+                "empty_password_accounts",
+                "root_equivalent_group_members",
+                "failed_logins",
+                "shadow_readable",
+                "sudoers_readable",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+        assert_eq!(v["uid_min"], 1000);
+        assert_eq!(v["uid_max"], 60000);
+        assert_eq!(v["accounts_total"], 4);
+        assert_eq!(v["human_accounts"], 2);
+        assert_eq!(v["system_accounts"], 1);
+        assert_eq!(v["root_accounts"], 1);
+        assert_eq!(v["hidden_users"], 0);
+        assert_eq!(v["empty_password_accounts"], serde_json::json!(["bob"]));
+        assert_eq!(v["extra_root_accounts"], serde_json::json!([]));
+        assert_eq!(v["shadow_readable"], true);
+        assert_eq!(v["sudoers_readable"], true);
+
+        // Users sort by user id, then name; optional fields
+        // are null, never absent.
+        let users = v["users"].as_array().unwrap();
+        assert_eq!(users.len(), 3);
+        expect_keys(
+            &users[1],
+            &[
+                "name",
+                "uid",
+                "primary_group",
+                "full_name",
+                "shell",
+                "can_log_in",
+                "password_status",
+                "password_last_change_unix",
+                "password_expired",
+                "account_expires_unix",
+                "is_administrator",
+                "admin_via",
+                "passwordless_sudo",
+                "passwordless_root",
+                "limited_sudo",
+                "last_login_unix",
+                "last_login_from",
+                "logged_in_now",
+                "sessions_now",
+                "home",
+                "home_exists",
+                "home_owned_by_user",
+            ],
+        );
+        assert_eq!(users[0]["name"], "root");
+        // A sudo password does not apply to root: null.
+        assert!(users[0]["passwordless_sudo"].is_null());
+        assert!(users[0]["passwordless_root"].is_null());
+        let alice = &users[1];
+        assert_eq!(alice["name"], "alice");
+        assert_eq!(alice["uid"], 1000);
+        assert_eq!(alice["primary_group"], "alice");
+        assert_eq!(alice["full_name"], "Alice Liddell");
+        assert_eq!(alice["can_log_in"], true);
+        assert_eq!(alice["password_status"], "set");
+        assert_eq!(alice["password_last_change_unix"], 20_700u64 * 86_400);
+        assert_eq!(alice["password_expired"], false);
+        assert!(alice["account_expires_unix"].is_null());
+        assert_eq!(alice["is_administrator"], true);
+        assert_eq!(
+            alice["admin_via"],
+            serde_json::json!(["sudoers group rule"])
+        );
+        assert_eq!(alice["passwordless_sudo"], false);
+        assert_eq!(alice["passwordless_root"], false);
+        assert_eq!(alice["limited_sudo"], false);
+        assert_eq!(alice["last_login_unix"], 1_796_520_225);
+        assert_eq!(alice["last_login_from"], "laptop");
+        assert_eq!(alice["logged_in_now"], true);
+        assert_eq!(alice["sessions_now"], 1);
+        assert_eq!(alice["home_exists"], true);
+        assert_eq!(alice["home_owned_by_user"], true);
+        let bob = &users[2];
+        assert_eq!(bob["password_status"], "empty");
+        assert!(bob["last_login_unix"].is_null());
+        assert!(bob["last_login_from"].is_null());
+        assert_eq!(bob["home_exists"], false);
+        assert!(bob["home_owned_by_user"].is_null());
+
+        let shells = v["system_login_shells"].as_array().unwrap();
+        assert_eq!(shells.len(), 1);
+        expect_keys(&shells[0], &["name", "uid", "shell", "password_status"]);
+        assert_eq!(shells[0]["name"], "svc");
+        assert_eq!(shells[0]["password_status"], "set");
+
+        let members = v["root_equivalent_group_members"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        expect_keys(&members[0], &["user", "group"]);
+        assert_eq!(members[0]["user"], "bob");
+        assert_eq!(members[0]["group"], "docker");
+
+        let failed = &v["failed_logins"];
+        expect_keys(
+            failed,
+            &["sampled", "sample_limit", "top_user", "top_user_count"],
+        );
+        assert_eq!(failed["sampled"], 1);
+        assert_eq!(failed["sample_limit"], 200);
+        assert_eq!(failed["top_user"], "root");
+        assert_eq!(failed["top_user_count"], 1);
+
+        assert_round_trip::<UsersReport>(&v);
+
+        // Without readable sudo rules the passwordless
+        // fields are null, never absent, and rights come
+        // from the administrator groups.
+        let fallback = users::collect_from(
+            UsersInput {
+                passwd: Some(
+                    "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice:/home/alice:/bin/bash\n",
+                ),
+                group: Some("root:x:0:\nsudo:x:27:alice\nalice:x:1000:\n"),
+                sudoers_present: true,
+                now_unix: 1_796_601_600,
+                ..Default::default()
+            },
+            &users_probes(),
+        );
+        let v = value(&fallback);
+        assert_eq!(
+            v["users"][1]["admin_via"],
+            serde_json::json!(["sudo group"])
+        );
+        assert!(v["users"][1]["passwordless_sudo"].is_null());
+        assert!(v["users"][1]["passwordless_root"].is_null());
+        assert_eq!(v["users"][1]["password_status"], "unknown");
+        assert!(v["failed_logins"].is_null());
+
+        // Without account records the verdict says so.
+        let bare = users::collect_from(
+            UsersInput {
+                now_unix: 1_796_601_600,
+                ..Default::default()
+            },
+            &users_probes(),
+        );
+        let v = value(&bare);
+        assert_eq!(v["verdict"], "No account data");
+        assert_eq!(v["accounts_total"], 0);
+        assert!(v["failed_logins"].is_null());
+
+        // Enum spellings.
+        assert_eq!(value(&PasswordStatus::Set), "set");
+        assert_eq!(value(&PasswordStatus::Locked), "locked");
+        assert_eq!(value(&PasswordStatus::Empty), "empty");
+        assert_eq!(value(&PasswordStatus::Unknown), "unknown");
+    }
+
+    #[test]
+    fn users_old_json_still_loads() {
+        let report = users::collect_from(
+            UsersInput {
+                now_unix: 1_796_601_600,
+                ..Default::default()
+            },
+            &users_probes(),
+        );
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: UsersReport = serde_json::from_value(v).expect("old users JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

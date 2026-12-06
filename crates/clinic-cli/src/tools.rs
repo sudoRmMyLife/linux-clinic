@@ -1,5 +1,5 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! `services`, `packages`, and `config` commands.
+//! `services`, `packages`, `users`, and `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -15,6 +15,7 @@ use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
 use clinic_core::sys;
+use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
 use clinic_core::{Config, ScoreCategory};
 
@@ -777,6 +778,220 @@ pub fn render_packages(report: &PackagesReport) -> String {
     out
 }
 
+pub fn render_users(report: &UsersReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic users: who can log in, and who holds the keys.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let root_text = if report.root_accounts == 1 {
+        "root".to_string()
+    } else {
+        format!("{} root-power accounts", report.root_accounts)
+    };
+    out.push_str(&format!(
+        "Accounts: {} in the account list ({} people with user ids {} to {}, {} system accounts, {}).\n\n",
+        report.accounts_total,
+        report.human_accounts,
+        report.uid_min,
+        report.uid_max,
+        report.system_accounts,
+        root_text
+    ));
+
+    if !report.users.is_empty() {
+        out.push_str("Personal accounts (and root):\n");
+        for entry in &report.users {
+            out.push_str(&user_line(entry));
+            out.push_str(&format!(
+                "      {}\n",
+                user_details(entry, report.generated_at_unix)
+            ));
+        }
+        if report.hidden_users > 0 {
+            out.push_str(&format!(
+                "  ... and {} more personal accounts.\n",
+                report.hidden_users
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.system_login_shells.is_empty() {
+        out.push_str("System accounts with a login shell:\n");
+        for entry in &report.system_login_shells {
+            out.push_str(&format!(
+                "  {} (user id {}, shell {}, password {})\n",
+                entry.name,
+                entry.uid,
+                entry.shell,
+                password_words(entry.password_status)
+            ));
+        }
+        if report.hidden_system_login_shells > 0 {
+            out.push_str(&format!(
+                "  ... and {} more.\n",
+                report.hidden_system_login_shells
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.root_equivalent_group_members.is_empty() {
+        out.push_str("Container-runtime groups (root by another road):\n");
+        for member in &report.root_equivalent_group_members {
+            out.push_str(&format!("  {} ({})\n", member.user, member.group));
+        }
+        out.push('\n');
+    }
+
+    if let Some(failed) = &report.failed_logins {
+        if failed.sampled == 0 {
+            out.push_str("Failed logins: none recorded.\n\n");
+        } else {
+            let top = match &failed.top_user {
+                Some(user) if failed.top_user_count > 1 => {
+                    format!(", most aimed at {} ({})", user, failed.top_user_count)
+                }
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "Failed logins: {} in the most recent {} records{}.\n\n",
+                failed.sampled, failed.sample_limit, top
+            ));
+        }
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Users only reads local account files and login records; it changes nothing. Password hashes are never read into the report, only whether a password is set, locked, or empty. For SSH key permissions and other fixable findings, run `clinic check`.\n");
+    out
+}
+
+fn user_line(entry: &UserEntry) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if entry.uid == 0 {
+        parts.push("full control (root account)".to_string());
+    } else if entry.is_administrator {
+        parts.push(format!("administrator ({})", entry.admin_via.join(", ")));
+    } else if entry.limited_sudo {
+        parts.push("limited sudo (specific commands)".to_string());
+    }
+    if entry.can_log_in {
+        if parts.is_empty() {
+            parts.push("can log in".to_string());
+        }
+    } else {
+        parts.push(format!("cannot log in (shell {})", entry.shell));
+    }
+    let full = match &entry.full_name {
+        Some(name) if name != &entry.name => format!(" ({})", name),
+        _ => String::new(),
+    };
+    format!("  {}{} - {}\n", entry.name, full, parts.join(", "))
+}
+
+fn user_details(entry: &UserEntry, now: u64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    match entry.password_status {
+        PasswordStatus::Set => {
+            let changed = match entry.password_last_change_unix {
+                Some(unix) => format!(" (changed {})", sys::format_date(unix)),
+                None => String::new(),
+            };
+            parts.push(format!("password set{}", changed));
+        }
+        PasswordStatus::Locked => parts.push("password locked".to_string()),
+        PasswordStatus::Empty => parts.push("NO PASSWORD (empty)".to_string()),
+        PasswordStatus::Unknown => parts.push("password status unknown".to_string()),
+    }
+    if entry.password_expired {
+        parts.push("password expired".to_string());
+    }
+    if let Some(expires) = entry.account_expires_unix {
+        if expires <= now {
+            parts.push(format!("account expired {}", sys::format_date(expires)));
+        } else {
+            parts.push(format!("account expires {}", sys::format_date(expires)));
+        }
+    }
+    if entry.passwordless_root == Some(true) {
+        parts.push("sudo without a password".to_string());
+    } else if entry.passwordless_sudo == Some(true) {
+        parts.push("some sudo commands without a password".to_string());
+    }
+    match entry.last_login_unix {
+        Some(unix) => {
+            let from = match &entry.last_login_from {
+                Some(from) => format!(" from {}", from),
+                None => String::new(),
+            };
+            parts.push(format!("last login {}{}", relative_time(now, unix), from));
+        }
+        None => parts.push("no recorded login".to_string()),
+    }
+    if entry.logged_in_now {
+        if entry.sessions_now > 1 {
+            parts.push(format!("logged in now ({} sessions)", entry.sessions_now));
+        } else {
+            parts.push("logged in now".to_string());
+        }
+    }
+    let home_note = if !entry.home_exists {
+        " (missing)"
+    } else if entry.home_owned_by_user == Some(false) {
+        " (belongs to another user)"
+    } else {
+        ""
+    };
+    parts.push(format!("home {}{}", entry.home, home_note));
+    parts.join("; ")
+}
+
+fn password_words(status: PasswordStatus) -> &'static str {
+    match status {
+        PasswordStatus::Set => "set",
+        PasswordStatus::Locked => "locked",
+        PasswordStatus::Empty => "empty (no password)",
+        PasswordStatus::Unknown => "unknown",
+    }
+}
+
+fn relative_time(now: u64, then: u64) -> String {
+    if then > now {
+        return "in the future (the clock differs)".to_string();
+    }
+    let diff = now - then;
+    if diff < 3600 {
+        "less than an hour ago".to_string()
+    } else if diff < 86_400 {
+        let hours = diff / 3600;
+        if hours == 1 {
+            "an hour ago".to_string()
+        } else {
+            format!("{} hours ago", hours)
+        }
+    } else if diff < 2 * 86_400 {
+        "yesterday".to_string()
+    } else if diff < 90 * 86_400 {
+        format!("{} days ago", diff / 86_400)
+    } else {
+        format!("on {}", sys::format_date(then))
+    }
+}
+
 fn manager_label(pm: clinic_core::PackageManager) -> &'static str {
     match pm {
         clinic_core::PackageManager::Pacman => "pacman",
@@ -1107,6 +1322,70 @@ mod tests {
         assert!(text.contains("shared library"));
         assert!(text.contains("Updates waiting (1 (1 security))"));
         assert!(text.contains("changes nothing"));
+    }
+
+    #[test]
+    fn users_render_shows_accounts_and_keys() {
+        use clinic_core::users::{collect_from as users_collect_from, UserProbes, UsersInput};
+        fn shell_exists(shell: &str) -> bool {
+            matches!(shell, "/bin/bash" | "/usr/sbin/nologin")
+        }
+        fn home_state(home: &str, _uid: u32) -> (bool, Option<bool>) {
+            if home == "/home/bob" {
+                (false, None)
+            } else {
+                (true, Some(true))
+            }
+        }
+        let probes = UserProbes {
+            shell_exists: &shell_exists,
+            home_state: &home_state,
+        };
+        let report = users_collect_from(
+            UsersInput {
+                passwd: Some(
+                    "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice Liddell,,,:/home/alice:/bin/bash\nbob:x:1001:1001:Bob:/home/bob:/bin/bash\n",
+                ),
+                group: Some("root:x:0:\nsudo:x:27:alice\nalice:x:1000:\nbob:x:1001:\n"),
+                shadow: Some(
+                    "root:*::0:99999:7:::\nalice:$6$h:20700:0:99999:7:::\nbob::20600:0:99999:7:::\n",
+                ),
+                sudoers: Some("%sudo ALL=(ALL:ALL) ALL\n"),
+                sudoers_present: true,
+                lastlog: Some(
+                    "Username Port From Latest\nalice pts/0 laptop Sun Dec  6 01:23:45 +0000 2026\nbob **Never logged in**\n",
+                ),
+                who: Some("alice pts/0 2026-12-07 01:30 (laptop)\n"),
+                lastb: Some("\nbtmp begins Sun Dec  6 22:12:12 2026\n"),
+                now_unix: 1_796_601_600,
+                ..Default::default()
+            },
+            &probes,
+        );
+        let text = render_users(&report);
+        assert!(
+            text.contains("who can log in, and who holds the keys"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Overall: Worth a look"), "{}", text);
+        assert!(text.contains("Accounts: 3 in the account list"), "{}", text);
+        assert!(
+            text.contains("alice (Alice Liddell) - administrator (sudoers group rule)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("password set (changed 2026-09-04)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("last login"), "{}", text);
+        assert!(text.contains("logged in now"), "{}", text);
+        assert!(text.contains("NO PASSWORD (empty)"), "{}", text);
+        assert!(text.contains("home /home/bob (missing)"), "{}", text);
+        assert!(text.contains("Failed logins: none recorded."), "{}", text);
+        assert!(text.contains("never read into the report"), "{}", text);
     }
 
     #[test]
