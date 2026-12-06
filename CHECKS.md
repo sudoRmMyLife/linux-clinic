@@ -118,7 +118,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `docker-space` | Disk | Docker dangling images, build cache, volumes |
 | `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
 | `cache-hogs` | Disk | Oversized `~/.cache` subdirectories |
-| `old-kernels` | Disk | Old kernels with their module and header packages. Debian keeps the running kernel plus one fallback and never removes a newer kernel waiting for a reboot; Fedora and SUSE keep the two newest plus the running one (SUSE also honors `multiversion.kernels` pins); Arch and Alpine report extra kernel flavors only, since the clinic will not choose which kernel you boot |
+| `old-kernels` | Disk | Old kernels with their module and header packages. Debian keeps the running kernel plus the newest older version with all its flavors (shared headers stay while any flavor of that version is kept) and never removes a newer kernel waiting for a reboot; Fedora and SUSE keep the two newest plus the running one (SUSE also honors `multiversion.kernels` pins); Arch and Alpine report extra kernel flavors only, since the clinic will not choose which kernel you boot |
 | `smart-health` | Disk | Drive health from SMART data: failing verdicts, crossed maker warning lines, reallocated, pending and uncorrectable sectors, SSD and NVMe write-life wear, low spare blocks, drive temperature. One capped finding per drive (report only; needs `smartctl`, and reading drive data usually needs administrator access, stated plainly when missing) |
 | `packages` | Packages | Package cache, orphans, pending updates |
 | `app-packages` | Packages | Old snap revisions, unused flatpak runtimes, leftover flatpak app data |
@@ -129,7 +129,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `boot-blame` | Boot | Slow boot units with safe-to-disable verdicts |
 | `failed-units` | Services | Failed units + likely fixes |
 | `timers` | Services | Timers that will never fire: broken unit files, enabled but not running, no next run scheduled, or firing a missing or masked service. Starting a stopped timer is offered with a stop undo; the rest are report only |
-| `reboot-required` | Packages | Kernel updated, reboot pending |
+| `reboot-required` | Packages | Kernel updated, reboot pending. Flavor and custom-kernel aware: it stays quiet when the running kernel is already the newest of its flavor, so a SUSE build number or a Debian flavor name never reads as a pending reboot |
 | `battery-health` | Hygiene | Battery full-charge capacity against design capacity; worn batteries below 80% and battery-reported failures (report only) |
 | `time-locale` | Hygiene | Timezone pointing at a missing zone file, `/etc/timezone` disagreeing with `/etc/localtime`, clock not synchronized with NTP off (fix turns NTP on, undo turns it off), hardware clock kept in local time, configured locale never generated (report only) |
 | `ssh-perms` | Hygiene | SSH key/config permissions |

@@ -3,9 +3,10 @@
 //! Safety rules, in order: the running kernel is never removed, and
 //! the machine always keeps at least two bootable kernels. How the
 //! kept set is chosen follows each family's own convention: Debian
-//! keeps the running kernel plus the newest older one, and a kernel
-//! newer than the running one (waiting for a reboot) is never
-//! removed; Fedora and SUSE keep the two newest plus the running
+//! keeps the running kernel plus the newest older version with all
+//! its flavors (flavor names never decide which kernel is newer),
+//! and a kernel newer than the running one (waiting for a reboot)
+//! is never removed; Fedora and SUSE keep the two newest plus the running
 //! one, which is what dnf and SUSE's purge-kernels do by default,
 //! and SUSE additionally honors kernels the user pinned in
 //! multiversion.kernels. Arch and Alpine keep one version per
@@ -20,6 +21,11 @@ use clinic_core::sys;
 use clinic_core::{
     Check, CheckContext, CheckOutcome, Deduction, DistroFamily, Family, Finding, FixPlan, FixStep,
     Impact, Safety, ScoreCategory, Severity,
+};
+
+use crate::kernel_versions::{
+    alpine_running_flavor, debian_base, debian_base_version, suse_running_base,
+    suse_version_matches, ALPINE_FLAVORS, SUSE_MAIN_PACKAGES,
 };
 
 pub struct KernelsCheck;
@@ -106,27 +112,23 @@ fn debian(running: &str) -> CheckOutcome {
 
     // Purge each removable image together with its module and header
     // packages, which is where most of the space actually sits.
-    let mut purge: Vec<String> = Vec::new();
-    let mut bytes: u64 = 0;
-    for version in &sel.removable {
-        purge.push(format!("linux-image-{}", version));
-        if let Some((_, size)) = pkgs.images.iter().find(|(v, _)| v == version) {
-            bytes += size;
-        }
-        for name in debian_companion_names(version) {
-            if let Some((_, size)) = pkgs.companions.iter().find(|(n, _)| *n == name) {
-                purge.push(name);
-                bytes += size;
-            }
-        }
-    }
+    let (purge, bytes) = debian_purge_packages(&pkgs, &sel);
 
     let older_list: Vec<String> = {
         let mut all = sel.removable.clone();
-        if let Some(f) = &sel.fallback {
-            all.push(f.clone());
-        }
+        all.extend(sel.fallback.iter().cloned());
         all
+    };
+    let fallback_note = if sel.fallback.len() == 1 {
+        format!(
+            "One fallback ({}) is worth keeping in case a new kernel misbehaves.",
+            sel.fallback[0]
+        )
+    } else {
+        format!(
+            "The fallback kernels ({}) are worth keeping in case a new kernel misbehaves.",
+            sel.fallback.join(", ")
+        )
     };
     let size_note = if bytes > 0 {
         format!(
@@ -157,8 +159,7 @@ fn debian(running: &str) -> CheckOutcome {
             kernel_word(sel.removable.len())
         ),
         format!(
-            "You are running kernel {}. {} older {} installed: {}. One \
-             fallback ({}) is worth keeping in case a new kernel misbehaves. \
+            "You are running kernel {}. {} older {} installed: {}. {} \
              The rest ({}) only take space in /boot and /usr/lib/modules.{}\
              {} Removing them leaves the running kernel and the fallback \
              untouched.",
@@ -170,7 +171,7 @@ fn debian(running: &str) -> CheckOutcome {
                 "kernels are"
             },
             older_list.join(", "),
-            sel.fallback.as_deref().unwrap_or("none"),
+            fallback_note,
             sel.removable.join(", "),
             size_note,
             reboot_note
@@ -223,75 +224,130 @@ fn debian(running: &str) -> CheckOutcome {
     CheckOutcome::findings(vec![finding])
 }
 
-/// Which installed versions may go, which one is the kept fallback, and
-/// whether a newer kernel is waiting for a reboot.
+/// Which installed versions may go, which ones are the kept
+/// fallback, and whether a newer kernel is waiting for a reboot.
 struct KernelSelection {
     removable: Vec<String>,
-    fallback: Option<String>,
+    /// Every flavor of the newest version older than the running
+    /// one. Flavors of one version stay together: the fallback is
+    /// a version, not whichever flavor name sorts last.
+    fallback: Vec<String>,
     newer: Option<String>,
 }
 
 /// Only kernels older than the running one are candidates, and the
-/// newest of those stays as the fallback. Kernels newer than the
-/// running one are never candidates: they are what the next reboot
-/// should boot.
+/// newest older version stays as the fallback with all its
+/// flavors. Older and newer are judged on the base version, never
+/// on the flavor name: "6.8.0-45-lowlatency" is not newer than
+/// "6.8.0-45-generic", it is the same kernel version in another
+/// flavor, so it is neither removable nor a pending reboot.
+/// Kernels with a newer base than the running one are never
+/// candidates: they are what the next reboot should boot.
 fn select_debian_removable(versions: &[String], running: &str) -> KernelSelection {
     let mut sorted: Vec<String> = versions.to_vec();
     sorted.sort_by(|a, b| sys::version_cmp(a, b));
     sorted.dedup();
-    let older: Vec<String> = sorted
-        .iter()
-        .filter(|v| sys::version_cmp(v, running) == Ordering::Less)
-        .cloned()
-        .collect();
+    let running_base = debian_base(running);
+    let base_cmp = |v: &str| sys::version_cmp(&debian_base(v), &running_base);
     let newer = sorted
         .iter()
         .rev()
-        .find(|v| sys::version_cmp(v, running) == Ordering::Greater)
+        .find(|v| base_cmp(v) == Ordering::Greater)
         .cloned();
-    if older.len() <= 1 {
+    let fallback_base = sorted
+        .iter()
+        .map(|v| debian_base(v))
+        .filter(|b| sys::version_cmp(b, &running_base) == Ordering::Less)
+        .max_by(|a, b| sys::version_cmp(a, b));
+    let Some(fallback_base) = fallback_base else {
         return KernelSelection {
             removable: Vec::new(),
-            fallback: older.last().cloned(),
+            fallback: Vec::new(),
             newer,
         };
-    }
+    };
+    let fallback: Vec<String> = sorted
+        .iter()
+        .filter(|v| debian_base(v) == fallback_base)
+        .cloned()
+        .collect();
+    let removable: Vec<String> = sorted
+        .iter()
+        .filter(|v| sys::version_cmp(&debian_base(v), &fallback_base) == Ordering::Less)
+        .cloned()
+        .collect();
     KernelSelection {
-        removable: older[..older.len() - 1].to_vec(),
-        fallback: older.last().cloned(),
+        removable,
+        fallback,
         newer,
     }
 }
 
-/// Companion package names that belong to one kernel version: the
-/// module packages and the header packages (flavor-specific and the
-/// shared base headers).
+/// Companion package names that belong to one kernel flavor: the
+/// module packages and the flavor's header package. The shared
+/// base headers are handled separately in the purge builder,
+/// because every flavor of a version uses them.
 fn debian_companion_names(version: &str) -> Vec<String> {
-    let mut names = vec![
+    vec![
         format!("linux-modules-{}", version),
         format!("linux-modules-extra-{}", version),
         format!("linux-headers-{}", version),
-    ];
-    if let Some(base) = debian_base_version(version) {
-        names.push(format!("linux-headers-{}", base));
-    }
-    names
+    ]
 }
 
-/// "6.8.0-45-generic" -> "6.8.0-45". The flavor is the suffix after the
-/// last dash when it starts with a letter; a numeric suffix is part of
-/// the version and stays.
-fn debian_base_version(version: &str) -> Option<String> {
-    let (base, flavor) = version.rsplit_once('-')?;
-    if flavor
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic())
-    {
-        Some(base.to_string())
-    } else {
-        None
+/// The exact package list for the purge command, with the combined
+/// size: each removable image with its flavor companions, plus
+/// the shared base headers of a version only when every installed
+/// flavor of that version is being removed. A kept fallback
+/// flavor keeps its base headers, so module builds for the
+/// fallback keep working.
+fn debian_purge_packages(pkgs: &DebianKernelPkgs, sel: &KernelSelection) -> (Vec<String>, u64) {
+    let mut purge: Vec<String> = Vec::new();
+    let mut bytes: u64 = 0;
+    let add = |name: String, size: u64, purge: &mut Vec<String>, bytes: &mut u64| {
+        if !purge.contains(&name) {
+            purge.push(name);
+            *bytes += size;
+        }
+    };
+    for version in &sel.removable {
+        add(
+            format!("linux-image-{}", version),
+            pkgs.images
+                .iter()
+                .find(|(v, _)| v == version)
+                .map(|(_, size)| *size)
+                .unwrap_or(0),
+            &mut purge,
+            &mut bytes,
+        );
+        for name in debian_companion_names(version) {
+            if let Some((_, size)) = pkgs.companions.iter().find(|(n, _)| *n == name) {
+                add(name, *size, &mut purge, &mut bytes);
+            }
+        }
     }
+    // Shared base headers: one package per base version, purged
+    // only when no kept image shares that base.
+    let kept_bases: Vec<String> = pkgs
+        .images
+        .iter()
+        .map(|(v, _)| v.clone())
+        .filter(|v| !sel.removable.contains(v))
+        .map(|v| debian_base(&v))
+        .collect();
+    for version in &sel.removable {
+        if let Some(base) = debian_base_version(version) {
+            if kept_bases.contains(&base) {
+                continue;
+            }
+            let name = format!("linux-headers-{}", base);
+            if let Some((_, size)) = pkgs.companions.iter().find(|(n, _)| *n == name) {
+                add(name, *size, &mut purge, &mut bytes);
+            }
+        }
+    }
+    (purge, bytes)
 }
 
 /// Parse dpkg-query lines like
@@ -381,8 +437,9 @@ fn fedora(running: &str) -> CheckOutcome {
             "Fedora keeps old kernels as fallbacks; you have {} installed \
              (running {}): {}. Keeping the two newest is plenty, and the \
              running kernel always stays. The older ones ({}) only take \
-             space in /boot and /usr/lib/modules.{}{} `dnf remove \
-             --oldinstallonly` with a limit of two removes exactly those.",
+             space in /boot and /usr/lib/modules.{}{} The fix runs `dnf \
+             remove --oldinstallonly` with a limit of two, which removes \
+             those versions and keeps the running kernel.",
             sel.versions.len(),
             running,
             sel.versions.join(", "),
@@ -626,20 +683,6 @@ fn parse_pacman_size(text: &str) -> Option<u64> {
 
 // ------------------------------------------------------------------ SUSE
 
-/// Kernel flavor packages that carry a bootable kernel on SUSE.
-/// Anything else named kernel-* is a companion of one of these, a
-/// shared build package, or something the check does not understand
-/// and therefore never touches.
-const SUSE_MAIN_PACKAGES: &[&str] = &[
-    "kernel-default",
-    "kernel-preempt",
-    "kernel-rt",
-    "kernel-azure",
-    "kernel-vanilla",
-    "kernel-longterm",
-    "kernel-default-base",
-];
-
 /// Companion packages that belong to one flavor at one version:
 /// extra and optional modules, and the flavor's build headers.
 const SUSE_COMPANION_SUFFIXES: &[&str] = &["-extra", "-optional", "-devel"];
@@ -826,41 +869,6 @@ fn parse_suse_kernels(stdout: &str) -> Vec<SusePkg> {
     pkgs
 }
 
-/// The running SUSE kernel without its flavor suffix: uname reports
-/// "6.4.0-150600.23.7-default", the rpm version is the part before
-/// the flavor. Only a trailing alphabetic segment is stripped.
-fn suse_running_base(running: &str) -> String {
-    match running.rsplit_once('-') {
-        Some((base, flavor))
-            if !flavor.is_empty() && flavor.chars().all(|c| c.is_ascii_alphabetic()) =>
-        {
-            base.to_string()
-        }
-        _ => running.to_string(),
-    }
-}
-
-/// Whether an rpm VERSION-RELEASE is the kernel uname describes.
-/// The rpm release carries a build number that uname drops:
-/// rpm "5.14.21-150500.55.44.1" is uname "5.14.21-150500.55.44".
-/// A trailing run of numeric dot segments counts as that build
-/// number; anything else is a different kernel.
-fn suse_version_matches(version: &str, base: &str) -> bool {
-    if version == base {
-        return true;
-    }
-    match version.strip_prefix(base) {
-        Some(rest) => {
-            rest.len() > 1
-                && rest.starts_with('.')
-                && rest[1..]
-                    .split('.')
-                    .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_digit()))
-        }
-        None => false,
-    }
-}
-
 /// Tokens of the uncommented `multiversion.kernels` line in
 /// zypp.conf ("latest,latest-1,running", an explicit version, or
 /// "oldest"). The last uncommented line wins.
@@ -1029,13 +1037,6 @@ fn suse_removal_packages(pkgs: &[SusePkg], sel: &SuseSelection) -> (Vec<String>,
 
 // ---------------------------------------------------------------- Alpine
 
-/// Kernel flavors Alpine ships as linux-<flavor> packages. Older
-/// flavors stay listed so a long-lived install is still read
-/// correctly.
-const ALPINE_FLAVORS: &[&str] = &[
-    "lts", "virt", "stable", "edge", "rpi", "rpi2", "rpi4", "hardened", "vanilla",
-];
-
 fn alpine(running: &str) -> CheckOutcome {
     // apk replaces a kernel flavor in place on upgrade, so old
     // versions never pile up. What piles up is flavors: each is a
@@ -1145,17 +1146,6 @@ fn parse_alpine_flavors(stdout: &str) -> Vec<(String, String)> {
     flavors
 }
 
-/// The flavor of the running Alpine kernel: uname reports
-/// "6.12.9-0-lts", the flavor is the trailing token.
-fn alpine_running_flavor(running: &str) -> Option<&str> {
-    let flavor = running.rsplit('-').next()?;
-    if ALPINE_FLAVORS.contains(&flavor) {
-        Some(flavor)
-    } else {
-        None
-    }
-}
-
 fn alpine_sizes(flavors: &[(String, String)]) -> Vec<(String, u64)> {
     let names: Vec<String> = flavors
         .iter()
@@ -1234,7 +1224,7 @@ mod tests {
         ]);
         let sel = select_debian_removable(&versions, "6.8.0-45-generic");
         assert_eq!(sel.removable, v(&["6.8.0-9-generic", "6.8.0-40-generic"]));
-        assert_eq!(sel.fallback.as_deref(), Some("6.8.0-41-generic"));
+        assert_eq!(sel.fallback, v(&["6.8.0-41-generic"]));
         assert_eq!(sel.newer, None);
     }
 
@@ -1251,7 +1241,7 @@ mod tests {
         ]);
         let sel = select_debian_removable(&versions, "6.8.0-41-generic");
         assert_eq!(sel.removable, v(&["6.8.0-39-generic"]));
-        assert_eq!(sel.fallback.as_deref(), Some("6.8.0-40-generic"));
+        assert_eq!(sel.fallback, v(&["6.8.0-40-generic"]));
         assert_eq!(sel.newer.as_deref(), Some("6.8.0-49-generic"));
     }
 
@@ -1260,7 +1250,7 @@ mod tests {
         let versions = v(&["6.8.0-45-generic", "6.8.0-41-generic"]);
         let sel = select_debian_removable(&versions, "6.8.0-45-generic");
         assert!(sel.removable.is_empty());
-        assert_eq!(sel.fallback.as_deref(), Some("6.8.0-41-generic"));
+        assert_eq!(sel.fallback, v(&["6.8.0-41-generic"]));
     }
 
     #[test]
@@ -1270,11 +1260,50 @@ mod tests {
         let versions = v(&["6.8.0-45-generic", "6.8.0-41-generic", "6.8.0-40-generic"]);
         let sel = select_debian_removable(&versions, "6.9.0-custom");
         assert_eq!(sel.removable, v(&["6.8.0-40-generic", "6.8.0-41-generic"]));
-        assert_eq!(sel.fallback.as_deref(), Some("6.8.0-45-generic"));
+        assert_eq!(sel.fallback, v(&["6.8.0-45-generic"]));
     }
 
     #[test]
-    fn companion_names_cover_modules_and_both_header_packages() {
+    fn debian_selection_keeps_flavors_of_one_version_together() {
+        // Running 45-lowlatency. The 45-generic image is the same
+        // version in another flavor: not older, not newer, never
+        // removable. The fallback is version 43 with both flavors;
+        // only 42 may go.
+        let versions = v(&[
+            "6.8.0-45-lowlatency",
+            "6.8.0-45-generic",
+            "6.8.0-43-lowlatency",
+            "6.8.0-43-generic",
+            "6.8.0-42-generic",
+        ]);
+        let sel = select_debian_removable(&versions, "6.8.0-45-lowlatency");
+        assert_eq!(sel.removable, v(&["6.8.0-42-generic"]));
+        assert_eq!(
+            sel.fallback,
+            v(&["6.8.0-43-generic", "6.8.0-43-lowlatency"])
+        );
+        assert_eq!(sel.newer, None);
+    }
+
+    #[test]
+    fn debian_selection_same_version_flavor_is_not_a_pending_reboot() {
+        // Running 45-generic with 45-lowlatency also installed. The
+        // flavor name must not make lowlatency count as a newer
+        // kernel waiting for a reboot.
+        let versions = v(&[
+            "6.8.0-45-generic",
+            "6.8.0-45-lowlatency",
+            "6.8.0-44-generic",
+            "6.8.0-43-generic",
+        ]);
+        let sel = select_debian_removable(&versions, "6.8.0-45-generic");
+        assert_eq!(sel.removable, v(&["6.8.0-43-generic"]));
+        assert_eq!(sel.fallback, v(&["6.8.0-44-generic"]));
+        assert_eq!(sel.newer, None);
+    }
+
+    #[test]
+    fn companion_names_cover_modules_and_flavor_headers() {
         let names = debian_companion_names("6.8.0-45-generic");
         assert_eq!(
             names,
@@ -1282,15 +1311,42 @@ mod tests {
                 "linux-modules-6.8.0-45-generic",
                 "linux-modules-extra-6.8.0-45-generic",
                 "linux-headers-6.8.0-45-generic",
-                "linux-headers-6.8.0-45",
             ]
         );
-        // A numeric suffix is part of the version, not a flavor.
-        assert_eq!(debian_base_version("6.8.0-45"), None);
+    }
+
+    #[test]
+    fn debian_purge_keeps_shared_headers_of_a_kept_flavor() {
+        // Fallback version 43 keeps both flavors, so its shared
+        // base headers stay. Version 42 goes with everything,
+        // including its base headers.
+        let pkgs = DebianKernelPkgs {
+            images: vec![
+                ("6.8.0-45-lowlatency".into(), 100),
+                ("6.8.0-43-lowlatency".into(), 100),
+                ("6.8.0-43-generic".into(), 100),
+                ("6.8.0-42-generic".into(), 100),
+            ],
+            companions: vec![
+                ("linux-modules-6.8.0-42-generic".into(), 200),
+                ("linux-headers-6.8.0-42-generic".into(), 50),
+                ("linux-headers-6.8.0-42".into(), 40),
+                ("linux-headers-6.8.0-43".into(), 40),
+            ],
+        };
+        let versions: Vec<String> = pkgs.images.iter().map(|(v, _)| v.clone()).collect();
+        let sel = select_debian_removable(&versions, "6.8.0-45-lowlatency");
+        let (purge, bytes) = debian_purge_packages(&pkgs, &sel);
         assert_eq!(
-            debian_base_version("6.1.0-18-amd64").as_deref(),
-            Some("6.1.0-18")
+            purge,
+            vec![
+                "linux-image-6.8.0-42-generic",
+                "linux-modules-6.8.0-42-generic",
+                "linux-headers-6.8.0-42-generic",
+                "linux-headers-6.8.0-42",
+            ]
         );
+        assert_eq!(bytes, 390);
     }
 
     #[test]
@@ -1395,24 +1451,6 @@ mod tests {
         assert_eq!(pkgs[0].name, "kernel-default");
         assert_eq!(pkgs[0].version, "6.4.0-150600.23.7.1");
         assert_eq!(pkgs[0].size, 90_000_000);
-    }
-
-    #[test]
-    fn suse_running_match_ignores_the_build_number() {
-        // uname drops the rpm build number: rpm ...44.1 runs as ...44.
-        assert!(suse_version_matches(
-            "5.14.21-150500.55.44.1",
-            "5.14.21-150500.55.44"
-        ));
-        assert!(suse_version_matches("6.12.4-1.1", "6.12.4-1"));
-        assert!(suse_version_matches("6.12.4-1", "6.12.4-1"));
-        assert!(!suse_version_matches("6.12.4-2.1", "6.12.4-1"));
-        assert!(!suse_version_matches("6.12.4-1.1", "6.12.4-2"));
-        assert_eq!(
-            suse_running_base("6.4.0-150600.23.7-default"),
-            "6.4.0-150600.23.7"
-        );
-        assert_eq!(suse_running_base("6.4.0-150600.23.7"), "6.4.0-150600.23.7");
     }
 
     #[test]

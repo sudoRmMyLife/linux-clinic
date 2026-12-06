@@ -321,37 +321,56 @@ fn finding_for(info: &TimerInfo, problem: &Problem) -> Finding {
             format!("{} has a broken unit file and never runs", info.unit),
             None,
         ),
-        Problem::EnabledNotRunning => (
-            format!("{} is enabled but not running", info.unit),
-            format!(
-                "{}{} is enabled, so it starts at boot, but it is not running now: \
-                 nothing is scheduled until it starts again.{} Starting it takes \
-                 effect immediately. One caution: if the timer is persistent \
-                 (Persistent=true), starting it can run a missed job right away. \
-                 The fix is fully reversible: `clinic undo` stops the timer again.",
-                info.unit, scope, job,
-            ),
-            Severity::Low,
-            1.5,
-            format!("{} is enabled but not running", info.unit),
-            Some(FixPlan::new(
-                format!("Start {}", info.unit),
-                Safety::Confirm,
-                vec![FixStep::Command {
-                    program: "systemctl".into(),
-                    args: systemctl("start"),
-                    sudo: !info.is_user,
-                    description: format!("Start {}", info.unit),
-                    undo: Some(Box::new(FixStep::Command {
+        Problem::EnabledNotRunning => {
+            // The start fix passes the unit name to systemctl, so
+            // it is offered only when the name is safe as a command
+            // argument. An unsafe name keeps the finding and gets
+            // the manual command instead.
+            let fix = if crate::unit_arg_safe(&info.unit) {
+                Some(FixPlan::new(
+                    format!("Start {}", info.unit),
+                    Safety::Confirm,
+                    vec![FixStep::Command {
                         program: "systemctl".into(),
-                        args: systemctl("stop"),
+                        args: systemctl("start"),
                         sudo: !info.is_user,
-                        description: format!("Stop {} again", info.unit),
-                        undo: None,
-                    })),
-                }],
-            )),
-        ),
+                        description: format!("Start {}", info.unit),
+                        undo: Some(Box::new(FixStep::Command {
+                            program: "systemctl".into(),
+                            args: systemctl("stop"),
+                            sudo: !info.is_user,
+                            description: format!("Stop {} again", info.unit),
+                            undo: None,
+                        })),
+                    }],
+                ))
+            } else {
+                None
+            };
+            let closing = if fix.is_some() {
+                "The fix is fully reversible: `clinic undo` stops the timer again.".to_string()
+            } else {
+                format!(
+                    "Start it with `systemctl{} start {}` when you are ready.",
+                    if info.is_user { " --user" } else { "" },
+                    info.unit
+                )
+            };
+            (
+                format!("{} is enabled but not running", info.unit),
+                format!(
+                    "{}{} is enabled, so it starts at boot, but it is not running now: \
+                     nothing is scheduled until it starts again.{} Starting it takes \
+                     effect immediately. One caution: if the timer is persistent \
+                     (Persistent=true), starting it can run a missed job right away. {}",
+                    info.unit, scope, job, closing,
+                ),
+                Severity::Low,
+                1.5,
+                format!("{} is enabled but not running", info.unit),
+                fix,
+            )
+        }
         Problem::NoNextRun => (
             format!("{} has no next run scheduled", info.unit),
             format!(
@@ -630,6 +649,23 @@ mod tests {
             }
             _ => panic!("fix must be a command step"),
         }
+    }
+
+    #[test]
+    fn unsafe_unit_name_gets_no_start_fix() {
+        // A unit name systemctl could read as an option keeps the
+        // finding but loses the automatic fix; the manual command
+        // takes its place in the explanation.
+        let mut i = info();
+        i.unit = "--force.timer".into();
+        i.active_state = "inactive".into();
+        i.sub_state = "dead".into();
+        let finding = finding_for(&i, &Problem::EnabledNotRunning);
+        assert!(finding.fix.is_none());
+        assert!(finding
+            .explanation
+            .contains("systemctl start --force.timer"));
+        assert!(!finding.explanation.contains("clinic undo"));
     }
 
     #[test]

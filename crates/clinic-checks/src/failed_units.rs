@@ -67,8 +67,11 @@ impl Check for FailedUnitsCheck {
                 ));
                 // Restart only makes sense for units systemctl can
                 // restart. Device and target units fail as a symptom;
-                // offering a restart that errors helps nobody.
-                if restartable(&unit) {
+                // offering a restart that errors helps nobody. The
+                // unit name must also be safe to pass as a command
+                // argument; a name systemctl would read as an option
+                // gets the finding without the fix.
+                if restart_fix_offered(&unit) {
                     let mut args = Vec::new();
                     if is_user {
                         args.push("--user".into());
@@ -134,6 +137,12 @@ fn restartable(unit: &str) -> bool {
         || unit.ends_with(".socket")
         || unit.ends_with(".mount")
         || unit.ends_with(".path")
+}
+
+/// A restart fix is offered only for restartable unit types whose
+/// name is safe as a systemctl argument (see unit_arg_safe).
+fn restart_fix_offered(unit: &str) -> bool {
+    restartable(unit) && crate::unit_arg_safe(unit)
 }
 
 fn last_error_line(unit: &str, user: bool) -> Option<String> {
@@ -211,5 +220,18 @@ mod tests {
     #[test]
     fn hint_for_mount() {
         assert!(hint_for("mnt-data.mount", None).contains("fstab"));
+    }
+
+    #[test]
+    fn restart_fix_needs_a_safe_unit_name() {
+        assert!(restart_fix_offered("foo.service"));
+        assert!(restart_fix_offered("mnt-data.mount"));
+        // Names systemctl could read as options get no fix; the
+        // finding still reports the failed unit.
+        assert!(!restart_fix_offered("-.mount"));
+        assert!(!restart_fix_offered("--force.service"));
+        // Non-restartable types never get the fix either.
+        assert!(!restart_fix_offered("foo.device"));
+        assert!(!restart_fix_offered("multi-user.target"));
     }
 }

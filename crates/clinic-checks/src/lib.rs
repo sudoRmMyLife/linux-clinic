@@ -19,6 +19,7 @@ pub mod docker;
 pub mod failed_units;
 pub mod giant_files;
 pub mod journal;
+pub(crate) mod kernel_versions;
 pub mod kernels;
 pub mod packages;
 pub mod ports;
@@ -31,6 +32,27 @@ pub mod trash_check;
 pub mod world_writable;
 
 use clinic_core::Check;
+
+/// Whether a systemd unit name is safe to pass as a command
+/// argument in a fix. Unit names reach the checks from systemctl
+/// output, which is parsed text, not a trusted source: a name that
+/// starts with a dash could be read as an option by systemctl,
+/// and characters outside the unit-name set mean the token was
+/// misparsed. Findings still report such units; only the
+/// automatic fix is withheld. Mount units for paths ("-.mount")
+/// start with a dash and therefore get no automatic fix, which is
+/// the honest outcome: restarting a mount is a deliberate act.
+pub(crate) fn unit_arg_safe(unit: &str) -> bool {
+    !unit.is_empty()
+        && unit.len() <= 255
+        && unit
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && unit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '@' | '-' | '\\'))
+}
 
 /// All built-in checks, in report order.
 pub fn all_checks() -> Vec<Box<dyn Check>> {
@@ -58,4 +80,31 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unit_arg_safe;
+
+    #[test]
+    fn unit_arg_safe_accepts_ordinary_unit_names() {
+        assert!(unit_arg_safe("sshd.service"));
+        assert!(unit_arg_safe("apt-daily.timer"));
+        assert!(unit_arg_safe("getty@tty1.service"));
+        assert!(unit_arg_safe("dev-disk-by\\x2duuid-1234.device"));
+        assert!(unit_arg_safe("systemd-tmpfiles-clean.timer"));
+    }
+
+    #[test]
+    fn unit_arg_safe_rejects_option_like_and_misparsed_names() {
+        // A leading dash reads as an option cluster to systemctl.
+        assert!(!unit_arg_safe("-.mount"));
+        assert!(!unit_arg_safe("--force.service"));
+        assert!(!unit_arg_safe("-home.mount"));
+        // Misparsed tokens: spaces, slashes, empty, overlong.
+        assert!(!unit_arg_safe("foo bar.service"));
+        assert!(!unit_arg_safe("etc/foo.service"));
+        assert!(!unit_arg_safe(""));
+        assert!(!unit_arg_safe(&format!("{}.service", "a".repeat(300))));
+    }
 }
