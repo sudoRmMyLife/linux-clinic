@@ -1,11 +1,11 @@
-# Clinic tools: vitals, logs, net, and config
+# Clinic tools: vitals, logs, net, space, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
-right now, what has been going wrong in the logs, and what is talking on
-the network. All of them are read-only. None of them makes network calls:
+right now, what has been going wrong in the logs, what is talking on
+the network, and where the disk space went. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
-files, and the kernel socket tables) and explain it in plain language.
+files, the kernel socket tables, and folder sizes) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -109,6 +109,55 @@ users' programs cannot be named without sudo; the report says when that
 happens, and `sudo clinic net` names them too. Interface traffic totals
 come from `/proc/net/dev`.
 
+## `clinic space`
+
+Where the disk space went, explained.
+
+```bash
+clinic space                    # scan your home folder
+clinic space ~/Downloads        # scan one folder
+clinic space /var --top 25      # longer lists
+clinic space --cross-filesystems  # include mounted drives inside the folder
+clinic space --json
+```
+
+Space walks one folder tree and reports:
+
+- **Filesystem totals**: how full the disk holding the folder is, from
+  `df`. These are the disk truth.
+- **Biggest places**: the top-level entries of the scanned folder,
+  largest first, each with a plain-language explanation (what `.cache`
+  is, why `node_modules` can be reinstalled, what a huge `.config`
+  usually means).
+- **Grouped by kind**: the same bytes sorted into caches, trash, build
+  output and dependencies, downloads, media, and everything else. Every
+  byte lands in exactly one group, so the groups add up to the scanned
+  total. The cache and trash groups point at `clinic check`, which
+  offers the actual fixes with previews and undo.
+- **Largest single files**: anywhere under the folder, with the date
+  each last changed and a note on what kind of file it is (disk image,
+  installer, virtual machine disk, database).
+
+Counting rules, stated plainly:
+
+- Links are not followed. A symlink counts as a link, and its target is
+  counted only when the target itself is inside the scanned area.
+- Hard links count once. Two names for one file hold the bytes once on
+  disk, and space reports them once.
+- The scan stays on one filesystem. Mounted drives inside the folder
+  are counted and left out unless `--cross-filesystems` is given, so
+  scanning `/` does not wander into `/proc` or a mounted backup drive.
+- Sizes are apparent file sizes (each file's byte length). A sparse
+  file can occupy less on disk than its length; the filesystem totals
+  above the lists are the authoritative disk figures.
+- Entries that cannot be read (permissions) are counted and named in
+  the read, so the scanned total reads as a floor, never as a guess.
+  The scan also stops at a fixed entry limit (1,000,000) and says so;
+  scan a narrower folder for exact numbers on very large trees.
+
+Space never deletes anything. It is the map; `clinic check` is the
+treatment, with previews, trash, and undo.
+
 ## Configuration
 
 ```bash
@@ -179,9 +228,10 @@ Notes on individual settings:
 
 ## Safety notes for the tools
 
-- Vitals, logs, and net never change the system. They read files and, for
-  logs, run `journalctl` or `dmesg` in read-only modes with bounded
-  output.
+- Vitals, logs, net, and space never change the system. They read files
+  and, for logs, run `journalctl` or `dmesg` in read-only modes with
+  bounded output. Space reads folder sizes and runs `df` for the
+  filesystem totals.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.

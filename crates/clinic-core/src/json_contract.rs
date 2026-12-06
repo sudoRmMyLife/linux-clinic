@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The four `--json` outputs are a promise to scripts and CI, written
+//! The five `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -24,6 +24,7 @@ mod tests {
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
     use crate::scoring::Mood;
+    use crate::space::{self, SpaceOptions, SpaceReport};
     use crate::sys;
     use crate::vitals::{self, NoteLevel, VitalsOptions, VitalsReport};
 
@@ -856,6 +857,139 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(null));
         let back: NetReport = serde_json::from_value(v).expect("old net JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- space ------------------------------------------------------------
+
+    #[test]
+    fn space_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".cache")).unwrap();
+        std::fs::write(root.join(".cache/blob.bin"), vec![1u8; 3000]).unwrap();
+        std::fs::write(root.join("movie.mp4"), vec![1u8; 2000]).unwrap();
+        let filesystem = space::FilesystemInfo {
+            source: "/dev/test".into(),
+            mount_point: "/".into(),
+            total_bytes: 100_000,
+            used_bytes: 50_000,
+            available_bytes: 50_000,
+            use_percent: 50.0,
+        };
+        let report = space::collect_from(root, &SpaceOptions::default(), Some(filesystem));
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "root",
+                "verdict",
+                "notes",
+                "filesystem",
+                "scanned_bytes",
+                "files",
+                "directories",
+                "symlinks",
+                "unreadable",
+                "duplicate_hardlinks",
+                "skipped_other_filesystems",
+                "truncated",
+                "breakdown",
+                "hidden_breakdown_entries",
+                "largest_files",
+                "categories",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["scanned_bytes"], 5000);
+        assert_eq!(v["truncated"], false);
+        expect_keys(
+            &v["filesystem"],
+            &[
+                "source",
+                "mount_point",
+                "total_bytes",
+                "used_bytes",
+                "available_bytes",
+                "use_percent",
+            ],
+        );
+
+        // Breakdown sorts largest first; the cache folder leads.
+        let breakdown = v["breakdown"].as_array().unwrap();
+        assert_eq!(breakdown.len(), 2);
+        expect_keys(
+            &breakdown[0],
+            &[
+                "name",
+                "path",
+                "kind",
+                "bytes",
+                "percent_of_scanned",
+                "files",
+                "explanation",
+            ],
+        );
+        assert_eq!(breakdown[0]["name"], ".cache");
+        assert_eq!(breakdown[0]["kind"], "directory");
+        assert_eq!(breakdown[1]["kind"], "file");
+
+        let largest = v["largest_files"].as_array().unwrap();
+        expect_keys(
+            &largest[0],
+            &[
+                "path",
+                "bytes",
+                "percent_of_scanned",
+                "modified_unix",
+                "note",
+            ],
+        );
+        assert!(largest[0]["modified_unix"].is_u64());
+
+        // Categories add up to the scanned total.
+        let categories = v["categories"].as_array().unwrap();
+        let sum: u64 = categories
+            .iter()
+            .map(|c| c["bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, 5000);
+        for c in categories {
+            expect_keys(
+                c,
+                &["category", "bytes", "percent_of_scanned", "explanation"],
+            );
+        }
+        assert_eq!(categories[0]["category"], "cache");
+
+        assert_round_trip::<SpaceReport>(&v);
+
+        // Without filesystem totals the field is null, never absent
+        // (the tools rule for optional fields).
+        let bare = space::collect_from(root, &SpaceOptions::default(), None);
+        let v = value(&bare);
+        assert!(v["filesystem"].is_null());
+
+        // Enum spellings.
+        assert_eq!(value(&space::EntryKind::Symlink), "symlink");
+        assert_eq!(value(&space::SpaceCategory::DevArtifacts), "dev-artifacts");
+    }
+
+    #[test]
+    fn space_old_json_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f.bin"), vec![1u8; 10]).unwrap();
+        let report = space::collect_from(dir.path(), &SpaceOptions::default(), None);
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: SpaceReport = serde_json::from_value(v).expect("old space JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

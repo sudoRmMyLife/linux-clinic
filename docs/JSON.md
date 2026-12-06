@@ -1,6 +1,6 @@
 # JSON output contract
 
-Four commands print JSON for scripts and CI:
+Five commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -8,8 +8,9 @@ Four commands print JSON for scripts and CI:
 | `clinic vitals --json` | The vitals report |
 | `clinic logs --json` | The log digest |
 | `clinic net --json` | The network report |
+| `clinic space --json` | The space report |
 
-This page is the contract for those four documents. It says what
+This page is the contract for those five documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -66,13 +67,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The four documents use two rules, frozen per document:
+The five documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, and net reports always carry their fields and
+- The vitals, logs, net, and space reports always carry their fields and
   use null for "no value". A vitals report on a machine whose
   memory figures cannot be read has `"memory": null`.
 
@@ -278,6 +279,57 @@ Each `other_states` entry: `state` (TCP state label), `count`,
 `explanation` (prose). Each `interfaces` entry: `name`,
 `received_bytes`, `sent_bytes`: the kernel's raw counters since
 boot, which reset when an interface restarts.
+
+## The space report (`clinic space --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `root` | string | The scanned folder or file, as an absolute path |
+| `verdict` | string | One-line read: `Room to spare`, `Getting full`, `Nearly full`, `Worth a look`, or `Nothing scanned`. Display text; use `notes[].level` and `filesystem.use_percent` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `filesystem` | object or null | Totals for the filesystem holding `root`, from `df`; null when they cannot be read |
+| `scanned_bytes` | integer | Apparent bytes counted under `root`. Hard links count once; links are not followed |
+| `files`, `directories`, `symlinks` | integer | Entries counted by kind. The root folder itself counts as one directory |
+| `unreadable` | integer | Entries that could not be read (permissions) and were left out; above 0, `scanned_bytes` is a floor |
+| `duplicate_hardlinks` | integer | Hard links whose bytes were already counted under another name |
+| `skipped_other_filesystems` | integer | Mounted filesystems inside the scanned area left out to stay on one disk (always 0 with `--cross-filesystems`) |
+| `truncated` | boolean | True when the scan stopped at the entry limit; totals are a floor |
+| `breakdown` | array | Top-level entries of `root`, largest first (ties by path), at most the `--top` count (clamped to 1-100) |
+| `hidden_breakdown_entries` | integer | Breakdown entries beyond the `--top` cap |
+| `largest_files` | array | Largest single files under `root`, largest first (ties by path), at most the `--top` count |
+| `categories` | array | Category sizes, largest first. Only categories holding bytes appear, and they add up to `scanned_bytes` |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+Nested objects:
+
+- `filesystem`: `source` (device or source name), `mount_point`,
+  `total_bytes`, `used_bytes`, `available_bytes` (integers),
+  `use_percent` (number, 0 to 100 as `df` reports it; it can pass
+  100 on filesystems with reserved space in some `df` outputs, so
+  treat it as the `df` figure, not a computed ratio).
+- `breakdown[]`: `name` (entry name), `path` (absolute path),
+  `kind` (`directory`, `file`, `symlink`, or `other`), `bytes`
+  (integer; for a folder, the sum under it), `percent_of_scanned`
+  (number, share of `scanned_bytes`; 0 when nothing was scanned),
+  `files` (integer files counted under the entry; 1 for a file
+  entry, 0 for links), `explanation` (prose).
+- `largest_files[]`: `path`, `bytes`, `percent_of_scanned`,
+  `modified_unix` (integer epoch seconds, or null when the
+  modification time cannot be read), `note` (prose on the file
+  type).
+- `categories[]`: `category` (`cache`, `trash`, `dev-artifacts`,
+  `downloads`, `media`, or `other`), `bytes`,
+  `percent_of_scanned`, `explanation` (prose). Grouping is by
+  folder name and file type, first matching rule wins (trash,
+  then cache, then dev-artifacts, then downloads, then media);
+  grouping details may improve between releases, so key logic on
+  `scanned_bytes` and `breakdown`, not on category borders.
+
+Sizes are apparent sizes (file byte lengths). A sparse file can
+occupy less on disk than its length; `filesystem` carries the
+authoritative disk figures.
 
 ## Files that are not part of this contract
 

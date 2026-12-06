@@ -16,8 +16,9 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_logs, collect_net, collect_vitals, run_checks, CheckContext, Config, Executor,
-    LogOptions, NetOptions, Report, Safety, Snapshot, SnapshotStore, VitalsOptions,
+    collect_logs, collect_net, collect_space, collect_vitals, run_checks, CheckContext, Config,
+    Executor, LogOptions, NetOptions, Report, Safety, Snapshot, SnapshotStore, SpaceOptions,
+    VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -127,6 +128,21 @@ enum Commands {
         /// Also list transitional connection states (TIME_WAIT and friends)
         #[arg(long)]
         all: bool,
+    },
+    /// Show where the disk space went: biggest folders and files,
+    /// grouped and explained. Read-only; changes nothing
+    Space {
+        /// Folder to scan (default: your home folder)
+        path: Option<PathBuf>,
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// How many entries to list in each list
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+        /// Also scan mounted filesystems inside the folder
+        #[arg(long)]
+        cross_filesystems: bool,
     },
     /// Show the effective configuration, or create a starter config file
     Config {
@@ -248,6 +264,12 @@ fn run() -> Result<()> {
             unit,
         }) => cmd_logs(json, since, lines, limit, unit),
         Some(Commands::Net { json, limit, all }) => cmd_net(json, limit, all),
+        Some(Commands::Space {
+            path,
+            json,
+            top,
+            cross_filesystems,
+        }) => cmd_space(path, json, top, cross_filesystems),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -344,6 +366,37 @@ fn cmd_net(json: bool, limit: usize, all: bool) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_net(&report));
+    }
+    Ok(())
+}
+
+fn cmd_space(path: Option<PathBuf>, json: bool, top: usize, cross_filesystems: bool) -> Result<()> {
+    let root = match path {
+        Some(p) => p,
+        None => match clinic_core::sys::home_dir_checked() {
+            Some(home) => home,
+            None => bail!(
+                "no safe home directory found to scan. Name a folder instead: clinic space <folder>."
+            ),
+        },
+    };
+    if std::fs::symlink_metadata(&root).is_err() {
+        bail!(
+            "cannot scan {}: the path does not exist or cannot be read. Check the spelling and try again.",
+            root.display()
+        );
+    }
+    let report = collect_space(
+        &root,
+        &SpaceOptions {
+            top,
+            cross_filesystems,
+        },
+    );
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_space(&report));
     }
     Ok(())
 }

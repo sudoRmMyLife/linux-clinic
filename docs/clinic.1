@@ -32,6 +32,10 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic net
 [\fB\-\-json\fR] [\fB\-\-limit\fR \fIN\fR] [\fB\-\-all\fR]
 .br
+.B clinic space
+[\fIPATH\fR] [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
+[\fB\-\-cross\-filesystems\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -195,6 +199,33 @@ Maximum active connections to list. Default 25.
 .TP
 .B \-\-all
 Also list transitional connection states such as TIME_WAIT.
+.SS space
+Show where the disk space went. Scans one folder tree (the home
+folder by default) without following links, and reports the
+filesystem totals, the biggest top-level places with a plain-language
+explanation for each, the largest single files, and the same bytes
+grouped by kind: caches, trash, build output and dependencies,
+downloads, media, and everything else. Hard links are counted once,
+the way the disk sees them. Sizes are apparent file sizes; a sparse
+file can occupy less on disk, and the filesystem totals are the disk
+truth. The scan stays on one filesystem unless
+.B \-\-cross\-filesystems
+is given, and stops at a fixed entry limit, saying so when it does.
+Read-only: space never deletes anything. For safe fixes with
+previews and undo, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-top \fIN\fR
+How many entries to list in each list. Default 15.
+.TP
+.B \-\-cross\-filesystems
+Also scan mounted filesystems inside the folder. By default they are
+left out and counted, so the scan stays on one disk.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -393,6 +424,14 @@ Turn on bash completion for a tarball install:
 .PP
 .RS
 .B clinic completions bash > ~/.local/share/bash-completion/completions/clinic
+.RE
+.PP
+See where the disk space went:
+.PP
+.RS
+.B clinic space
+.br
+.B clinic space /var \-\-top 25
 .RE
 .SH "EXIT STATUS"
 .TP

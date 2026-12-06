@@ -1,4 +1,5 @@
-//! Text rendering for the `vitals`, `logs`, `net`, and `config` commands.
+//! Text rendering for the `vitals`, `logs`, `net`, `space`, and
+//! `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -9,6 +10,7 @@ use std::path::Path;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
+use clinic_core::space::SpaceReport;
 use clinic_core::sys;
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
 use clinic_core::{Config, ScoreCategory};
@@ -307,6 +309,119 @@ pub fn render_net(report: &NetReport) -> String {
     out
 }
 
+pub fn render_space(report: &SpaceReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic space: where the disk space went, explained.\n");
+    out.push_str(&format!(
+        "Scanned: {} | {}\n\n",
+        report.root, report.generated_at
+    ));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    if let Some(fs) = &report.filesystem {
+        out.push_str(&format!(
+            "Filesystem: {} on {}: {} used of {} ({:.0}%), {} free\n",
+            fs.source,
+            fs.mount_point,
+            sys::human_bytes(fs.used_bytes),
+            sys::human_bytes(fs.total_bytes),
+            fs.use_percent,
+            sys::human_bytes(fs.available_bytes)
+        ));
+    }
+    out.push_str(&format!(
+        "Scanned total: {} in {} file(s), {} folder(s), {} link(s) not followed\n",
+        sys::human_bytes(report.scanned_bytes),
+        report.files,
+        report.directories,
+        report.symlinks
+    ));
+    if report.unreadable > 0 {
+        out.push_str(&format!(
+            "  {} entr{} could not be read, so the total is a floor.\n",
+            report.unreadable,
+            if report.unreadable == 1 { "y" } else { "ies" }
+        ));
+    }
+    if report.truncated {
+        out.push_str("  The scan stopped at the entry limit; totals are a floor.\n");
+    }
+    out.push('\n');
+
+    if !report.breakdown.is_empty() {
+        out.push_str("Biggest places (top level of the scanned folder):\n");
+        for e in &report.breakdown {
+            out.push_str(&format!(
+                "  {:>9} {:>5.1}%  {} ({}, {} file(s))\n",
+                sys::human_bytes(e.bytes),
+                e.percent_of_scanned,
+                e.name,
+                e.kind.label(),
+                e.files
+            ));
+            out.push_str(&format!("      {}\n", e.explanation));
+        }
+        if report.hidden_breakdown_entries > 0 {
+            out.push_str(&format!(
+                "  ... and {} more. Raise --top to see them.\n",
+                report.hidden_breakdown_entries
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.categories.is_empty() {
+        out.push_str("Grouped by kind (every byte in exactly one group):\n");
+        for c in &report.categories {
+            out.push_str(&format!(
+                "  {:>9} {:>5.1}%  {}\n",
+                sys::human_bytes(c.bytes),
+                c.percent_of_scanned,
+                c.category.label()
+            ));
+            out.push_str(&format!("      {}\n", c.explanation));
+        }
+        out.push('\n');
+    }
+
+    if !report.largest_files.is_empty() {
+        out.push_str("Largest single files:\n");
+        for f in &report.largest_files {
+            let when = match f.modified_unix {
+                Some(ts) => format!(", changed {}", sys::format_date(ts)),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  {:>9} {:>5.1}%  {}{}\n",
+                sys::human_bytes(f.bytes),
+                f.percent_of_scanned,
+                truncate(&f.path, 90),
+                when
+            ));
+            out.push_str(&format!("      {}\n", f.note));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Space only reads folder sizes; it changes nothing and never deletes. For safe fixes with previews and undo, run `clinic check`.\n");
+    out.push_str("Sizes are apparent file sizes. A sparse file can occupy less on disk; the filesystem line above is the disk truth.\n");
+    out
+}
+
 pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic configuration\n\n");
@@ -520,6 +635,29 @@ mod tests {
         assert!(text.contains("6379"));
         assert!(text.contains("worth a look"));
         assert!(text.contains("No network traffic was sent"));
+    }
+
+    #[test]
+    fn space_render_shows_breakdown_and_groups() {
+        use clinic_core::space::{collect_from as space_collect_from, SpaceOptions};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".cache/app")).unwrap();
+        std::fs::write(root.join(".cache/app/blob.bin"), vec![1u8; 3000]).unwrap();
+        std::fs::create_dir_all(root.join("Downloads")).unwrap();
+        std::fs::write(root.join("Downloads/movie.mp4"), vec![1u8; 2000]).unwrap();
+
+        let report = space_collect_from(root, &SpaceOptions::default(), None);
+        let text = render_space(&report);
+        assert!(text.contains("where the disk space went"));
+        assert!(text.contains("Biggest places"));
+        assert!(text.contains(".cache"));
+        assert!(text.contains("Grouped by kind"));
+        assert!(text.contains("Caches"));
+        assert!(text.contains("Largest single files"));
+        assert!(text.contains("movie.mp4"));
+        assert!(text.contains("never deletes"));
+        assert!(text.contains("Filesystem totals could not be read"));
     }
 
     #[test]
