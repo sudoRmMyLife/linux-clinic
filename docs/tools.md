@@ -1,11 +1,13 @@
-# Clinic tools: vitals, logs, net, space, boot, and config
+# Clinic tools: vitals, logs, net, space, boot, services, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
-the network, where the disk space went, and how the last boot went. All of them are read-only. None of them makes network calls:
+the network, where the disk space went, how the last boot went, and
+what is running. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
-files, the kernel socket tables, folder sizes, and systemd's boot timing) and explain it in plain language.
+files, the kernel socket tables, folder sizes, and systemd's boot
+timing and service records) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -200,6 +202,48 @@ only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.
 
+## `clinic services`
+
+What is running, and what each service does.
+
+```bash
+clinic services            # the services read
+clinic services --top 30   # longer running list
+clinic services --json
+```
+
+The checkup already judges services: failed units with restart
+fixes, timers that will never fire, slow starters that are safe
+to disable. Services answers the wider question first: what is
+running on this machine right now. It reports:
+
+- **The verdict and the read**: all quiet or worth a look, with
+  the reasons in plain words (a failed service, one service
+  holding a large share of memory, running services the clinic
+  does not recognize).
+- **Running now**: every running service, system and user
+  session, with a plain-language note on what it does (the
+  printing system, audio, containers, the login screen). Where
+  systemd accounting reports them, memory use and CPU time since
+  start ride along, and the list sorts heaviest first.
+- **Set to start at boot, not running now**: enabled services
+  that are stopped. Many start on demand, woken by a socket, a
+  timer, or another service, so stopped does not mean broken;
+  the timers check in `clinic check` flags the scheduled jobs
+  that will never fire.
+- **Failed services**: services in a failed state, including
+  unit files systemd refused to load, pointed at `clinic check`
+  for the last error line and the restart fix.
+
+Memory figures come from systemd's accounting, which is off for
+many services by default. Where systemd reports no number, the
+report says so instead of printing a zero: a missing size is a
+reporting gap, not a problem. One-shot jobs that ran and
+finished cleanly are counted, not listed as stopped. Services
+reads `systemctl` output only (`list-unit-files`, `list-units`,
+and `show`); on systems without systemd it says so and explains
+why.
+
 ## Configuration
 
 ```bash
@@ -270,11 +314,12 @@ Notes on individual settings:
 
 ## Safety notes for the tools
 
-- Vitals, logs, net, space, and boot never change the system. They read files
-  and, for logs, run `journalctl` or `dmesg` in read-only modes with
-  bounded output. Space reads folder sizes and runs `df` for the
-  filesystem totals. Boot reads `systemd-analyze` and `systemctl`
-  timing records.
+- Vitals, logs, net, space, boot, and services never change the
+  system. They read files and, for logs, run `journalctl` or
+  `dmesg` in read-only modes with bounded output. Space reads
+  folder sizes and runs `df` for the filesystem totals. Boot
+  reads `systemd-analyze` and `systemctl` timing records.
+  Services reads `systemctl` service records.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.

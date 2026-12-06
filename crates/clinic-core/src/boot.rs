@@ -317,6 +317,78 @@ const UNIT_NOTES: &[(&str, &str)] = &[
     ("getty@tty1.service", "the text login prompt"),
     ("fstrim.service", "trimming SSD storage"),
     ("e2scrub_reap.service", "filesystem checking housekeeping"),
+    ("systemd-hostnamed.service", "the machine hostname"),
+    ("systemd-localed.service", "language and keyboard settings"),
+    ("systemd-timedated.service", "time and timezone settings"),
+    (
+        "systemd-oomd.service",
+        "the memory pressure watchdog (stops runaway programs before the machine locks up)",
+    ),
+    ("systemd-homed.service", "home directories"),
+    ("systemd-portabled.service", "portable service images"),
+    ("systemd-userdbd.service", "user account records"),
+    (
+        "systemd-machined.service",
+        "tracking virtual machines and containers",
+    ),
+    ("systemd-importd.service", "downloading machine images"),
+    (
+        "systemd-sysusers.service",
+        "creating system users and groups",
+    ),
+    (
+        "systemd-tmpfiles-setup-dev.service",
+        "creating device nodes in /dev",
+    ),
+    (
+        "systemd-machine-id-commit.service",
+        "committing the machine ID",
+    ),
+    ("plymouth-quit.service", "ending the boot splash screen"),
+    ("upower.service", "battery and power information"),
+    ("rtkit-daemon.service", "realtime scheduling for audio"),
+    ("colord.service", "color profiles for screens and printers"),
+    (
+        "power-profiles-daemon.service",
+        "power profiles (balanced, performance, power saver)",
+    ),
+    ("switcheroo-control.service", "dual graphics card switching"),
+    ("pipewire.service", "audio (PipeWire)"),
+    (
+        "wireplumber.service",
+        "audio session management (WirePlumber)",
+    ),
+    ("pulseaudio.service", "audio (PulseAudio)"),
+    (
+        "dbus-broker.service",
+        "the message bus programs use to talk to each other",
+    ),
+    (
+        "xdg-desktop-portal.service",
+        "desktop portals (file dialogs and screen sharing for sandboxed apps)",
+    ),
+    (
+        "xdg-document-portal.service",
+        "document access for sandboxed apps",
+    ),
+    (
+        "xdg-permission-store.service",
+        "app permissions for sandboxed apps",
+    ),
+    (
+        "gnome-keyring-daemon.service",
+        "passwords and secrets storage",
+    ),
+    (
+        "gvfs-daemon.service",
+        "virtual filesystems (trash and network shares in the file manager)",
+    ),
+    ("gvfs-metadata.service", "file manager metadata"),
+    ("at-spi-dbus-bus.service", "accessibility support"),
+    (
+        "evolution-source-registry.service",
+        "calendar and contacts accounts",
+    ),
 ];
 
 /// Plain-language note on what a unit does, when known. Exact
@@ -337,6 +409,12 @@ pub fn unit_note(unit: &str) -> Option<String> {
     }
     if unit.starts_with("systemd-backlight@") {
         return Some("restoring screen brightness".to_string());
+    }
+    if unit.starts_with("getty@") {
+        return Some("the text login prompt on a console".to_string());
+    }
+    if unit.starts_with("user-runtime-dir@") {
+        return Some("a user session runtime folder".to_string());
     }
     if unit.ends_with(".mount") {
         return Some("mounting a filesystem".to_string());

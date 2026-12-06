@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The six `--json` outputs are a promise to scripts and CI, written
+//! The seven `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -25,6 +25,7 @@ mod tests {
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
     use crate::scoring::Mood;
+    use crate::services::{self, ScopeInput, ServicesOptions, ServicesReport};
     use crate::space::{self, SpaceOptions, SpaceReport};
     use crate::sys;
     use crate::vitals::{self, NoteLevel, VitalsOptions, VitalsReport};
@@ -1095,6 +1096,144 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+    // ---- services ---------------------------------------------------------
+
+    #[test]
+    fn services_shape() {
+        let report = services::collect_from(
+            ScopeInput {
+                unit_files: Some("docker.service enabled enabled\ncups.service enabled enabled\nsshd.service enabled enabled\nsystemd-journald.service static -\n"),
+                units: Some("docker.service loaded active running Docker Application Container Engine\ncups.service loaded inactive dead CUPS Scheduler\nsshd.service loaded failed failed OpenSSH server daemon\nsystemd-journald.service loaded active running Journal Service\n"),
+                show: Some("Id=docker.service\nDescription=Docker Application Container Engine\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=812\nMemoryCurrent=1288490188\nCPUUsageNSec=754000000000\n\nId=systemd-journald.service\nDescription=Journal Service\nActiveState=active\nSubState=running\nUnitFileState=static\nMainPID=17\nMemoryCurrent=[not set]\nCPUUsageNSec=417325000\n"),
+            },
+            ScopeInput::default(),
+            Some(16 * 1024 * 1024 * 1024),
+            &ServicesOptions { top: 1 },
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "summary",
+                "running",
+                "hidden_running",
+                "enabled_not_running",
+                "hidden_enabled_not_running",
+                "failed",
+                "hidden_failed",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+        assert_eq!(v["hidden_running"], 1);
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "installed",
+                "running",
+                "running_system",
+                "running_user",
+                "finished",
+                "enabled_at_boot",
+                "enabled_not_running",
+                "failed",
+                "masked",
+                "memory_known",
+                "memory_total_bytes",
+                "total_memory_bytes",
+            ],
+        );
+        assert_eq!(summary["installed"], 4);
+        assert_eq!(summary["running"], 2);
+        assert_eq!(summary["failed"], 1);
+        assert_eq!(summary["memory_known"], 1);
+        assert_eq!(summary["memory_total_bytes"], 1288490188u64);
+        assert_eq!(summary["total_memory_bytes"], 16u64 * 1024 * 1024 * 1024);
+
+        // Running sorts heaviest first; memory is null, never
+        // absent, where accounting is off.
+        let running = v["running"].as_array().unwrap();
+        assert_eq!(running.len(), 1);
+        expect_keys(
+            &running[0],
+            &[
+                "unit",
+                "scope",
+                "state",
+                "description",
+                "note",
+                "starts_at_boot",
+                "main_pid",
+                "memory_bytes",
+                "cpu_seconds",
+            ],
+        );
+        assert_eq!(running[0]["unit"], "docker.service");
+        assert_eq!(running[0]["scope"], "system");
+        assert_eq!(running[0]["state"], "running");
+        assert_eq!(running[0]["note"], "containers");
+        assert_eq!(running[0]["starts_at_boot"], true);
+        assert_eq!(running[0]["main_pid"], 812);
+        assert!((running[0]["cpu_seconds"].as_f64().unwrap() - 754.0).abs() < 0.001);
+
+        let stopped = v["enabled_not_running"].as_array().unwrap();
+        assert_eq!(stopped.len(), 1);
+        assert_eq!(stopped[0]["unit"], "cups.service");
+        assert_eq!(stopped[0]["state"], "stopped");
+        assert!(stopped[0]["memory_bytes"].is_null());
+        assert!(stopped[0]["main_pid"].is_null());
+
+        let failed = v["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["unit"], "sshd.service");
+        assert_eq!(failed[0]["state"], "failed");
+
+        assert_round_trip::<ServicesReport>(&v);
+
+        // Without systemd the totals are null, never absent.
+        let bare = services::collect_from(
+            ScopeInput::default(),
+            ScopeInput::default(),
+            None,
+            &ServicesOptions::default(),
+        );
+        let v = value(&bare);
+        assert_eq!(v["verdict"], "No service data");
+        assert!(v["summary"]["memory_total_bytes"].is_null());
+        assert!(v["summary"]["total_memory_bytes"].is_null());
+
+        // Enum spellings.
+        assert_eq!(value(&services::ServiceScope::System), "system");
+        assert_eq!(value(&services::ServiceScope::User), "user");
+        assert_eq!(value(&services::ServiceState::Running), "running");
+        assert_eq!(value(&services::ServiceState::Stopped), "stopped");
+        assert_eq!(value(&services::ServiceState::Failed), "failed");
+    }
+
+    #[test]
+    fn services_old_json_still_loads() {
+        let report = services::collect_from(
+            ScopeInput::default(),
+            ScopeInput::default(),
+            None,
+            &ServicesOptions::default(),
+        );
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: ServicesReport = serde_json::from_value(v).expect("old services JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

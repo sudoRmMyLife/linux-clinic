@@ -39,6 +39,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic boot
 [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
 .br
+.B clinic services
+[\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -249,6 +252,28 @@ field (currently 1); see docs/JSON.md for the contract.
 .TP
 .B \-\-top \fIN\fR
 How many slowest units to list. Default 10.
+.SS services
+Explain what is running. Lists the services running now (system
+and user session) with a plain-language note on what each one
+does, its memory use and CPU time where systemd accounting
+reports them, the services set to start at boot but not running
+now, and any services in a failed state. Running services the
+clinic does not recognize are named as such; that is normal for
+software installed by hand. Memory figures are missing where
+systemd accounting is off, and the report says so instead of
+printing a zero. Read-only: services reads systemd's service
+records and changes nothing. For failed services with restart
+fixes, and timers that never fire, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-top \fIN\fR
+How many running services to list, heaviest first where memory
+is known. Default 15.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -463,6 +488,14 @@ Explain the last boot:
 .B clinic boot
 .br
 .B clinic boot \-\-top 25
+.RE
+.PP
+See what is running, and what each service does:
+.PP
+.RS
+.B clinic services
+.br
+.B clinic services \-\-json
 .RE
 .SH "EXIT STATUS"
 .TP

@@ -1,5 +1,5 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! and `config` commands.
+//! `services`, and `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -11,6 +11,7 @@ use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
+use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
 use clinic_core::sys;
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
@@ -546,6 +547,124 @@ pub fn render_boot(report: &BootReport) -> String {
     out
 }
 
+fn service_line(entry: &ServiceEntry) -> String {
+    let mut facts: Vec<String> = vec![entry.scope.label().to_string()];
+    if let Some(bytes) = entry.memory_bytes {
+        facts.push(sys::human_bytes(bytes));
+    }
+    if let Some(pid) = entry.main_pid {
+        facts.push(format!("pid {}", pid));
+    }
+    if let Some(cpu) = entry.cpu_seconds {
+        if cpu >= 1.0 {
+            facts.push(format!("cpu {} since start", sys::human_seconds(cpu)));
+        }
+    }
+    if entry.starts_at_boot {
+        facts.push(
+            match entry.scope {
+                clinic_core::services::ServiceScope::System => "starts at boot",
+                clinic_core::services::ServiceScope::User => "starts at login",
+            }
+            .to_string(),
+        );
+    }
+    format!("  {} ({})\n", entry.unit, facts.join(", "))
+}
+
+fn service_explanation(entry: &ServiceEntry) -> Option<String> {
+    // The clinic's plain words first; systemd's own description
+    // when the clinic does not know the unit.
+    entry.note.clone().or_else(|| entry.description.clone())
+}
+
+pub fn render_services(report: &ServicesReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic services: what is running, and what each service does.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let s = &report.summary;
+    out.push_str(&format!(
+        "Installed service files: {}. Running: {} ({} system, {} user session). Finished one-shot jobs: {}. Set to start at boot: {}. Masked: {}.\n\n",
+        s.installed, s.running, s.running_system, s.running_user, s.finished, s.enabled_at_boot,
+        s.masked
+    ));
+
+    if !report.running.is_empty() {
+        let order = if s.memory_known > 0 {
+            "heaviest first where memory is known"
+        } else {
+            "by name; no memory figures reported"
+        };
+        out.push_str(&format!("Running now ({}):\n", order));
+        for entry in &report.running {
+            out.push_str(&service_line(entry));
+            if let Some(text) = service_explanation(entry) {
+                out.push_str(&format!("      {}\n", text));
+            }
+        }
+        if report.hidden_running > 0 {
+            out.push_str(&format!(
+                "  ... and {} more. Raise --top to see them.\n",
+                report.hidden_running
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.enabled_not_running.is_empty() {
+        out.push_str(&format!(
+            "Set to start at boot, not running now ({}; many start on demand):\n",
+            s.enabled_not_running
+        ));
+        for entry in &report.enabled_not_running {
+            out.push_str(&service_line(entry));
+            if let Some(text) = service_explanation(entry) {
+                out.push_str(&format!("      {}\n", text));
+            }
+        }
+        if report.hidden_enabled_not_running > 0 {
+            out.push_str(&format!(
+                "  ... and {} more.\n",
+                report.hidden_enabled_not_running
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.failed.is_empty() {
+        out.push_str(&format!("Failed services ({}):\n", s.failed));
+        for entry in &report.failed {
+            out.push_str(&service_line(entry));
+            if let Some(text) = service_explanation(entry) {
+                out.push_str(&format!("      {}\n", text));
+            }
+        }
+        if report.hidden_failed > 0 {
+            out.push_str(&format!("  ... and {} more.\n", report.hidden_failed));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Services only reads systemd's service records; it changes nothing. For failed services with restart fixes, and timers that never fire, run `clinic check`.\n");
+    out
+}
+
 pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic configuration\n\n");
@@ -804,6 +923,34 @@ mod tests {
         assert!(text.contains("NetworkManager-wait-online.service"));
         assert!(text.contains("the printing system"));
         assert!(text.contains("Critical chain"));
+        assert!(text.contains("changes nothing"));
+    }
+
+    #[test]
+    fn services_render_shows_running_and_failed() {
+        use clinic_core::services::{
+            collect_from as services_collect_from, ScopeInput, ServicesOptions,
+        };
+        let report = services_collect_from(
+            ScopeInput {
+                unit_files: Some("docker.service enabled enabled\ncups.service enabled enabled\nsshd.service enabled enabled\n"),
+                units: Some("docker.service loaded active running Docker Application Container Engine\ncups.service loaded inactive dead CUPS Scheduler\nsshd.service loaded failed failed OpenSSH server daemon\n"),
+                show: Some("Id=docker.service\nDescription=Docker Application Container Engine\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=812\nMemoryCurrent=1288490188\nCPUUsageNSec=754000000000\n"),
+            },
+            ScopeInput::default(),
+            Some(16 * 1024 * 1024 * 1024),
+            &ServicesOptions::default(),
+        );
+        let text = render_services(&report);
+        assert!(text.contains("what is running"));
+        assert!(text.contains("Overall: Worth a look"));
+        assert!(text.contains("Running now (heaviest first"));
+        assert!(text.contains("docker.service (system, 1.2 GB, pid 812"));
+        assert!(text.contains("containers"));
+        assert!(text.contains("Set to start at boot, not running now (1;"));
+        assert!(text.contains("the printing system"));
+        assert!(text.contains("Failed services (1):"));
+        assert!(text.contains("sshd.service"));
         assert!(text.contains("changes nothing"));
     }
 

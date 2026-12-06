@@ -9,12 +9,14 @@
 //! - `check`: the check trait and report runner.
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
-//! - `vitals`, `logdigest`, `net`, `space`, `boot`: read-only system tools
-//!   behind the `clinic vitals`, `clinic logs`, `clinic net`, `clinic
-//!   space`, and `clinic boot` commands. They only read local system
-//!   state (procfs, sysfs, the journal, log files, folder sizes, boot
-//!   timing) and never make network calls. `boot` also carries the
-//!   unit knowledge base the boot-blame check judges with.
+//! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`:
+//!   read-only system tools behind the `clinic vitals`, `clinic logs`,
+//!   `clinic net`, `clinic space`, `clinic boot`, and `clinic
+//!   services` commands. They only read local system state (procfs,
+//!   sysfs, the journal, log files, folder sizes, boot timing,
+//!   service records) and never make network calls. `boot` also
+//!   carries the unit knowledge base the boot-blame check judges
+//!   with and the services tool explains with.
 
 pub mod boot;
 pub mod check;
@@ -28,6 +30,7 @@ mod json_contract;
 pub mod logdigest;
 pub mod net;
 pub mod scoring;
+pub mod services;
 pub mod snapshot;
 pub mod space;
 pub mod sys;
@@ -45,6 +48,7 @@ pub use fix::{FixPlan, FixStep, Safety};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use net::{collect_net, NetOptions, NetReport};
 pub use scoring::{Mood, ScoreReport};
+pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};

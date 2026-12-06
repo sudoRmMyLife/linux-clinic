@@ -1,6 +1,6 @@
 # JSON output contract
 
-Six commands print JSON for scripts and CI:
+Seven commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -10,8 +10,9 @@ Six commands print JSON for scripts and CI:
 | `clinic net --json` | The network report |
 | `clinic space --json` | The space report |
 | `clinic boot --json` | The boot report |
+| `clinic services --json` | The services report |
 
-This page is the contract for those six documents. It says what
+This page is the contract for those seven documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -68,15 +69,16 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The six documents use two rules, frozen per document:
+The seven documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, and boot reports always carry their
-  fields and use null for "no value". A vitals report on a machine whose
-  memory figures cannot be read has `"memory": null`.
+- The vitals, logs, net, space, boot, and services reports always
+  carry their fields and use null for "no value". A vitals report
+  on a machine whose memory figures cannot be read has
+  `"memory": null`.
 
 New fields follow the rule of the document they join.
 
@@ -375,6 +377,55 @@ Times come from systemd's own accounting (`systemd-analyze time`,
 the target was reached, because a unit can finish starting after
 the boot is declared done; that is why `percent_of_userspace` is
 a scale, not a slice.
+
+## The services report (`clinic services --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `All quiet`, `Worth a look`, or `No service data`. Display text; use `summary.failed`, `summary.memory_known`, and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `summary` | object | Counts and totals; see below |
+| `running` | array | Running services, heaviest first where memory is known (services without a memory figure last), ties by unit name then scope. At most the `--top` count (clamped to 1-200) |
+| `hidden_running` | integer | Running services beyond the `--top` cap |
+| `enabled_not_running` | array | Services set to start at boot or login but not running now, by unit name, at most 50 |
+| `hidden_enabled_not_running` | integer | Enabled-but-stopped services beyond the cap |
+| `failed` | array | Services in a failed state, by unit name, at most 20. Unit files systemd refused to load count as failed |
+| `hidden_failed` | integer | Failed services beyond the cap |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+`summary` fields: `installed` (service files known; aliases and
+templates excluded), `running`, `running_system`, `running_user`,
+`finished` (one-shot services that ran and finished cleanly),
+`enabled_at_boot`, `enabled_not_running`, `failed`, `masked`
+(blocked from ever starting), `memory_known` (running services
+systemd reports memory for), `memory_total_bytes` (sum of the
+reported figures; null when no running service reports memory),
+`total_memory_bytes` (total machine memory; null when it cannot
+be read).
+
+Nested objects:
+
+- `running[]`, `enabled_not_running[]`, `failed[]` share one
+  shape: `unit` (unit name), `scope` (`system` or `user`),
+  `state` (`running`, `stopped`, or `failed`; running includes
+  services on their way up), `description` (systemd's own
+  description, cleaned for display, or null), `note` (prose on
+  what the service does, or null for units the clinic does not
+  recognize), `starts_at_boot` (boolean; the service file is
+  enabled), `main_pid` (integer, or null when the service has no
+  main process), `memory_bytes` (integer, or null when systemd
+  accounting is off for this service), `cpu_seconds` (number;
+  CPU time used since the service started, or null).
+
+Memory and CPU figures come from systemd's accounting
+(`MemoryCurrent`, `CPUUsageNSec`). Accounting is off for many
+services by default, so null is common and means "not reported",
+never zero. Enabled-but-stopped is not an error state: many
+services start on demand, woken by a socket, a timer, or another
+service. One-shot services that finished cleanly are counted in
+`summary.finished` and appear in no list.
 
 ## Files that are not part of this contract
 
