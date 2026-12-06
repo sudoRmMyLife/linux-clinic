@@ -6,16 +6,18 @@
 
 Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is: every deducted point names its reason.
 
-![Linux Clinic demo: health score 54, fixes applied one by one, score climbs](docs/demo.gif)
+![Linux Clinic demo: the TUI checkup, fixes previewed and applied one by one, health score climbs from 54 to 65, then one fix is undone](docs/demo.gif)
 
 ```bash
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 clinic
 ```
 
-One command gives you a full checkup: a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
+One command gives you a full checkup: 22 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
 
 Beyond the checkup, the clinic carries a few more tools: `clinic vitals` explains how the machine is doing right now, `clinic logs` digests recent system errors into plain language, and `clinic net` explains what is listening and what is connected. All read-only, all local, no network calls.
+
+The current release is **0.3.0** (2026-12-05) with 20 checks. Main is a little ahead of it: SUSE and Alpine coverage, SMART drive health, time and locale sanity, native .deb and .rpm packages, a man page, and a written JSON contract are merged and ship in the next weekly release. Where this README describes those, it says so.
 
 ## Why a doctor, not just a cleaner?
 
@@ -23,10 +25,10 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 
 | Family | What it examines |
 |---|---|
-| **Disk** | systemd journal size, Docker images/build cache/volumes, dev artifact graveyards (`node_modules`, `target/`, `.venv` in idle projects), `~/.cache` hogs, old kernels, package caches, trash, core dumps, giant forgotten files, filesystem and inode pressure, drive health from SMART data (failing verdicts, bad sectors, SSD wear) |
+| **Disk** | systemd journal size, Docker images/build cache/volumes, dev artifact graveyards (`node_modules`, `target/`, `.venv` in idle projects), `~/.cache` hogs, old kernels, package caches, trash, core dumps, giant forgotten files, filesystem and inode pressure, drive health from SMART data (failing verdicts, bad sectors, SSD wear; new on main, next release) |
 | **Boot** | `systemd-analyze blame` translated into verdicts: "cups.service adds 6.1s to boot, safe to disable if you have no printer" |
 | **Services** | Failed systemd units with their last error line and a plain-language likely fix; timers that will never fire (broken unit files, enabled but not running, missing or masked target services); reboot-required detection after kernel updates |
-| **Hygiene & packages** | SSH key permissions, world-writable files, listening ports inventory (with risky-port warnings), worn laptop batteries, broken timezone and locale settings, an unsynchronized clock with NTP off, orphan packages, pending updates, old snap revisions, unused flatpak runtimes and leftover app data, distro releases past (or near) their support end date |
+| **Hygiene & packages** | SSH key permissions, world-writable files, listening ports inventory (with risky-port warnings), worn laptop batteries, broken timezone and locale settings, an unsynchronized clock with NTP off (new on main, next release), orphan packages, pending updates, old snap revisions, unused flatpak runtimes and leftover app data, distro releases past (or near) their support end date |
 
 ## The health score, explained
 
@@ -52,14 +54,14 @@ Builds from source; needs a Rust toolchain. The crate lives at [crates.io/crates
 
 **GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify the SHA-256, and put `clinic` on your PATH.
 
-**Packages (.deb, .rpm, AUR):** package definitions for Debian/Ubuntu, Fedora/RHEL and Arch live in [packaging/](packaging/README.md). Release builds attach the .deb and .rpm next to the tarballs, and the Arch PKGBUILD builds from the release tarball. To build a package yourself:
+**Packages (.deb, .rpm, AUR):** package definitions for Debian/Ubuntu, Fedora/RHEL and Arch live in [packaging/](packaging/README.md). Starting with the next weekly release, the .deb and .rpm are attached to the GitHub release next to the tarballs; the 0.3.0 release predates them. The Arch PKGBUILD and .SRCINFO are ready under `packaging/aur/`, but the AUR submission itself is still pending, so Arch users build locally with `makepkg -si` for now. To build a package yourself:
 
 ```bash
 cargo deb -p clinic          # Debian/Ubuntu, needs cargo-deb
 cargo generate-rpm -p crates/clinic-cli # Fedora/RHEL, needs cargo-generate-rpm
 ```
 
-Supports the Arch, Debian/Ubuntu, Fedora, SUSE and Alpine families (pacman/apt/dnf/zypper/apk aware), with the full test suite and a live checkup run in CI containers for each family. Static musl binaries for x86_64 and aarch64.
+The 0.3.0 release covers the Arch, Debian/Ubuntu and Fedora families (pacman/apt/dnf aware). Main adds the SUSE and Alpine families (zypper/apk aware, including old-kernel cleanup rules for both), with the full test suite and a live checkup run in CI containers for Debian, Ubuntu, Arch, Fedora, openSUSE and Alpine; that coverage ships in the next release. Static musl binaries for x86_64 and aarch64.
 
 ## Usage
 
@@ -83,9 +85,9 @@ clinic config       # show the effective configuration
 
 The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
 
-All four reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`) for scripts and CI. Each document carries a `schema_version` and follows the contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
+All four reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`) for scripts and CI. On main, each document carries a `schema_version` (all four at version 1) and follows the written contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. In the 0.3.0 release only the checkup report carries `schema_version`; the other three gain it in the next release. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
 
-A manual page ships with the native packages (`man clinic`) and lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. `clinic --help` carries the short version.
+A manual page lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. Starting with the next release it also ships with the native packages and in the release tarballs, so `man clinic` works after a package install. `clinic --help` carries the short version.
 
 In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.
 
