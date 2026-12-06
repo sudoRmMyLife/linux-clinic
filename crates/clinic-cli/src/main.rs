@@ -12,7 +12,8 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::{generate, Shell};
 
 use clinic_core::{
     collect_logs, collect_net, collect_vitals, run_checks, CheckContext, Config, Executor,
@@ -134,6 +135,31 @@ enum Commands {
         #[arg(long)]
         init: bool,
     },
+    /// Print a shell completion script for bash, zsh, or fish
+    Completions {
+        /// Shell to generate the completion script for
+        shell: CompletionShell,
+    },
+}
+
+/// Shells with a completion script. The native packages install
+/// these scripts; `clinic completions <shell>` prints the same
+/// bytes for everyone else.
+#[derive(Clone, Copy, ValueEnum)]
+enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+}
+
+impl From<CompletionShell> for Shell {
+    fn from(shell: CompletionShell) -> Self {
+        match shell {
+            CompletionShell::Bash => Shell::Bash,
+            CompletionShell::Zsh => Shell::Zsh,
+            CompletionShell::Fish => Shell::Fish,
+        }
+    }
 }
 
 fn main() {
@@ -223,6 +249,27 @@ fn run() -> Result<()> {
         }) => cmd_logs(json, since, lines, limit, unit),
         Some(Commands::Net { json, limit, all }) => cmd_net(json, limit, all),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
+        Some(Commands::Completions { shell }) => cmd_completions(shell),
+    }
+}
+
+/// Print the completion script for one shell. The script is
+/// generated from the same command definition the parser uses, so
+/// it cannot drift from the real flags. The copies under
+/// completions/ in the source repository carry the same bytes for
+/// the native packages, and a test fails when they differ.
+fn cmd_completions(shell: CompletionShell) -> Result<()> {
+    emit(&render_completions(shell));
+    Ok(())
+}
+
+fn render_completions(shell: CompletionShell) -> String {
+    let mut cmd = Cli::command();
+    let mut buf = Vec::new();
+    generate(Shell::from(shell), &mut cmd, "clinic", &mut buf);
+    match String::from_utf8(buf) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     }
 }
 
@@ -735,6 +782,118 @@ mod man_page_tests {
         assert!(
             !MAN_PAGE.contains('\u{2014}'),
             "man page contains an em dash"
+        );
+    }
+}
+
+#[cfg(test)]
+mod completions_tests {
+    use clap::{CommandFactory, Parser};
+
+    use super::{render_completions, Cli, CompletionShell};
+
+    const SHELLS: [CompletionShell; 3] = [
+        CompletionShell::Bash,
+        CompletionShell::Zsh,
+        CompletionShell::Fish,
+    ];
+
+    /// A flag counts as covered in either spelling: bash and zsh
+    /// write `--json`, fish writes `-l json`.
+    fn covers_flag(script: &str, long: &str) -> bool {
+        script.contains(&format!("--{long}")) || script.contains(&format!("-l {long}"))
+    }
+
+    #[test]
+    fn completions_cover_every_command_and_flag() {
+        let cmd = Cli::command();
+        for shell in SHELLS {
+            let script = render_completions(shell);
+            assert!(
+                script.contains("clinic"),
+                "completion script names no binary"
+            );
+            for arg in cmd.get_arguments() {
+                if let Some(long) = arg.get_long() {
+                    assert!(
+                        covers_flag(&script, long),
+                        "completion script is missing the global flag --{long}"
+                    );
+                }
+            }
+            for sub in cmd.get_subcommands() {
+                assert!(
+                    script.contains(sub.get_name()),
+                    "completion script is missing the {} command",
+                    sub.get_name()
+                );
+                for arg in sub.get_arguments() {
+                    if let Some(long) = arg.get_long() {
+                        assert!(
+                            covers_flag(&script, long),
+                            "completion script is missing --{long} for {}",
+                            sub.get_name()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn committed_completion_files_are_current() {
+        // The native packages install the copies under completions/.
+        // They must carry the exact bytes the binary generates, so a
+        // command or flag change fails here until the files are
+        // regenerated with `clinic completions <shell>`.
+        let cases = [
+            (
+                CompletionShell::Bash,
+                include_str!("../../../completions/clinic.bash"),
+            ),
+            (
+                CompletionShell::Zsh,
+                include_str!("../../../completions/clinic.zsh"),
+            ),
+            (
+                CompletionShell::Fish,
+                include_str!("../../../completions/clinic.fish"),
+            ),
+        ];
+        for (shell, committed) in cases {
+            assert_eq!(
+                render_completions(shell),
+                committed,
+                "committed completion file is stale; regenerate it with `clinic completions`"
+            );
+        }
+    }
+
+    #[test]
+    fn completions_use_plain_punctuation() {
+        for shell in SHELLS {
+            assert!(
+                !render_completions(shell).contains('\u{2014}'),
+                "completion script contains an em dash"
+            );
+        }
+    }
+
+    #[test]
+    fn completions_shell_argument_parses() {
+        for shell in ["bash", "zsh", "fish"] {
+            assert!(
+                Cli::try_parse_from(["clinic", "completions", shell]).is_ok(),
+                "clinic completions {shell} should parse"
+            );
+        }
+        assert!(
+            Cli::try_parse_from(["clinic", "completions", "tcsh"]).is_err(),
+            "an unsupported shell should be rejected"
+        );
+        assert!(
+            Cli::try_parse_from(["clinic", "completions"]).is_err(),
+            "the shell argument is required"
         );
     }
 }

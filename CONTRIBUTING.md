@@ -31,6 +31,7 @@ cargo run -p clinic -- check    # real checkup of your machine (read-only)
 5. **No network, no telemetry.** The clinic works offline and phones home to nobody.
 6. **Tests with fixtures.** Parsers get unit tests with sample output; filesystem checks get temp-dir fixtures. `cargo test` must stay green and clippy clean.
 7. **JSON is a contract.** The `--json` documents are a promise to scripts; [docs/JSON.md](docs/JSON.md) writes it down. New fields are additive and carry a serde default, the contract tests in `crates/clinic-core/src/json_contract.rs` and the contract page change in the same commit, and breaking changes bump `schema_version`.
+8. **The command line is documented twice, and tests pin both.** A new command or flag updates `docs/clinic.1` in the same commit, and the shell completion scripts under `completions/` are regenerated with `clinic completions <shell>`. The test suite fails until both match the binary.
 
 ## Pull requests
 

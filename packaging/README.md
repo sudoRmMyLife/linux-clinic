@@ -10,7 +10,12 @@ format builds from the same source and the same version.
 | Arch (AUR) | `packaging/aur/PKGBUILD` and `.SRCINFO` | makepkg |
 
 Every package installs the same payload: `/usr/bin/clinic`, the MIT
-license, the README and the changelog under the usual doc paths.
+license, the README and the changelog under the usual doc paths,
+the man page at `/usr/share/man/man1/clinic.1`, and shell
+completions for bash, zsh, and fish in each shell's system
+completion directory. The completion scripts live under
+`completions/` in the repo and are pinned by tests to the output
+of `clinic completions <shell>`, so they always match the binary.
 The binary has no hard runtime dependencies beyond the C library.
 `smartmontools` is an optional dependency: the drive health check
 uses `smartctl` when it is present and skips with a plain reason
@@ -70,9 +75,13 @@ AUR files carry the version by hand, so on each release:
 3. Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`
    and check it matches the PKGBUILD.
 4. Update the version in the `docs/clinic.1` header (a test fails
-   until it matches), and drop the man page existence guard in the
-   PKGBUILD `package()` once the tagged source carries the page.
-   Every format installs the page to `/usr/share/man/man1/clinic.1`.
+   until it matches), and drop the man page and completions
+   existence guards in the PKGBUILD `package()` once the tagged
+   source carries them. Every format installs the page to
+   `/usr/share/man/man1/clinic.1`.
+5. Regenerate the shell completions if the command line changed
+   (the test suite fails until `completions/` matches
+   `clinic completions <shell>` output).
 
 ## Release and CI wiring
 

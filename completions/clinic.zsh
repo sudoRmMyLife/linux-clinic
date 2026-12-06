@@ -1,0 +1,334 @@
+#compdef clinic
+
+autoload -U is-at-least
+
+_clinic() {
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
+
+    if is-at-least 5.2; then
+        _arguments_options=(-s -S -C)
+    else
+        _arguments_options=(-s -C)
+    fi
+
+    local context curcontext="$curcontext" state line
+    _arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'-V[Print version]' \
+'--version[Print version]' \
+":: :_clinic_commands" \
+"*::: :->clinic" \
+&& ret=0
+    case $state in
+    (clinic)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:clinic-command-$line[1]:"
+        case $line[1] in
+            (check)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'(--flex)--json[Print the report as JSON (for scripts and CI)]' \
+'--flex[Print a one-line score summary to share]' \
+'--demo[Use demo data instead of scanning this machine (changes nothing)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(fix)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'()--all-safe[Apply every fix marked safe]' \
+'--yes[Skip confirmation prompts (previews are still printed)]' \
+'--dry-run[Print the exact commands and change nothing]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'::id -- Finding id from `clinic check` output:_default' \
+&& ret=0
+;;
+(undo)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(card)
+_arguments "${_arguments_options[@]}" : \
+'--out=[Output file (default\: clinic-card.svg, or stdout with --term)]:PATH:_files' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--term[Print a compact text card for terminals and chat instead of writing an SVG file (color on a TTY, plain when piped)]' \
+'--demo[Use demo data instead of scanning this machine (changes nothing)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(demo)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(vitals)
+_arguments "${_arguments_options[@]}" : \
+'--top=[How many processes to list in each top list]:TOP:_default' \
+'--sample-ms=[Milliseconds between the two CPU samples]:SAMPLE_MS:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(logs)
+_arguments "${_arguments_options[@]}" : \
+'--since=[Time window for journalctl, for example "24 hours ago" or "yesterday"]:SINCE:_default' \
+'--lines=[Maximum journal entries to scan]:LINES:_default' \
+'--limit=[Maximum error groups to show]:LIMIT:_default' \
+'--unit=[Only this unit (for example sshd.service)]:UNIT:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the digest as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(net)
+_arguments "${_arguments_options[@]}" : \
+'--limit=[Maximum active connections to list]:LIMIT:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'--all[Also list transitional connection states (TIME_WAIT and friends)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(config)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--init[Write a starter config file with every option explained (refuses to overwrite an existing file)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'-h[Print help]' \
+'--help[Print help]' \
+':shell -- Shell to generate the completion script for:(bash zsh fish)' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_clinic__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:clinic-help-command-$line[1]:"
+        case $line[1] in
+            (check)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(fix)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(undo)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(card)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(demo)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(vitals)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(logs)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(net)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(config)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+}
+
+(( $+functions[_clinic_commands] )) ||
+_clinic_commands() {
+    local commands; commands=(
+'check:Run a checkup and print the report (no changes made)' \
+'fix:Apply a fix\: \`clinic fix <id>\` or \`clinic fix --all-safe\`' \
+'undo:Undo the last applied fix' \
+'card:Share your score\: SVG card file, or a text card with --term' \
+'demo:Run the TUI with demo data (nothing on disk changes)' \
+'vitals:Show how the machine is doing right now\: processor, memory, load, temperatures, and top processes, explained in plain language' \
+'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \
+'net:List listening ports and active connections, explained by process with an expected or worth-a-look read. Sends no network traffic' \
+'config:Show the effective configuration, or create a starter config file' \
+'completions:Print a shell completion script for bash, zsh, or fish' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'clinic commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__card_commands] )) ||
+_clinic__subcmd__card_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic card commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__check_commands] )) ||
+_clinic__subcmd__check_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic check commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__completions_commands] )) ||
+_clinic__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic completions commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__config_commands] )) ||
+_clinic__subcmd__config_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic config commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__demo_commands] )) ||
+_clinic__subcmd__demo_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic demo commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__fix_commands] )) ||
+_clinic__subcmd__fix_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic fix commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help_commands] )) ||
+_clinic__subcmd__help_commands() {
+    local commands; commands=(
+'check:Run a checkup and print the report (no changes made)' \
+'fix:Apply a fix\: \`clinic fix <id>\` or \`clinic fix --all-safe\`' \
+'undo:Undo the last applied fix' \
+'card:Share your score\: SVG card file, or a text card with --term' \
+'demo:Run the TUI with demo data (nothing on disk changes)' \
+'vitals:Show how the machine is doing right now\: processor, memory, load, temperatures, and top processes, explained in plain language' \
+'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \
+'net:List listening ports and active connections, explained by process with an expected or worth-a-look read. Sends no network traffic' \
+'config:Show the effective configuration, or create a starter config file' \
+'completions:Print a shell completion script for bash, zsh, or fish' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'clinic help commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__card_commands] )) ||
+_clinic__subcmd__help__subcmd__card_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help card commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__check_commands] )) ||
+_clinic__subcmd__help__subcmd__check_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help check commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__completions_commands] )) ||
+_clinic__subcmd__help__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help completions commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__config_commands] )) ||
+_clinic__subcmd__help__subcmd__config_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help config commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__demo_commands] )) ||
+_clinic__subcmd__help__subcmd__demo_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help demo commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__fix_commands] )) ||
+_clinic__subcmd__help__subcmd__fix_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help fix commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__help_commands] )) ||
+_clinic__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help help commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__logs_commands] )) ||
+_clinic__subcmd__help__subcmd__logs_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help logs commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__net_commands] )) ||
+_clinic__subcmd__help__subcmd__net_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help net commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__undo_commands] )) ||
+_clinic__subcmd__help__subcmd__undo_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help undo commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__vitals_commands] )) ||
+_clinic__subcmd__help__subcmd__vitals_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help vitals commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__logs_commands] )) ||
+_clinic__subcmd__logs_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic logs commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__net_commands] )) ||
+_clinic__subcmd__net_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic net commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__undo_commands] )) ||
+_clinic__subcmd__undo_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic undo commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__vitals_commands] )) ||
+_clinic__subcmd__vitals_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic vitals commands' commands "$@"
+}
+
+if [ "$funcstack[1]" = "_clinic" ]; then
+    _clinic "$@"
+else
+    compdef _clinic clinic
+fi

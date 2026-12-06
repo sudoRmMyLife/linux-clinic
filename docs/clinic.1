@@ -34,6 +34,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .br
 .B clinic config
 [\fB\-\-init\fR]
+.br
+.B clinic completions
+\fIBASH|ZSH|FISH\fR
 .SH DESCRIPTION
 .B Linux Clinic
 examines a Linux system the way a doctor examines a patient. It runs a
@@ -200,6 +203,37 @@ directory, score weights, and thresholds.
 Write a starter config file with every option explained in comments.
 Refuses to overwrite an existing file. Settings found at the legacy
 config location are migrated across, not replaced.
+.SS completions
+Print a shell completion script for
+.BR bash ,
+.BR zsh ,
+or
+.BR fish
+to standard output. The script completes commands, flags, and the
+shell argument itself. It is generated from the same command
+definition the parser uses, so it always matches the binary that
+printed it.
+.PP
+The native packages install the scripts where each shell looks for
+them, so package users need no setup. Everyone else can save the
+script once:
+.PP
+.RS
+.B clinic completions bash > ~/.local/share/bash-completion/completions/clinic
+.br
+.B clinic completions zsh > ~/.zsh/completions/_clinic
+.br
+.B clinic completions fish > ~/.config/fish/completions/clinic.fish
+.RE
+.PP
+For zsh, the directory holding
+.B _clinic
+must be on the
+.B fpath
+before
+.B compinit
+runs. Release tarballs also carry the three scripts under
+.BR completions/ .
 .SS help
 Print help for the clinic or for one command, for example
 .BR "clinic help fix" .
@@ -353,6 +387,12 @@ Share the score in chat:
 .PP
 .RS
 .B clinic card \-\-term
+.RE
+.PP
+Turn on bash completion for a tarball install:
+.PP
+.RS
+.B clinic completions bash > ~/.local/share/bash-completion/completions/clinic
 .RE
 .SH "EXIT STATUS"
 .TP

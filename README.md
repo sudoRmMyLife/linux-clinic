@@ -81,6 +81,7 @@ clinic vitals       # how the machine is doing right now, explained
 clinic logs         # recent system errors, grouped, each with a hint
 clinic net          # listening ports and connections, explained
 clinic config       # show the effective configuration
+clinic completions bash # print a shell completion script (bash, zsh, fish)
 ```
 
 The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; they read local system state and explain it. See [docs/tools.md](docs/tools.md) for the full guide.
@@ -88,6 +89,8 @@ The tools (`vitals`, `logs`, `net`) are read-only and make no network calls; the
 All four reports print JSON with `--json` (`check`, `vitals`, `logs`, `net`) for scripts and CI. On main, each document carries a `schema_version` (all four at version 1) and follows the written contract in [docs/JSON.md](docs/JSON.md): field meanings, missing-versus-null rules, and what counts as a breaking change. In the 0.3.0 release only the checkup report carries `schema_version`; the other three gain it in the next release. A CI score gate is one line: `clinic check --json | jq -e '.score.total >= 80'`.
 
 A manual page lives at [docs/clinic.1](docs/clinic.1) in this repo: every command and flag, the safety model, configuration, files, and examples. Starting with the next release it also ships with the native packages and in the release tarballs, so `man clinic` works after a package install. `clinic --help` carries the short version.
+
+Shell completions for bash, zsh, and fish come with the native packages starting with the next release, installed where each shell looks for them. Any install can generate the same scripts: `clinic completions bash > ~/.local/share/bash-completion/completions/clinic`, `clinic completions zsh > ~/.zsh/completions/_clinic` (with that directory on your `fpath`), or `clinic completions fish > ~/.config/fish/completions/clinic.fish`. The scripts are generated from the binary's own command definition, and the copies under [completions/](completions/) that the packages install are pinned to that output by tests, so they cannot drift from the real flags.
 
 In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.
 
