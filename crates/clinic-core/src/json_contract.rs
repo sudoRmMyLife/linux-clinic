@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The nine `--json` outputs are a promise to scripts and CI, written
+//! The ten `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -22,6 +22,9 @@ mod tests {
     use crate::distro::{DistroFamily, DistroInfo};
     use crate::finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
     use crate::fix::{FixPlan, FixStep, Safety};
+    use crate::hardware::{
+        self, DiskInput, DiskKind, DmiInput, HardwareInput, HardwareReport, PciInput,
+    };
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
     use crate::packages::{self, PackagesInput, PackagesOptions, PackagesReport};
@@ -1616,6 +1619,198 @@ mod tests {
         assert_eq!(value(&PasswordStatus::Locked), "locked");
         assert_eq!(value(&PasswordStatus::Empty), "empty");
         assert_eq!(value(&PasswordStatus::Unknown), "unknown");
+    }
+
+    // ---- hardware ---------------------------------------------------------
+
+    #[test]
+    fn hardware_shape() {
+        let report = hardware::collect_from(HardwareInput {
+            cpuinfo: Some(
+                "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i7-12700K CPU @ 3.60GHz\nphysical id\t: 0\ncore id\t: 0\ncpu cores\t: 2\nflags\t\t: fpu avx2\n\nprocessor\t: 1\nmodel name\t: Intel(R) Core(TM) i7-12700K CPU @ 3.60GHz\nphysical id\t: 0\ncore id\t: 1\ncpu cores\t: 2\nflags\t\t: fpu avx2\n".to_string(),
+            ),
+            meminfo: Some("MemTotal: 33554432 kB\nSwapTotal: 8388608 kB\n".to_string()),
+            mounts: Some("/dev/nvme0n1p2 / ext4 rw 0 0\n".to_string()),
+            osrelease: Some("6.8.0-45-generic".to_string()),
+            architecture: Some("x86_64".to_string()),
+            max_freq_khz: Some(5_000_000),
+            dmi: DmiInput {
+                sys_vendor: Some("LENOVO".to_string()),
+                product_name: Some("ThinkPad X1 Carbon Gen 11".to_string()),
+                board_vendor: Some("LENOVO".to_string()),
+                board_name: Some("21HM".to_string()),
+                bios_version: Some("N32ET76W".to_string()),
+                bios_date: Some("03/15/2024".to_string()),
+                chassis_type: Some("10".to_string()),
+                ..Default::default()
+            },
+            disks: vec![
+                DiskInput {
+                    name: "sda".to_string(),
+                    size_sectors: Some(1_953_525_168),
+                    rotational: Some(true),
+                    removable: false,
+                    model: Some("WDC WD10EZEX".to_string()),
+                    vendor: None,
+                },
+                DiskInput {
+                    name: "nvme0n1".to_string(),
+                    size_sectors: Some(3_906_250_000),
+                    rotational: Some(false),
+                    removable: false,
+                    model: None,
+                    vendor: None,
+                },
+            ],
+            pci_display: vec![PciInput {
+                slot: "0000:01:00.0".to_string(),
+                vendor_id: "0x10de".to_string(),
+                device_id: "0x2206".to_string(),
+                driver: Some("nvidia".to_string()),
+            }],
+            lspci: Some(
+                "01:00.0 \"VGA compatible controller\" \"NVIDIA Corporation\" \"GA104 [GeForce RTX 3070]\"\n".to_string(),
+            ),
+            now_unix: 1_796_601_600,
+            ..Default::default()
+        });
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "system",
+                "cpu",
+                "memory",
+                "kernel",
+                "disks",
+                "hidden_disks",
+                "graphics",
+                "hidden_graphics",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "All quiet");
+        assert_eq!(v["hidden_disks"], 0);
+        assert_eq!(v["hidden_graphics"], 0);
+
+        let system = &v["system"];
+        expect_keys(
+            system,
+            &[
+                "vendor",
+                "product",
+                "board",
+                "chassis",
+                "firmware_version",
+                "firmware_date",
+                "virtual_machine",
+            ],
+        );
+        assert_eq!(system["vendor"], "LENOVO");
+        assert_eq!(system["product"], "ThinkPad X1 Carbon Gen 11");
+        assert_eq!(system["board"], "LENOVO 21HM");
+        assert_eq!(system["chassis"], "Notebook");
+        assert_eq!(system["firmware_version"], "N32ET76W");
+        assert_eq!(system["firmware_date"], "2024-03-15");
+        assert!(system["virtual_machine"].is_null());
+
+        let cpu = &v["cpu"];
+        expect_keys(cpu, &["model", "physical_cores", "threads", "max_mhz"]);
+        assert_eq!(cpu["model"], "Intel Core i7-12700K");
+        assert_eq!(cpu["physical_cores"], 2);
+        assert_eq!(cpu["threads"], 2);
+        assert_eq!(cpu["max_mhz"], 5000);
+
+        let memory = &v["memory"];
+        expect_keys(memory, &["total_bytes", "swap_total_bytes"]);
+        assert_eq!(memory["total_bytes"], 33_554_432u64 * 1024);
+        assert_eq!(memory["swap_total_bytes"], 8_388_608u64 * 1024);
+
+        let kernel = &v["kernel"];
+        expect_keys(kernel, &["version", "architecture"]);
+        assert_eq!(kernel["version"], "6.8.0-45-generic");
+        assert_eq!(kernel["architecture"], "x86_64");
+
+        // The system disk sorts first; kinds are enum
+        // values, and a missing model is null, never absent.
+        let disks = v["disks"].as_array().unwrap();
+        assert_eq!(disks.len(), 2);
+        expect_keys(
+            &disks[0],
+            &[
+                "name",
+                "model",
+                "size_bytes",
+                "kind",
+                "removable",
+                "holds_system",
+            ],
+        );
+        assert_eq!(disks[0]["name"], "nvme0n1");
+        assert!(disks[0]["model"].is_null());
+        assert_eq!(disks[0]["size_bytes"], 3_906_250_000u64 * 512);
+        assert_eq!(disks[0]["kind"], "nvme");
+        assert_eq!(disks[0]["holds_system"], true);
+        assert_eq!(disks[1]["name"], "sda");
+        assert_eq!(disks[1]["kind"], "hdd");
+        assert_eq!(disks[1]["holds_system"], false);
+
+        let graphics = v["graphics"].as_array().unwrap();
+        assert_eq!(graphics.len(), 1);
+        expect_keys(
+            &graphics[0],
+            &["name", "vendor", "vendor_id", "device_id", "driver", "note"],
+        );
+        assert_eq!(graphics[0]["name"], "NVIDIA GeForce RTX 3070");
+        assert_eq!(graphics[0]["vendor"], "NVIDIA");
+        assert_eq!(graphics[0]["vendor_id"], "0x10de");
+        assert_eq!(graphics[0]["device_id"], "0x2206");
+        assert_eq!(graphics[0]["driver"], "nvidia");
+
+        assert_round_trip::<HardwareReport>(&v);
+
+        // Without records the objects are null, never
+        // absent, and the verdict says so.
+        let bare = hardware::collect_from(HardwareInput {
+            now_unix: 1_796_601_600,
+            ..Default::default()
+        });
+        let v = value(&bare);
+        assert_eq!(v["verdict"], "No hardware data");
+        assert!(v["system"].is_null());
+        assert!(v["cpu"].is_null());
+        assert!(v["memory"].is_null());
+        assert!(v["kernel"].is_null());
+        assert_eq!(v["disks"].as_array().unwrap().len(), 0);
+
+        // Enum spellings.
+        assert_eq!(value(&DiskKind::Nvme), "nvme");
+        assert_eq!(value(&DiskKind::Ssd), "ssd");
+        assert_eq!(value(&DiskKind::Hdd), "hdd");
+        assert_eq!(value(&DiskKind::Flash), "flash");
+        assert_eq!(value(&DiskKind::Virtual), "virtual");
+        assert_eq!(value(&DiskKind::Unknown), "unknown");
+    }
+
+    #[test]
+    fn hardware_old_json_still_loads() {
+        let report = hardware::collect_from(HardwareInput {
+            now_unix: 1_796_601_600,
+            ..Default::default()
+        });
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
+        assert_eq!(back.schema_version, 1);
     }
 
     #[test]

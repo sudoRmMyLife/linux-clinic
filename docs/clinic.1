@@ -48,6 +48,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic users
 [\fB\-\-json\fR]
 .br
+.B clinic hardware
+[\fB\-\-json\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -332,6 +335,37 @@ fixable findings, run
 Print the report as JSON. Carries a
 .B schema_version
 field (currently 1); see docs/JSON.md for the contract.
+.SS hardware
+Explain what this machine is made of. Reports the system
+model, board, form factor, and firmware version and date
+from the firmware identity files; the processor model,
+physical cores, threads, and highest reported clock; total
+memory and swap; every storage device with its model, size,
+and kind (NVMe, SSD, spinning hard drive, flash, or virtual
+disk), marking the disk that holds the system; the graphics
+devices with the kernel driver in use and a plain note on
+what that driver means; and the kernel version and
+architecture. The read names the parts that decide how the
+machine feels: a spinning system disk, a tight memory size,
+firmware older than five years, a graphics device running
+on a basic framebuffer driver or with no driver at all, and
+a virtual machine, whose hardware is what the host chose to
+present. Read-only: hardware reads the kernel's own records
+(/proc/cpuinfo, /proc/meminfo, /proc/mounts, the DMI files
+and the block and PCI trees under /sys, and lspci model
+names when lspci is installed) and changes nothing. Memory
+type, speed, and slot layout need administrator access
+(dmidecode), so the report names that gap instead of
+guessing. Serial numbers and UUIDs are never read. For
+drive health warnings and other fixable findings, run
+.BR "clinic check" ;
+for live load, run
+.BR "clinic vitals" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -570,6 +604,14 @@ See who can log in, and who holds the keys:
 .B clinic users
 .br
 .B clinic users \-\-json
+.RE
+.PP
+See what an unfamiliar machine is made of:
+.PP
+.RS
+.B clinic hardware
+.br
+.B clinic hardware \-\-json
 .RE
 .SH "EXIT STATUS"
 .TP

@@ -1,5 +1,6 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! `services`, `packages`, `users`, and `config` commands.
+//! `services`, `packages`, `users`, `hardware`, and `config`
+//! commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -9,6 +10,7 @@ use std::path::Path;
 
 use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
+use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
 use clinic_core::packages::{PackageEntry, PackagesReport};
@@ -880,6 +882,201 @@ pub fn render_users(report: &UsersReport) -> String {
     out
 }
 
+pub fn render_hardware(report: &HardwareReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic hardware: what this machine is made of.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    if report.system.is_some() || report.kernel.is_some() {
+        out.push_str("Machine:\n");
+        if let Some(system) = &report.system {
+            let name = match (&system.vendor, &system.product) {
+                (Some(vendor), Some(product)) => {
+                    let squash = |s: &str| {
+                        s.chars()
+                            .filter(|c| c.is_alphanumeric())
+                            .collect::<String>()
+                            .to_lowercase()
+                    };
+                    if squash(product) == squash(vendor) {
+                        vendor.clone()
+                    } else if product.to_lowercase().starts_with(&vendor.to_lowercase()) {
+                        product.clone()
+                    } else {
+                        format!("{} {}", vendor, product)
+                    }
+                }
+                (Some(vendor), None) => vendor.clone(),
+                (None, Some(product)) => product.clone(),
+                (None, None) => "Unknown system".to_string(),
+            };
+            let chassis = match &system.chassis {
+                Some(chassis) => format!(" ({})", chassis.to_lowercase()),
+                None => String::new(),
+            };
+            out.push_str(&format!("  {}{}\n", name, chassis));
+            if let Some(board) = &system.board {
+                out.push_str(&format!("  Board: {}\n", board));
+            }
+            if let Some(vm) = &system.virtual_machine {
+                out.push_str(&format!("  Virtual machine: {}\n", vm));
+            }
+            match (&system.firmware_version, &system.firmware_date) {
+                (Some(version), Some(date)) => {
+                    out.push_str(&format!("  Firmware: {} ({})\n", version, date))
+                }
+                (Some(version), None) => out.push_str(&format!("  Firmware: {}\n", version)),
+                (None, Some(date)) => out.push_str(&format!("  Firmware: dated {}\n", date)),
+                (None, None) => {}
+            }
+        }
+        if let Some(kernel) = &report.kernel {
+            let arch = match &kernel.architecture {
+                Some(arch) => format!(" ({})", arch),
+                None => String::new(),
+            };
+            out.push_str(&format!("  Kernel: {}{}\n", kernel.version, arch));
+        }
+        out.push('\n');
+    }
+
+    if let Some(cpu) = &report.cpu {
+        let model = cpu.model.as_deref().unwrap_or("Processor");
+        out.push_str(&format!("Processor: {}\n", model));
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(cores) = cpu.physical_cores {
+            parts.push(format!(
+                "{} core{}",
+                cores,
+                if cores == 1 { "" } else { "s" }
+            ));
+        }
+        parts.push(format!(
+            "{} thread{}",
+            cpu.threads,
+            if cpu.threads == 1 { "" } else { "s" }
+        ));
+        if let Some(mhz) = cpu.max_mhz {
+            parts.push(format!("up to {}", clock_words(mhz)));
+        }
+        out.push_str(&format!("  {}\n\n", parts.join(", ")));
+    }
+
+    if let Some(memory) = &report.memory {
+        out.push_str(&format!(
+            "Memory: {}\n",
+            sys::human_bytes(memory.total_bytes)
+        ));
+        if memory.swap_total_bytes > 0 {
+            out.push_str(&format!(
+                "  Swap: {}\n",
+                sys::human_bytes(memory.swap_total_bytes)
+            ));
+        } else {
+            out.push_str("  Swap: none\n");
+        }
+        out.push('\n');
+    }
+
+    if !report.disks.is_empty() {
+        out.push_str("Storage:\n");
+        for disk in &report.disks {
+            let model = match &disk.model {
+                Some(model) => format!(" - {}", model),
+                None => String::new(),
+            };
+            let mut tags: Vec<String> = vec![kind_words(disk.kind).to_string()];
+            if disk.holds_system {
+                tags.push("holds the system".to_string());
+            }
+            if disk.removable {
+                tags.push("removable".to_string());
+            }
+            out.push_str(&format!(
+                "  {}{}, {}, {}\n",
+                disk.name,
+                model,
+                sys::human_bytes(disk.size_bytes),
+                tags.join(", ")
+            ));
+        }
+        if report.hidden_disks > 0 {
+            out.push_str(&format!(
+                "  ... and {} more storage devices.\n",
+                report.hidden_disks
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.graphics.is_empty() {
+        out.push_str("Graphics:\n");
+        for gpu in &report.graphics {
+            let name = match &gpu.name {
+                Some(name) => name.clone(),
+                None => format!("{} graphics", gpu.vendor),
+            };
+            let driver = match &gpu.driver {
+                Some(driver) => format!("driver: {}", driver),
+                None => "no driver in use".to_string(),
+            };
+            out.push_str(&format!("  {} ({})\n", name, driver));
+            if let Some(note) = &gpu.note {
+                out.push_str(&format!("      {}\n", note));
+            }
+        }
+        if report.hidden_graphics > 0 {
+            out.push_str(&format!(
+                "  ... and {} more graphics devices.\n",
+                report.hidden_graphics
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available on this system:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Hardware only reads the kernel's own records (/proc and /sys) and changes nothing. Serial numbers are never read. For drive health warnings, run `clinic check`; for live load, run `clinic vitals`.\n");
+    out
+}
+
+fn kind_words(kind: DiskKind) -> &'static str {
+    match kind {
+        DiskKind::Nvme => "NVMe drive",
+        DiskKind::Ssd => "SSD",
+        DiskKind::Hdd => "spinning hard drive",
+        DiskKind::Flash => "flash storage (SD or eMMC)",
+        DiskKind::Virtual => "virtual disk",
+        DiskKind::Unknown => "disk",
+    }
+}
+
+fn clock_words(mhz: u64) -> String {
+    if mhz >= 1000 {
+        let ghz = mhz as f64 / 1000.0;
+        if (ghz.fract()).abs() < 0.05 {
+            format!("{:.0} GHz", ghz)
+        } else {
+            format!("{:.1} GHz", ghz)
+        }
+    } else {
+        format!("{} MHz", mhz)
+    }
+}
+
 fn user_line(entry: &UserEntry) -> String {
     let mut parts: Vec<String> = Vec::new();
     if entry.uid == 0 {
@@ -1386,6 +1583,76 @@ mod tests {
         assert!(text.contains("home /home/bob (missing)"), "{}", text);
         assert!(text.contains("Failed logins: none recorded."), "{}", text);
         assert!(text.contains("never read into the report"), "{}", text);
+    }
+
+    #[test]
+    fn hardware_render_shows_machine_and_parts() {
+        use clinic_core::hardware::{
+            collect_from as hardware_collect_from, DiskInput, DmiInput, HardwareInput, PciInput,
+        };
+        let report = hardware_collect_from(HardwareInput {
+            cpuinfo: Some(
+                "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i7-12700K CPU @ 3.60GHz\nphysical id\t: 0\ncore id\t: 0\ncpu cores\t: 1\nflags\t\t: fpu avx2\n".to_string(),
+            ),
+            meminfo: Some("MemTotal: 33554432 kB\nSwapTotal: 8388608 kB\n".to_string()),
+            mounts: Some("/dev/nvme0n1p2 / ext4 rw 0 0\n".to_string()),
+            osrelease: Some("6.8.0-45-generic".to_string()),
+            architecture: Some("x86_64".to_string()),
+            max_freq_khz: Some(5_000_000),
+            dmi: DmiInput {
+                sys_vendor: Some("LENOVO".to_string()),
+                product_name: Some("ThinkPad X1 Carbon Gen 11".to_string()),
+                bios_version: Some("N32ET76W".to_string()),
+                bios_date: Some("03/15/2024".to_string()),
+                chassis_type: Some("10".to_string()),
+                ..Default::default()
+            },
+            disks: vec![DiskInput {
+                name: "nvme0n1".to_string(),
+                size_sectors: Some(3_906_250_000),
+                rotational: Some(false),
+                removable: false,
+                model: Some("Samsung SSD 990 PRO".to_string()),
+                vendor: None,
+            }],
+            pci_display: vec![PciInput {
+                slot: "0000:01:00.0".to_string(),
+                vendor_id: "0x10de".to_string(),
+                device_id: "0x2206".to_string(),
+                driver: Some("nvidia".to_string()),
+            }],
+            lspci: Some(
+                "01:00.0 \"VGA compatible controller\" \"NVIDIA Corporation\" \"GA104 [GeForce RTX 3070]\"\n".to_string(),
+            ),
+            now_unix: 1_796_601_600,
+            ..Default::default()
+        });
+        let text = render_hardware(&report);
+        assert!(text.contains("what this machine is made of"), "{}", text);
+        assert!(text.contains("Overall: All quiet"), "{}", text);
+        assert!(
+            text.contains("LENOVO ThinkPad X1 Carbon Gen 11 (notebook)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Firmware: N32ET76W (2024-03-15)"), "{}", text);
+        assert!(
+            text.contains("Kernel: 6.8.0-45-generic (x86_64)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Processor: Intel Core i7-12700K"), "{}", text);
+        assert!(text.contains("1 core, 1 thread, up to 5 GHz"), "{}", text);
+        assert!(text.contains("Memory: 32.0 GB"), "{}", text);
+        assert!(text.contains("Swap: 8.0 GB"), "{}", text);
+        assert!(text.contains("nvme0n1 - Samsung SSD 990 PRO"), "{}", text);
+        assert!(text.contains("NVMe drive, holds the system"), "{}", text);
+        assert!(
+            text.contains("NVIDIA GeForce RTX 3070 (driver: nvidia)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Serial numbers are never read"), "{}", text);
     }
 
     #[test]

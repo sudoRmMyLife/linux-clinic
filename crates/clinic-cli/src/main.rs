@@ -16,9 +16,9 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_logs, collect_net, collect_packages, collect_services, collect_space,
-    collect_users, collect_vitals, run_checks, BootOptions, CheckContext, Config, Executor,
-    LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot,
+    collect_boot, collect_hardware, collect_logs, collect_net, collect_packages, collect_services,
+    collect_space, collect_users, collect_vitals, run_checks, BootOptions, CheckContext, Config,
+    Executor, LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot,
     SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
@@ -182,6 +182,13 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Explain what this machine is made of: system model,
+    /// processor, memory, storage, and graphics. Read-only
+    Hardware {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -312,6 +319,7 @@ fn run() -> Result<()> {
         Some(Commands::Services { json, top }) => cmd_services(json, top),
         Some(Commands::Packages { json, top }) => cmd_packages(json, top),
         Some(Commands::Users { json }) => cmd_users(json),
+        Some(Commands::Hardware { json }) => cmd_hardware(json),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -479,6 +487,16 @@ fn cmd_users(json: bool) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_users(&report));
+    }
+    Ok(())
+}
+
+fn cmd_hardware(json: bool) -> Result<()> {
+    let report = collect_hardware();
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_hardware(&report));
     }
     Ok(())
 }

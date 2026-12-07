@@ -37,6 +37,9 @@ _clinic() {
             clinic,fix)
                 cmd="clinic__subcmd__fix"
                 ;;
+            clinic,hardware)
+                cmd="clinic__subcmd__hardware"
+                ;;
             clinic,help)
                 cmd="clinic__subcmd__help"
                 ;;
@@ -85,6 +88,9 @@ _clinic() {
             clinic__subcmd__help,fix)
                 cmd="clinic__subcmd__help__subcmd__fix"
                 ;;
+            clinic__subcmd__help,hardware)
+                cmd="clinic__subcmd__help__subcmd__hardware"
+                ;;
             clinic__subcmd__help,help)
                 cmd="clinic__subcmd__help__subcmd__help"
                 ;;
@@ -119,7 +125,7 @@ _clinic() {
 
     case "${cmd}" in
         clinic)
-            opts="-h -V --config --help --version check fix undo card demo vitals logs net space boot services packages users config completions help"
+            opts="-h -V --config --help --version check fix undo card demo vitals logs net space boot services packages users hardware config completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -270,8 +276,26 @@ _clinic() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        clinic__subcmd__hardware)
+            opts="-h --json --config --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --config)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         clinic__subcmd__help)
-            opts="check fix undo card demo vitals logs net space boot services packages users config completions help"
+            opts="check fix undo card demo vitals logs net space boot services packages users hardware config completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -369,6 +393,20 @@ _clinic() {
             return 0
             ;;
         clinic__subcmd__help__subcmd__fix)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        clinic__subcmd__help__subcmd__hardware)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )

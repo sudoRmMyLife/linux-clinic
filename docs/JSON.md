@@ -1,6 +1,6 @@
 # JSON output contract
 
-Nine commands print JSON for scripts and CI:
+Ten commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -13,8 +13,9 @@ Nine commands print JSON for scripts and CI:
 | `clinic services --json` | The services report |
 | `clinic packages --json` | The packages report |
 | `clinic users --json` | The users report |
+| `clinic hardware --json` | The hardware report |
 
-This page is the contract for those nine documents. It says what
+This page is the contract for those ten documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -71,13 +72,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The nine documents use two rules, frozen per document:
+The ten documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, packages, and users reports always
+- The vitals, logs, net, space, boot, services, packages, users, and hardware reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -565,6 +566,85 @@ from the passwd field where it carries the status itself.
 Only local accounts are listed; accounts from a directory
 service (LDAP, SSSD) are not in /etc/passwd and are named in
 `unavailable` when the system uses one.
+
+## The hardware report (`clinic hardware --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `All quiet`, `Worth a look`, or `No hardware data`. Display text; use `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `system` | object or null | Firmware identity of the machine; null when no identity field could be read |
+| `cpu` | object or null | Processor facts; null when no processor record could be read |
+| `memory` | object or null | Memory totals; null when they could not be read |
+| `kernel` | object or null | Kernel version and architecture; null when the version could not be read |
+| `disks` | array | Storage devices, system disk first, then by size descending, then name; at most 32 |
+| `hidden_disks` | integer | Storage devices beyond the cap |
+| `graphics` | array | Display controllers, by PCI slot; at most 8 |
+| `hidden_graphics` | integer | Display controllers beyond the cap |
+| `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+
+Nested objects:
+
+- `system`: `vendor` (system maker, or null), `product`
+  (model name, or null), `board` (board maker and model, or
+  null), `chassis` (form factor in words: `Desktop`,
+  `Laptop`, `Notebook`, `Rack mount`, `Tablet`, and the
+  other translated SMBIOS codes; null when the firmware
+  does not say or uses an untranslated code),
+  `firmware_version` (or null), `firmware_date`
+  (`YYYY-MM-DD`, or null when the firmware date cannot be
+  parsed), `virtual_machine` (hypervisor name such as
+  `QEMU/KVM`, or `virtual machine` when only the processor
+  flag gives it away; null on physical hardware). Firmware
+  placeholder strings ("To be filled by O.E.M.", "None",
+  "0", and friends) read as null. Serial numbers and UUIDs
+  are never part of the document.
+- `cpu`: `model` (cleaned of trademark marks and the clock
+  suffix, or null), `physical_cores` (from the topology
+  files when present, else from the processor records; null
+  when neither can prove a count, never more than
+  `threads`), `threads` (logical processors), `max_mhz`
+  (highest reported clock in MHz, or null when the machine
+  exposes no frequency data).
+- `memory`: `total_bytes` (MemTotal; the kernel's "kB" is
+  kibibytes), `swap_total_bytes` (0 when there is no swap).
+  Memory type, speed, and slot layout are not in the
+  document: reading them needs administrator access, and
+  the gap is named in `unavailable`.
+- `kernel`: `version` (kernel release), `architecture`
+  (machine architecture such as `x86_64`, or null).
+- `disks[]`: `name` (kernel device name; the device is
+  `/dev/<name>`), `model` (from the device, or null),
+  `size_bytes` (sector count times 512), `kind` (`nvme`,
+  `ssd`, `hdd`, `flash`, `virtual`, or `unknown`; from the
+  device name and the kernel's rotational flag), `removable`
+  (removable media), `holds_system` (the root filesystem
+  sits on this device; false for every device when the root
+  does not map to one disk, as with overlay, LVM, or RAID).
+  Zero-size devices (empty card readers) are not listed.
+  Loop, ram, device-mapper, RAID, and optical devices are
+  not listed.
+- `graphics[]`: `name` (model name from `lspci`, or null
+  when `lspci` is not installed or does not name the
+  device), `vendor` (chip maker in words, or `Unknown`),
+  `vendor_id` and `device_id` (PCI ids as the kernel writes
+  them, lowercased, for example `0x10de`), `driver`
+  (kernel driver bound to the device, or null when none is
+  in use), `note` (plain-language note on the driver, or
+  null when the driver is not one the clinic explains).
+
+The verdict is `Worth a look` when any note has level
+`look`: a spinning system disk, memory at or below 4 GiB,
+or a graphics device on the basic framebuffer driver
+(`simpledrm`). Watch notes (memory at or below 8 GiB,
+firmware older than five years, two or fewer processor
+threads, a virtual machine, a graphics device with no
+driver) do not change the verdict. `No hardware data`
+means every record was unreadable. Scripts should key on
+`kind`, `holds_system`, the byte counts, and `notes[].level`,
+never on the prose.
 
 ## Files that are not part of this contract
 

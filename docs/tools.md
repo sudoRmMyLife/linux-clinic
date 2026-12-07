@@ -1,13 +1,15 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went,
-what is running, what is installed, and who can log in. All of them are read-only. None of them makes network calls:
+what is running, what is installed, who can log in, and what the
+machine is made of. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
-the package manager's records, and the account files) and explain it in plain language.
+the package manager's records, the account files, and the hardware
+records) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -341,6 +343,57 @@ names that when the system uses one. Users changes nothing;
 the commands it suggests are printed, never run, and the
 fixable findings (SSH key permissions and friends) stay with
 `clinic check`.
+
+## `clinic hardware`
+
+What this machine is made of.
+
+```bash
+clinic hardware         # the hardware read
+clinic hardware --json
+```
+
+Vitals says how the machine is doing right now, space says
+where the bytes went, and the checkup warns when a drive
+starts failing. Hardware answers the question that comes
+first on an unfamiliar machine: what is in here? It reports:
+
+- **The verdict and the read**: all quiet or worth a look,
+  with the reasons in plain words (a spinning system disk,
+  a tight memory size, firmware older than five years, a
+  graphics device on a basic framebuffer driver or with no
+  driver at all, a virtual machine).
+- **Machine**: system maker and model, board, form factor
+  (laptop, desktop, rack mount), firmware version and date,
+  and the kernel version and architecture.
+- **Processor**: model, physical cores, threads, and the
+  highest clock the kernel reports.
+- **Memory**: total memory and swap, from the kernel's own
+  figures.
+- **Storage**: every disk with its model, size, and kind
+  (NVMe, SSD, spinning hard drive, flash, or virtual disk),
+  with the disk that holds the system marked.
+- **Graphics**: each display controller with its model name
+  (from `lspci` when installed), the kernel driver in use,
+  and a plain note on what that driver means (the open
+  nouveau driver against the proprietary NVIDIA one, the
+  standard amdgpu and i915 drivers, virtual displays).
+
+The counting states its edges. Memory type, speed, and slot
+layout live in firmware tables that need administrator
+access, so the report names that gap (`dmidecode -t memory`
+is the route) instead of guessing. The system disk is found
+through the root filesystem; when the root does not map to
+one disk (overlay, LVM, RAID), no disk is marked and the
+report says why. Graphics model names need `lspci`; without
+it the vendor and driver stand in. A virtual machine is
+named from the firmware identity, with the processor's
+hypervisor flag as a fallback, because its hardware is what
+the host chose to present. Serial numbers and UUIDs are
+never read: the firmware files that carry them are not
+opened. Hardware reads /proc and /sys only and changes
+nothing; drive health warnings stay with `clinic check`,
+and live load stays with `clinic vitals`.
 
 ## Configuration
 

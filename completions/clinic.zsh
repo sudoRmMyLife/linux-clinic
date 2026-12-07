@@ -152,6 +152,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(hardware)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -232,6 +240,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(hardware)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -269,6 +281,7 @@ _clinic_commands() {
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
+'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -310,6 +323,11 @@ _clinic__subcmd__fix_commands() {
     local commands; commands=()
     _describe -t commands 'clinic fix commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__hardware_commands] )) ||
+_clinic__subcmd__hardware_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic hardware commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help_commands] )) ||
 _clinic__subcmd__help_commands() {
     local commands; commands=(
@@ -326,6 +344,7 @@ _clinic__subcmd__help_commands() {
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
+'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -366,6 +385,11 @@ _clinic__subcmd__help__subcmd__demo_commands() {
 _clinic__subcmd__help__subcmd__fix_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help fix commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__hardware_commands] )) ||
+_clinic__subcmd__help__subcmd__hardware_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help hardware commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__help__subcmd__help_commands] )) ||
 _clinic__subcmd__help__subcmd__help_commands() {
