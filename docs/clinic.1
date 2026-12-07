@@ -51,6 +51,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic hardware
 [\fB\-\-json\fR]
 .br
+.B clinic history
+[\fB\-\-json\fR | \fB\-\-flex\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -366,6 +369,47 @@ for live load, run
 Print the report as JSON. Carries a
 .B schema_version
 field (currently 1); see docs/JSON.md for the contract.
+.SS history
+Show how this machine's health has moved across recorded
+checkups. Reports the score trend with a block sparkline on a
+fixed 0 to 100 scale, the best, worst, and average scores,
+the findings movement, which score areas gained or lost
+points between the first and latest checkup in the window,
+the home folders that grew or shrank the most, and the
+enabled services and listening ports that appeared or went
+away. The read names the trend in plain words: improving,
+declining, or holding steady. Read-only: history reads the
+checkup snapshots the clinic keeps on this machine and
+changes nothing. Snapshots are recorded by text checkups,
+the interactive interface, and fix runs;
+.BR "clinic check" \-\-json ,
+.BR \-\-flex ,
+and card runs do not record one, so scripts stay fast and
+free of side effects. Only the last 20 checkups are kept, so
+the trend window is the window the report names. Home sizes
+cover the tracked top folders at each checkup; a folder
+tracked at one end only is listed as entering or leaving
+the tracked set, never as growing from zero. Category
+trends need snapshots that recorded the category breakdown;
+older snapshots did not, and the report names that gap. For
+today's full report, run
+.BR "clinic check" ;
+to share the trend, use
+.BR \-\-flex .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-flex
+Print a one-line trend summary to share: first and latest
+scores, the movement, the checkup count, the best score,
+and the sparkline.
+.TP
+.B \-\-top \fIN\fR
+How many home-folder movers to list. Default 8. Movers
+beyond the cap are counted, not hidden silently.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -508,9 +552,10 @@ Undo log: one record per applied fix, consumed by
 .BR "clinic undo" .
 .TP
 .I ~/.local/share/clinic/snapshots.json
-Checkup snapshots used for change tracking between runs (the last 20
-are kept). Machine-facing runs (JSON, flex, card) do not write
-snapshots.
+Checkup snapshots used for change tracking between runs and by
+.BR "clinic history"
+(the last 20 are kept). Machine-facing runs (JSON, flex, card) do
+not write snapshots.
 .SH ENVIRONMENT
 .TP
 .B HOME
@@ -612,6 +657,14 @@ See what an unfamiliar machine is made of:
 .B clinic hardware
 .br
 .B clinic hardware \-\-json
+.RE
+.PP
+See whether the machine is getting healthier, and share the trend:
+.PP
+.RS
+.B clinic history
+.br
+.B clinic history \-\-flex
 .RE
 .SH "EXIT STATUS"
 .TP

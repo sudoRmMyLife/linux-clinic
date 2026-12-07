@@ -16,10 +16,10 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_hardware, collect_logs, collect_net, collect_packages, collect_services,
-    collect_space, collect_users, collect_vitals, run_checks, BootOptions, CheckContext, Config,
-    Executor, LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot,
-    SnapshotStore, SpaceOptions, VitalsOptions,
+    collect_boot, collect_hardware, collect_history, collect_logs, collect_net, collect_packages,
+    collect_services, collect_space, collect_users, collect_vitals, run_checks, BootOptions,
+    CheckContext, Config, Executor, HistoryOptions, LogOptions, NetOptions, PackagesOptions,
+    Report, Safety, ServicesOptions, Snapshot, SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -189,6 +189,20 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Show how this machine's health has moved across
+    /// recorded checkups: score trend, areas that moved,
+    /// and home growth. Read-only
+    History {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long, conflicts_with = "flex")]
+        json: bool,
+        /// Print a one-line trend summary to share
+        #[arg(long)]
+        flex: bool,
+        /// How many home-folder movers to list
+        #[arg(long, default_value_t = 8)]
+        top: usize,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -320,6 +334,7 @@ fn run() -> Result<()> {
         Some(Commands::Packages { json, top }) => cmd_packages(json, top),
         Some(Commands::Users { json }) => cmd_users(json),
         Some(Commands::Hardware { json }) => cmd_hardware(json),
+        Some(Commands::History { json, flex, top }) => cmd_history(json, flex, top),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -497,6 +512,18 @@ fn cmd_hardware(json: bool) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_hardware(&report));
+    }
+    Ok(())
+}
+
+fn cmd_history(json: bool, flex: bool, top: usize) -> Result<()> {
+    let report = collect_history(&HistoryOptions { top });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else if flex {
+        emitln(&card::render_history_flex(&report));
+    } else {
+        emit(&tools::render_history(&report));
     }
     Ok(())
 }

@@ -12,6 +12,7 @@
 //! with one command (the CLI prints it). The terminal block covers text
 //! sharing with zero extra weight.
 
+use clinic_core::history::HistoryReport;
 use clinic_core::scoring::CategoryScore;
 use clinic_core::{sys, Finding, Mood, Report, ScoreCategory};
 
@@ -771,6 +772,31 @@ pub fn render_flex(report: &Report) -> String {
     )
 }
 
+/// One-line trend summary for social posts: the score
+/// movement across recorded checkups, with the sparkline
+/// on its fixed 0 to 100 scale.
+pub fn render_history_flex(report: &HistoryReport) -> String {
+    match (&report.summary, report.checkups.first()) {
+        (Some(summary), Some(first)) => format!(
+            "\u{1f427} Linux Clinic history: {} -> {} ({:+}) over {} checkups since {} | best {} | {} | linux-clinic.vercel.app",
+            summary.first_score,
+            summary.latest_score,
+            summary.score_change,
+            report.checkups_count,
+            sys::format_date(first.taken_at_unix),
+            summary.best_score,
+            report.sparkline
+        ),
+        (None, Some(only)) => format!(
+            "\u{1f427} Linux Clinic history: 1 checkup, {}/100 {} ({}) | linux-clinic.vercel.app",
+            only.score_total,
+            only.mood.label(),
+            sys::format_date(only.taken_at_unix)
+        ),
+        _ => "\u{1f427} Linux Clinic history: no checkups recorded yet. Run clinic check to start the trend. | linux-clinic.vercel.app".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,6 +1050,49 @@ mod tests {
         assert!(flex.contains("100/100"));
         assert!(flex.contains("Top: all clear"));
         assert!(flex.contains("nothing to reclaim"));
+    }
+
+    #[test]
+    fn history_flex_is_one_line_and_honest() {
+        use clinic_core::history::{collect_from, HistoryOptions};
+        use clinic_core::snapshot::Snapshot;
+
+        let snap = |at: u64, score: u8, findings: usize| Snapshot {
+            taken_at_unix: at,
+            score_total: score,
+            findings_count: findings,
+            home_subdir_bytes: vec![],
+            enabled_services: vec![],
+            listening_ports: vec![],
+            categories: vec![],
+        };
+        let report = collect_from(
+            vec![snap(1_795_305_600, 62, 9), snap(1_796_515_200, 91, 2)],
+            1_796_601_600,
+            &HistoryOptions::default(),
+            vec![],
+        );
+        let flex = render_history_flex(&report);
+        assert!(!flex.contains('\n'));
+        assert!(flex.contains("62 -> 91 (+29)"), "{}", flex);
+        assert!(flex.contains("over 2 checkups"), "{}", flex);
+        assert!(flex.contains("best 91"), "{}", flex);
+        assert!(flex.contains("linux-clinic.vercel.app"), "{}", flex);
+        assert!(flex.chars().count() <= 280, "flex too long: {}", flex);
+
+        let single = collect_from(
+            vec![snap(1_796_515_200, 84, 3)],
+            1_796_601_600,
+            &HistoryOptions::default(),
+            vec![],
+        );
+        let flex = render_history_flex(&single);
+        assert!(flex.contains("1 checkup, 84/100 Healthy"), "{}", flex);
+
+        let empty = collect_from(vec![], 1_796_601_600, &HistoryOptions::default(), vec![]);
+        let flex = render_history_flex(&empty);
+        assert!(flex.contains("no checkups recorded yet"), "{}", flex);
+        assert_plain_dashes(&flex);
     }
 
     #[test]

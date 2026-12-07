@@ -10,14 +10,16 @@
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
 //! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
-//!   `packages`, `users`, `hardware`: read-only system tools
-//!   behind the `clinic vitals`, `clinic logs`, `clinic net`,
-//!   `clinic space`, `clinic boot`, `clinic services`, `clinic
-//!   packages`, `clinic users`, and `clinic hardware`
-//!   commands. They only read local system state (procfs,
-//!   sysfs, the journal, log files, folder sizes, boot timing,
-//!   service records, package records, account files, hardware
-//!   records) and never make network calls.
+//!   `packages`, `users`, `hardware`, `history`: read-only
+//!   system tools behind the `clinic vitals`, `clinic logs`,
+//!   `clinic net`, `clinic space`, `clinic boot`, `clinic
+//!   services`, `clinic packages`, `clinic users`, `clinic
+//!   hardware`, and `clinic history` commands. They only read
+//!   local system state (procfs, sysfs, the journal, log
+//!   files, folder sizes, boot timing, service records,
+//!   package records, account files, hardware records, the
+//!   clinic's own checkup snapshots) and never make network
+//!   calls.
 //!   `boot` also carries the unit knowledge base the boot-blame
 //!   check judges with and the services tool explains with.
 //!   `packages` carries the orphan and update parsers the
@@ -31,6 +33,7 @@ pub mod executor;
 pub mod finding;
 pub mod fix;
 pub mod hardware;
+pub mod history;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
@@ -54,6 +57,7 @@ pub use executor::{
 pub use finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
 pub use fix::{FixPlan, FixStep, Safety};
 pub use hardware::{collect_hardware, DiskKind, HardwareReport};
+pub use history::{collect_history, HistoryOptions, HistoryReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use net::{collect_net, NetOptions, NetReport};
 pub use packages::{collect_packages, PackagesOptions, PackagesReport};

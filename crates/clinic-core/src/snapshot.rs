@@ -8,7 +8,22 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::check::Report;
+use crate::finding::ScoreCategory;
 use crate::sys;
+
+/// Snapshots kept per machine. Older checkups fall out of the
+/// window; `clinic history` says so instead of pretending the
+/// record reaches back forever.
+pub const SNAPSHOT_LIMIT: usize = 20;
+
+/// Points deducted in one score category at snapshot time.
+/// Recorded so `clinic history` can name the area that
+/// improved or slipped, not just the total.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotCategory {
+    pub category: ScoreCategory,
+    pub deducted: f32,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -19,6 +34,11 @@ pub struct Snapshot {
     pub home_subdir_bytes: Vec<(String, u64)>,
     pub enabled_services: Vec<String>,
     pub listening_ports: Vec<u16>,
+    /// Per-category deducted points. Snapshots recorded before
+    /// this field existed load with an empty list, and history
+    /// reports the category trend as unavailable for them.
+    #[serde(default)]
+    pub categories: Vec<SnapshotCategory>,
 }
 
 impl Snapshot {
@@ -44,6 +64,19 @@ impl Snapshot {
             home_subdir_bytes: subdirs,
             enabled_services: enabled_services(),
             listening_ports: listening_ports(),
+            categories: report
+                .score
+                .categories
+                .iter()
+                .map(|c| SnapshotCategory {
+                    category: c.category,
+                    deducted: if c.deducted.is_finite() {
+                        c.deducted.max(0.0)
+                    } else {
+                        0.0
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -157,18 +190,41 @@ impl SnapshotStore {
     }
 
     pub fn load(&self) -> Vec<Snapshot> {
+        self.load_detailed().0
+    }
+
+    /// Load snapshots, naming why the record is empty when the
+    /// file exists but cannot be read or parsed. A missing file
+    /// is a fresh start, not a problem, and returns no warning.
+    pub fn load_detailed(&self) -> (Vec<Snapshot>, Option<String>) {
         match std::fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-            Err(_) => Vec::new(),
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(all) => (all, None),
+                Err(_) => (
+                    Vec::new(),
+                    Some(format!(
+                        "the snapshot file at {} could not be parsed, so history starts fresh; the next checkup rewrites it",
+                        self.path.display()
+                    )),
+                ),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+            Err(_) => (
+                Vec::new(),
+                Some(format!(
+                    "the snapshot file at {} could not be read",
+                    self.path.display()
+                )),
+            ),
         }
     }
 
-    /// Append a snapshot, keeping the most recent 20.
+    /// Append a snapshot, keeping the most recent ones.
     pub fn save(&self, snapshot: Snapshot) -> std::io::Result<()> {
         let mut all = self.load();
         all.push(snapshot);
-        if all.len() > 20 {
-            let excess = all.len() - 20;
+        if all.len() > SNAPSHOT_LIMIT {
+            let excess = all.len() - SNAPSHOT_LIMIT;
             all.drain(0..excess);
         }
         if let Some(parent) = self.path.parent() {
@@ -197,6 +253,10 @@ mod tests {
             home_subdir_bytes: dirs,
             enabled_services: vec!["a.service".into()],
             listening_ports: vec![22],
+            categories: vec![SnapshotCategory {
+                category: ScoreCategory::Hygiene,
+                deducted: 2.0,
+            }],
         }
     }
 
@@ -221,5 +281,41 @@ mod tests {
         store.save(snap(60, vec![])).unwrap();
         assert_eq!(store.last().unwrap().score_total, 60);
         assert_eq!(store.load().len(), 2);
+    }
+
+    #[test]
+    fn old_snapshot_json_without_categories_still_loads() {
+        // Snapshots recorded before the categories field
+        // existed must keep loading; history treats their
+        // category trend as unavailable instead of failing.
+        let old = r#"[{
+            "taken_at_unix": 1700000000,
+            "score_total": 70,
+            "findings_count": 4,
+            "home_subdir_bytes": [[".cache", 123]],
+            "enabled_services": ["a.service"],
+            "listening_ports": [22]
+        }]"#;
+        let all: Vec<Snapshot> = serde_json::from_str(old).expect("old snapshot JSON must load");
+        assert_eq!(all.len(), 1);
+        assert!(all[0].categories.is_empty());
+    }
+
+    #[test]
+    fn load_detailed_names_a_corrupt_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("snapshots.json");
+        std::fs::write(&path, "not json").unwrap();
+        let store = SnapshotStore::at(path);
+        let (all, warning) = store.load_detailed();
+        assert!(all.is_empty());
+        assert!(warning
+            .expect("a corrupt file must be named")
+            .contains("could not be parsed"));
+        // A missing file is a fresh start, not a warning.
+        let fresh = SnapshotStore::at(tmp.path().join("absent.json"));
+        let (all, warning) = fresh.load_detailed();
+        assert!(all.is_empty());
+        assert!(warning.is_none());
     }
 }

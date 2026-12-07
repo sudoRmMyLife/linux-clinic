@@ -160,6 +160,16 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(history)
+_arguments "${_arguments_options[@]}" : \
+'--top=[How many home-folder movers to list]:TOP:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'(--flex)--json[Print the report as JSON (for scripts and CI)]' \
+'--flex[Print a one-line trend summary to share]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -244,6 +254,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(history)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -282,6 +296,7 @@ _clinic_commands() {
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
+'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -345,6 +360,7 @@ _clinic__subcmd__help_commands() {
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
+'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -396,6 +412,11 @@ _clinic__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help help commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__help__subcmd__history_commands] )) ||
+_clinic__subcmd__help__subcmd__history_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help history commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help__subcmd__logs_commands] )) ||
 _clinic__subcmd__help__subcmd__logs_commands() {
     local commands; commands=()
@@ -435,6 +456,11 @@ _clinic__subcmd__help__subcmd__users_commands() {
 _clinic__subcmd__help__subcmd__vitals_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help vitals commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__history_commands] )) ||
+_clinic__subcmd__history_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic history commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__logs_commands] )) ||
 _clinic__subcmd__logs_commands() {

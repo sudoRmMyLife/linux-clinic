@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The ten `--json` outputs are a promise to scripts and CI, written
+//! The eleven `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -25,11 +25,13 @@ mod tests {
     use crate::hardware::{
         self, DiskInput, DiskKind, DmiInput, HardwareInput, HardwareReport, PciInput,
     };
+    use crate::history::{self, HistoryOptions, HistoryReport};
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
     use crate::packages::{self, PackagesInput, PackagesOptions, PackagesReport};
     use crate::scoring::Mood;
     use crate::services::{self, ScopeInput, ServicesOptions, ServicesReport};
+    use crate::snapshot::{Snapshot, SnapshotCategory};
     use crate::space::{self, SpaceOptions, SpaceReport};
     use crate::sys;
     use crate::users::{self, PasswordStatus, UserProbes, UsersInput, UsersReport};
@@ -1810,6 +1812,165 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- history ----------------------------------------------------------
+
+    fn history_snapshot(at: u64, score: u8, findings: usize) -> Snapshot {
+        Snapshot {
+            taken_at_unix: at,
+            score_total: score,
+            findings_count: findings,
+            home_subdir_bytes: vec![(".cache".into(), 200 * 1024 * 1024)],
+            enabled_services: vec!["a.service".into()],
+            listening_ports: vec![22],
+            categories: vec![SnapshotCategory {
+                category: ScoreCategory::Hygiene,
+                deducted: 6.0,
+            }],
+        }
+    }
+
+    #[test]
+    fn history_shape() {
+        let mut latest = history_snapshot(1_796_515_200, 91, 2);
+        latest.home_subdir_bytes = vec![(".cache".into(), 500 * 1024 * 1024)];
+        latest.enabled_services.push("b.service".into());
+        latest.listening_ports.push(8080);
+        latest.categories = vec![SnapshotCategory {
+            category: ScoreCategory::Hygiene,
+            deducted: 1.0,
+        }];
+        let report = history::collect_from(
+            vec![history_snapshot(1_795_305_600, 62, 9), latest],
+            1_796_601_600,
+            &HistoryOptions::default(),
+            vec![],
+        );
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "checkups",
+                "checkups_count",
+                "summary",
+                "sparkline",
+                "categories",
+                "category_trend_available",
+                "home_movers",
+                "hidden_movers",
+                "home_entered",
+                "home_left",
+                "services_added",
+                "services_removed",
+                "ports_added",
+                "ports_removed",
+                "snapshots_kept",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Improving");
+        assert_eq!(v["checkups_count"], 2);
+        assert_eq!(v["snapshots_kept"], 20);
+        assert_eq!(v["category_trend_available"], true);
+        assert_eq!(v["sparkline"].as_str().unwrap().chars().count(), 2);
+
+        let checkups = v["checkups"].as_array().unwrap();
+        expect_keys(
+            &checkups[0],
+            &[
+                "taken_at",
+                "taken_at_unix",
+                "score_total",
+                "mood",
+                "findings_count",
+                "score_delta",
+            ],
+        );
+        // The first delta is null, never absent; later
+        // deltas are signed integers.
+        assert!(checkups[0]["score_delta"].is_null());
+        assert_eq!(checkups[1]["score_delta"], 29);
+        assert_eq!(checkups[0]["mood"], "sluggish");
+        assert_eq!(checkups[1]["mood"], "thriving");
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "first_score",
+                "latest_score",
+                "score_change",
+                "best_score",
+                "best_at_unix",
+                "worst_score",
+                "worst_at_unix",
+                "average_score",
+                "findings_change",
+                "span_seconds",
+                "span_days",
+            ],
+        );
+        assert_eq!(summary["score_change"], 29);
+        assert_eq!(summary["average_score"], 76.5);
+        assert_eq!(summary["findings_change"], -7);
+        assert_eq!(summary["span_days"], 14.0);
+
+        let categories = v["categories"].as_array().unwrap();
+        assert_eq!(categories.len(), 1);
+        expect_keys(
+            &categories[0],
+            &[
+                "category",
+                "first_deducted",
+                "latest_deducted",
+                "deducted_change",
+            ],
+        );
+        assert_eq!(categories[0]["category"], "hygiene");
+        assert_eq!(categories[0]["deducted_change"], -5.0);
+
+        let movers = v["home_movers"].as_array().unwrap();
+        assert_eq!(movers.len(), 1);
+        expect_keys(
+            &movers[0],
+            &["name", "first_bytes", "latest_bytes", "change_bytes"],
+        );
+        assert_eq!(movers[0]["name"], ".cache");
+        assert_eq!(movers[0]["change_bytes"], 300 * 1024 * 1024);
+        assert_eq!(v["hidden_movers"], 0);
+        assert_eq!(v["services_added"], serde_json::json!(["b.service"]));
+        assert_eq!(v["ports_added"], serde_json::json!([8080]));
+
+        assert_round_trip::<HistoryReport>(&v);
+
+        // With no recorded checkups the summary is null,
+        // never absent, and the verdict says so.
+        let bare = history::collect_from(vec![], 1_796_601_600, &HistoryOptions::default(), vec![]);
+        let v = value(&bare);
+        assert_eq!(v["verdict"], "No checkup history yet");
+        assert!(v["summary"].is_null());
+        assert_eq!(v["checkups"].as_array().unwrap().len(), 0);
+        assert_eq!(v["category_trend_available"], false);
+    }
+
+    #[test]
+    fn history_old_json_still_loads() {
+        let report =
+            history::collect_from(vec![], 1_796_601_600, &HistoryOptions::default(), vec![]);
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: HistoryReport = serde_json::from_value(v).expect("old history JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 

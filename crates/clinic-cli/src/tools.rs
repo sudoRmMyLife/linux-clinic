@@ -1,6 +1,6 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! `services`, `packages`, `users`, `hardware`, and `config`
-//! commands.
+//! `services`, `packages`, `users`, `hardware`, `history`, and
+//! `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -11,6 +11,7 @@ use std::path::Path;
 use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::hardware::{DiskKind, HardwareReport};
+use clinic_core::history::HistoryReport;
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
 use clinic_core::packages::{PackageEntry, PackagesReport};
@@ -1053,6 +1054,167 @@ pub fn render_hardware(report: &HardwareReport) -> String {
     out
 }
 
+pub fn render_history(report: &HistoryReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic history: how this machine's health has moved.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    if let Some(summary) = &report.summary {
+        out.push_str(&format!(
+            "Score trend: {}  {} -> {} ({:+}) over {} checkups, average {:.1}, best {}, worst {}\n",
+            report.sparkline,
+            summary.first_score,
+            summary.latest_score,
+            summary.score_change,
+            report.checkups_count,
+            summary.average_score,
+            summary.best_score,
+            summary.worst_score
+        ));
+        out.push_str("  The blocks use a fixed 0 to 100 scale, oldest first.\n\n");
+    }
+
+    if !report.checkups.is_empty() {
+        out.push_str("Recorded checkups (oldest first):\n");
+        for point in &report.checkups {
+            let delta = match point.score_delta {
+                Some(d) => format!(" ({:+})", d),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  {}  {}/100 {}{}, {} finding{}\n",
+                sys::format_date(point.taken_at_unix),
+                point.score_total,
+                point.mood.label(),
+                delta,
+                point.findings_count,
+                if point.findings_count == 1 { "" } else { "s" }
+            ));
+        }
+        out.push('\n');
+    }
+
+    if report.category_trend_available {
+        out.push_str("Score areas, first checkup in this window to latest (points deducted):\n");
+        for trend in &report.categories {
+            out.push_str(&format!(
+                "  {}: {} -> {} ({})\n",
+                trend.category.label(),
+                fmt_points(trend.first_deducted),
+                fmt_points(trend.latest_deducted),
+                if trend.deducted_change < 0.0 {
+                    format!("{} fewer", fmt_points(-trend.deducted_change))
+                } else if trend.deducted_change > 0.0 {
+                    format!("{} more", fmt_points(trend.deducted_change))
+                } else {
+                    "unchanged".to_string()
+                }
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.home_movers.is_empty()
+        || !report.home_entered.is_empty()
+        || !report.home_left.is_empty()
+    {
+        out.push_str("Home folders, first checkup in this window to latest:\n");
+        for mover in &report.home_movers {
+            let verb = if mover.change_bytes > 0 {
+                format!("grew by {}", sys::human_bytes(mover.change_bytes as u64))
+            } else {
+                format!(
+                    "shrank by {}",
+                    sys::human_bytes(mover.change_bytes.unsigned_abs())
+                )
+            };
+            out.push_str(&format!(
+                "  ~{} {} ({} -> {})\n",
+                mover.name,
+                verb,
+                sys::human_bytes(mover.first_bytes),
+                sys::human_bytes(mover.latest_bytes)
+            ));
+        }
+        if report.hidden_movers > 0 {
+            out.push_str(&format!(
+                "  ... and {} more folder{} moved at least 100 MB.\n",
+                report.hidden_movers,
+                if report.hidden_movers == 1 { "" } else { "s" }
+            ));
+        }
+        for edge in &report.home_entered {
+            out.push_str(&format!(
+                "  ~{} entered the tracked set ({})\n",
+                edge.name,
+                sys::human_bytes(edge.bytes)
+            ));
+        }
+        for edge in &report.home_left {
+            out.push_str(&format!(
+                "  ~{} left the tracked set (was {})\n",
+                edge.name,
+                sys::human_bytes(edge.bytes)
+            ));
+        }
+        out.push_str(
+            "  Sizes cover the tracked top folders at each checkup; a folder tracked at one end only is listed as entering or leaving, never as growing from zero.\n",
+        );
+        out.push('\n');
+    }
+
+    if !report.services_added.is_empty() || !report.services_removed.is_empty() {
+        out.push_str("Enabled services, first checkup in this window to latest:\n");
+        for svc in &report.services_added {
+            out.push_str(&format!("  + {}\n", svc));
+        }
+        for svc in &report.services_removed {
+            out.push_str(&format!("  - {}\n", svc));
+        }
+        out.push('\n');
+    }
+
+    if !report.ports_added.is_empty() || !report.ports_removed.is_empty() {
+        out.push_str("Listening ports, first checkup in this window to latest:\n");
+        for port in &report.ports_added {
+            out.push_str(&format!("  + {}\n", port));
+        }
+        for port in &report.ports_removed {
+            out.push_str(&format!("  - {}\n", port));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str(&format!(
+        "History reads the checkup snapshots the clinic keeps on this machine (the last {} checkups) and changes nothing. Text checkups, the interactive interface, and fix runs record a snapshot; `--json`, `--flex`, and card runs do not. Share the trend with `clinic history --flex`, or run `clinic check` for today's full report.\n",
+        report.snapshots_kept
+    ));
+    out
+}
+
+fn fmt_points(points: f32) -> String {
+    if (points.fract()).abs() < 0.05 {
+        format!("{:.0}", points)
+    } else {
+        format!("{:.1}", points)
+    }
+}
+
 fn kind_words(kind: DiskKind) -> &'static str {
     match kind {
         DiskKind::Nvme => "NVMe drive",
@@ -1653,6 +1815,48 @@ mod tests {
             text
         );
         assert!(text.contains("Serial numbers are never read"), "{}", text);
+    }
+
+    #[test]
+    fn history_render_shows_trend_and_edges() {
+        use clinic_core::history::{collect_from as history_collect_from, HistoryOptions};
+        use clinic_core::snapshot::Snapshot;
+
+        let snap = |at: u64, score: u8, findings: usize| Snapshot {
+            taken_at_unix: at,
+            score_total: score,
+            findings_count: findings,
+            home_subdir_bytes: vec![],
+            enabled_services: vec![],
+            listening_ports: vec![],
+            categories: vec![],
+        };
+        let report = history_collect_from(
+            vec![snap(1_795_305_600, 62, 9), snap(1_796_515_200, 91, 2)],
+            1_796_601_600,
+            &HistoryOptions::default(),
+            vec![],
+        );
+        let text = render_history(&report);
+        assert!(
+            text.contains("how this machine's health has moved"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Overall: Improving"), "{}", text);
+        assert!(text.contains("Score trend:"), "{}", text);
+        assert!(text.contains("62 -> 91 (+29)"), "{}", text);
+        assert!(text.contains("fixed 0 to 100 scale"), "{}", text);
+        assert!(text.contains("Recorded checkups"), "{}", text);
+        assert!(text.contains("91/100 Thriving (+29)"), "{}", text);
+        assert!(text.contains("Category trends need"), "{}", text);
+        assert!(text.contains("last 20 checkups"), "{}", text);
+        assert!(text.contains("clinic history --flex"), "{}", text);
+
+        let empty = history_collect_from(vec![], 1_796_601_600, &HistoryOptions::default(), vec![]);
+        let text = render_history(&empty);
+        assert!(text.contains("Overall: No checkup history yet"), "{}", text);
+        assert!(text.contains("Run `clinic check`"), "{}", text);
     }
 
     #[test]

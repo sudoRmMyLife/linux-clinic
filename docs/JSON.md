@@ -1,6 +1,6 @@
 # JSON output contract
 
-Ten commands print JSON for scripts and CI:
+Eleven commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -14,8 +14,9 @@ Ten commands print JSON for scripts and CI:
 | `clinic packages --json` | The packages report |
 | `clinic users --json` | The users report |
 | `clinic hardware --json` | The hardware report |
+| `clinic history --json` | The history report |
 
-This page is the contract for those ten documents. It says what
+This page is the contract for those eleven documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -72,13 +73,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The ten documents use two rules, frozen per document:
+The eleven documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, packages, users, and hardware reports always
+- The vitals, logs, net, space, boot, services, packages, users, hardware, and history reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -646,11 +647,80 @@ means every record was unreadable. Scripts should key on
 `kind`, `holds_system`, the byte counts, and `notes[].level`,
 never on the prose.
 
+## The history report (`clinic history --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line read: `Improving`, `Declining`, `Holding steady`, `One checkup recorded`, or `No checkup history yet`. Display text; use `summary.score_change` and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `checkups` | array | Recorded checkups in the window, oldest first |
+| `checkups_count` | integer | Length of `checkups` |
+| `summary` | object or null | The window in numbers; null with fewer than two checkups |
+| `sparkline` | string | One block character per checkup on a fixed 0 to 100 scale, oldest first; empty with no checkups |
+| `categories` | array | Per-category movement, biggest improvement first; empty when the trend is unavailable |
+| `category_trend_available` | boolean | True when both ends of the window recorded the category breakdown |
+| `home_movers` | array | Home folders tracked at both ends that moved at least 100 MB, largest movement first |
+| `hidden_movers` | integer | Movers beyond the `--top` cap |
+| `home_entered` | array | Folders tracked at the latest end only, by size descending |
+| `home_left` | array | Folders tracked at the first end only, by size descending |
+| `services_added`, `services_removed` | arrays of strings | Enabled services present at one end only, by name |
+| `ports_added`, `ports_removed` | arrays of integers | Listening ports present at one end only, ascending |
+| `snapshots_kept` | integer | Snapshots kept per machine (20); older checkups fall out of the window |
+| `unavailable` | array of strings | What could not be read, and why (prose) |
+
+Nested objects:
+
+- `checkups[]`: `taken_at` (RFC 3339 UTC), `taken_at_unix`,
+  `score_total` (0 to 100), `mood` (`thriving`, `healthy`,
+  `sluggish`, or `critical`, as in the checkup report),
+  `findings_count`, `score_delta` (score change against the
+  previous listed checkup; null for the first listed
+  checkup, never absent).
+- `summary`: `first_score`, `latest_score`, `score_change`
+  (latest minus first; positive is healthier), `best_score`
+  and `best_at_unix`, `worst_score` and `worst_at_unix`,
+  `average_score` (mean across the window, one decimal),
+  `findings_change` (latest minus first), `span_seconds`,
+  `span_days` (one decimal). Ties for best and worst keep
+  the earliest checkup.
+- `categories[]`: `category` (`disk-pressure`, `boot`,
+  `failed-services`, `reclaimable-junk`, `hygiene`,
+  `package-freshness`), `first_deducted` and
+  `latest_deducted` (points the category lost at each end,
+  one decimal), `deducted_change` (latest minus first;
+  negative means the category improved). Sorted by
+  `deducted_change` ascending, ties in the category order
+  above. Only categories recorded at both ends appear.
+- `home_movers[]`: `name` (folder name under the home
+  directory), `first_bytes`, `latest_bytes`, `change_bytes`
+  (latest minus first; positive is growth). Only folders
+  tracked at both ends appear, and only movements of at
+  least 100 MB (100 times 1024 times 1024 bytes).
+- `home_entered[]` and `home_left[]`: `name`, `bytes` (size
+  at the end where the folder was tracked). No growth
+  figure is claimed for these folders: snapshots track the
+  top folders at each checkup, so a folder tracked at one
+  end only may simply have crossed the tracked set's edge.
+
+The verdict is `Improving` when `score_change` is 5 or
+more, `Declining` when it is -5 or less, and `Holding
+steady` between. Snapshots are recorded by text checkups,
+the interactive interface, and fix runs; `--json`,
+`--flex`, and card runs do not record one. Only the last
+`snapshots_kept` checkups are retained, so the window is
+the retained window, never the machine's whole life.
+Scripts should key on `summary`, `checkups[].score_total`,
+`categories[].deducted_change`, and the byte counts, never
+on the prose or the sparkline characters.
+
 ## Files that are not part of this contract
 
 The clinic keeps two JSON files of its own:
 `~/.local/share/clinic/snapshots.json` (checkup snapshots for
-change tracking) and `~/.local/share/clinic/undo.jsonl` (the undo
+change tracking and `clinic history`) and
+`~/.local/share/clinic/undo.jsonl` (the undo
 log, one record per line). These are internal storage, not a
 public API: their shape may change between releases. The clinic
 treats them defensively: an unreadable snapshot file starts change

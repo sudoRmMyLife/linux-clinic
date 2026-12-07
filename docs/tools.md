@@ -1,15 +1,15 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went,
-what is running, what is installed, who can log in, and what the
-machine is made of. All of them are read-only. None of them makes network calls:
+what is running, what is installed, who can log in, what the
+machine is made of, and how its health has moved over time. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
-the package manager's records, the account files, and the hardware
-records) and explain it in plain language.
+the package manager's records, the account files, the hardware
+records, and the clinic's own checkup snapshots) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -394,6 +394,65 @@ never read: the firmware files that carry them are not
 opened. Hardware reads /proc and /sys only and changes
 nothing; drive health warnings stay with `clinic check`,
 and live load stays with `clinic vitals`.
+
+## `clinic history`
+
+How this machine's health has moved across recorded
+checkups.
+
+```bash
+clinic history          # the trend read
+clinic history --flex   # one line to share
+clinic history --json
+```
+
+Every checkup already diffs itself against the previous
+one ("score 70 -> 82 since ..."). History shows the longer
+story from the snapshots the checkup records. It reports:
+
+- **The verdict and the read**: improving, declining, or
+  holding steady (a movement of 5 points or more first to
+  latest counts as a trend), with the reasons in plain
+  words: the best or lowest checkup, the score range, the
+  findings movement, and the area that moved most.
+- **The score trend**: one block per checkup on a fixed 0
+  to 100 scale, so a flat run of 90s reads flat and high
+  instead of stretched. The summary carries the first and
+  latest scores, the change, the best, worst, and average,
+  and the span in days.
+- **Recorded checkups**: each one with its date, score,
+  mood, change against the previous checkup, and findings
+  count.
+- **Score areas**: points deducted per category at the
+  first and latest checkup in the window, biggest
+  improvement first, so "which area got better" has a
+  number, not a guess.
+- **Home folders**: the tracked folders that grew or
+  shrank at least 100 MB between the window ends, largest
+  movement first (`--top` caps the list, the rest are
+  counted).
+- **Services and ports**: enabled services and listening
+  ports present at one end of the window only, so a port
+  that started listening last week is visible in the
+  trend, not just in today's checkup.
+
+The counting states its edges. Snapshots are recorded by
+text checkups, the interactive interface, and fix runs;
+`clinic check --json`, `--flex`, and `clinic card` do not
+record one, so scripts stay fast and free of side effects.
+Only the last 20 checkups are kept, so the trend window is
+the retained window and the report names it. Home sizes
+cover the tracked top folders at each checkup; a folder
+tracked at one end only is listed as entering or leaving
+the tracked set, never as growing from or shrinking to
+zero. Category trends need snapshots that recorded the
+category breakdown; snapshots from before that was stored
+leave the trend unavailable, and the report says so
+instead of inventing one. A window spanning less than a
+day is called short. History reads the snapshot file only
+and changes nothing; today's diagnosis and fixes stay
+with `clinic check`, and the shareable one-liner is
+`clinic history --flex`.
 
 ## Configuration
 
