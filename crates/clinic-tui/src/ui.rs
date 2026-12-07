@@ -15,7 +15,7 @@ use unicode_width::UnicodeWidthChar;
 
 use clinic_core::{sys, Finding, Mood, Safety, Severity};
 
-use crate::app::{App, Focus, Mode, Row, StatusKind};
+use crate::app::{App, Focus, Mode, Row, StatusKind, TOOLS};
 
 fn penguin(mood: Mood) -> &'static str {
     match mood {
@@ -212,6 +212,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     match app.mode {
         Mode::Preview => draw_preview(frame, area, app, &pal),
         Mode::Help => draw_help(frame, area, app, &pal),
+        Mode::Tools => draw_tools(frame, area, app, &pal),
         Mode::Normal => {}
     }
 }
@@ -718,13 +719,14 @@ fn hints(app: &App, width: u16) -> String {
             _ => "Enter/y apply · Esc/n cancel · jk scroll".to_string(),
         },
         Mode::Help => "Esc/?/q close · jk scroll".to_string(),
+        Mode::Tools => "Enter run tool · jk move · Esc/t close".to_string(),
         Mode::Normal => match app.focus {
             Focus::List => {
                 if width >= 100 {
-                    "↑↓/jk move · Tab diagnosis · Enter preview · u undo · r rescan · ? help · q quit"
+                    "↑↓/jk move · Tab diagnosis · Enter preview · u undo · r rescan · t tools · ? help · q quit"
                         .to_string()
                 } else if width >= 64 {
-                    "jk move · Tab diagnosis · Enter preview · u undo · r rescan · ? help · q quit"
+                    "jk move · Tab diagnosis · Enter preview · u undo · r rescan · t tools · ? help · q quit"
                         .to_string()
                 } else if width >= 50 {
                     "jk move · Tab read · Enter fix · ? help · q quit".to_string()
@@ -734,7 +736,7 @@ fn hints(app: &App, width: u16) -> String {
             }
             Focus::Detail => {
                 if width >= 64 {
-                    "jk scroll · Tab findings · Enter preview · u undo · r rescan · ? help · q quit"
+                    "jk scroll · Tab findings · Enter preview · u undo · r rescan · t tools · ? help · q quit"
                         .to_string()
                 } else if width >= 50 {
                     "jk scroll · Tab list · Enter fix · ? help · q quit".to_string()
@@ -838,6 +840,110 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
     );
 }
 
+fn draw_tools(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
+    let modal = modal_rect(area, 84, 32);
+    frame.render_widget(Clear, modal);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(pal.border_focus)
+        .title(Span::styled(" Tools ", pal.accent_bold));
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let detail_h = if inner.height >= 12 { 4 } else { 2 };
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(detail_h),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+    let w = inner.width as usize;
+
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            truncate_width(
+                "Read-only tools: each explains one part of the machine and changes nothing.",
+                w,
+            ),
+            pal.dim,
+        )),
+        rows[0],
+    );
+
+    // Keep the selection visible.
+    let list_h = rows[1].height as usize;
+    if list_h > 0 {
+        if app.tools_selected < app.tools_scroll {
+            app.tools_scroll = app.tools_selected;
+        } else if app.tools_selected >= app.tools_scroll + list_h {
+            app.tools_scroll = app.tools_selected + 1 - list_h;
+        }
+        let max_scroll = TOOLS.len().saturating_sub(list_h);
+        app.tools_scroll = app.tools_scroll.min(max_scroll);
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, tool) in TOOLS
+        .iter()
+        .enumerate()
+        .skip(app.tools_scroll)
+        .take(list_h.max(1))
+    {
+        let selected = i == app.tools_selected;
+        let marker = if selected { "> " } else { "  " };
+        let name = format!("{:<10}", tool.name);
+        let blurb_budget = w.saturating_sub(2 + 10);
+        let blurb = truncate_width(tool.blurb, blurb_budget);
+        if selected {
+            lines.push(Line::from(vec![
+                Span::styled(marker, pal.selected),
+                Span::styled(name, pal.selected),
+                Span::styled(blurb, pal.selected),
+            ]));
+        } else {
+            lines.push(Line::from(vec![
+                Span::raw(marker),
+                Span::styled(name, pal.bold),
+                Span::styled(blurb, pal.dim),
+            ]));
+        }
+    }
+    frame.render_widget(Paragraph::new(Text::from(lines)), rows[1]);
+
+    let tool = app.selected_tool();
+    let run_note = if app.is_demo() {
+        "  Demo runs nothing; use the command in a terminal."
+    } else {
+        "  Enter runs it here and returns."
+    };
+    // The command line comes first so it survives on
+    // short terminals, where the detail text wraps past
+    // the pane.
+    let detail_lines: Vec<Line> = vec![
+        Line::from(vec![
+            Span::styled(format!("clinic {}", tool.name), pal.accent_bold),
+            Span::styled(run_note, pal.dim),
+        ]),
+        Line::from(Span::raw(tool.detail.to_string())),
+    ];
+    frame.render_widget(
+        Paragraph::new(Text::from(detail_lines)).wrap(Wrap { trim: true }),
+        rows[2],
+    );
+
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            truncate_width("Enter run · jk move · g/G first/last · Esc/t close", w),
+            pal.accent_bold,
+        )),
+        rows[3],
+    );
+}
+
 fn draw_help(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
     let modal = modal_rect(area, 72, 32);
     frame.render_widget(Clear, modal);
@@ -867,6 +973,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
         ("Esc/n/q", "cancel (in preview)"),
         ("u", "undo the last applied fix"),
         ("r", "rescan"),
+        ("t", "browse and run the read-only tools"),
         ("?", "this help"),
         ("q, Ctrl-C", "quit"),
     ];
@@ -887,6 +994,11 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
             ]));
         }
     }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("Tools", pal.accent_bold)));
+    lines.push(Line::from(
+        "Press t for the read-only tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, and bundle. Each explains one part of the machine and changes nothing; Enter runs it and returns here. The same tools run from the command line as clinic <name>, with --json for scripts.",
+    ));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled("Safety", pal.accent_bold)));
     lines.push(Line::from(

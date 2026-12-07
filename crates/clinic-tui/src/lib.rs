@@ -18,11 +18,14 @@ use ratatui::Terminal;
 use app::{App, Focus, Mode};
 use clinic_core::Safety;
 
-/// Run the TUI until the user quits.
-pub fn run(mut app: App) -> Result<()> {
+/// Run the TUI until the user quits. When the tools
+/// browser asks for a tool, the terminal is handed back
+/// and `tool_runner` runs it by name (`vitals`, `space`,
+/// and so on); the interface resumes when it returns.
+pub fn run(mut app: App, tool_runner: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
     install_panic_hook();
     let mut terminal = setup_terminal()?;
-    let result = event_loop(&mut terminal, &mut app);
+    let result = event_loop(&mut terminal, &mut app, tool_runner);
     restore_terminal(&mut terminal)?;
     result
 }
@@ -51,11 +54,36 @@ fn install_panic_hook() {
     }));
 }
 
-fn event_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) -> Result<()> {
+fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+    tool_runner: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<()> {
     loop {
         terminal.draw(|frame| ui::draw(frame, app))?;
         if app.should_quit {
             return Ok(());
+        }
+        if let Some(tool) = app.take_pending_tool() {
+            // The busy status was just drawn. Tools print a
+            // full report, so hand the terminal back, run
+            // the tool, and wait for Enter before resuming.
+            suspend_terminal(terminal)?;
+            let _ = writeln!(io::stdout(), "Linux Clinic: clinic {}\n", tool.name);
+            let ok = match tool_runner(tool.name) {
+                Ok(()) => true,
+                Err(e) => {
+                    let _ = writeln!(io::stdout(), "clinic: {}", e);
+                    false
+                }
+            };
+            let _ = write!(io::stdout(), "\nPress Enter to return to the interface.");
+            let _ = io::stdout().flush();
+            let mut line = String::new();
+            let _ = io::stdin().read_line(&mut line);
+            resume_terminal(terminal)?;
+            app.tool_finished(tool, ok);
+            continue;
         }
         if app.pending.is_some() {
             // The busy status was just drawn. Real fixes may prompt for a
@@ -104,6 +132,7 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
         Mode::Normal => handle_normal(app, code, modifiers),
         Mode::Preview => handle_preview(app, code),
         Mode::Help => handle_help(app, code),
+        Mode::Tools => handle_tools(app, code),
     }
 }
 
@@ -125,6 +154,7 @@ fn handle_normal(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
         },
         KeyCode::Char('u') => app.request_undo(),
         KeyCode::Char('r') => app.request_rescan(),
+        KeyCode::Char('t') => app.open_tools(),
         KeyCode::Char('?') => app.open_help(),
         KeyCode::Char('j') | KeyCode::Down => match app.focus {
             Focus::List => app.move_down(),
@@ -189,6 +219,20 @@ fn handle_help(app: &mut App, code: KeyCode) {
         KeyCode::PageUp => app.scroll_help(-10),
         KeyCode::Char('g') | KeyCode::Home => app.help_scroll = 0,
         KeyCode::Char('G') | KeyCode::End => app.scroll_help(i32::MAX / 2),
+        _ => {}
+    }
+}
+
+fn handle_tools(app: &mut App, code: KeyCode) {
+    match code {
+        KeyCode::Esc | KeyCode::Char('t') | KeyCode::Char('q') => app.mode = Mode::Normal,
+        KeyCode::Enter => app.request_tool(),
+        KeyCode::Char('j') | KeyCode::Down => app.tools_move_down(),
+        KeyCode::Char('k') | KeyCode::Up => app.tools_move_up(),
+        KeyCode::PageDown => app.tools_page_down(),
+        KeyCode::PageUp => app.tools_page_up(),
+        KeyCode::Char('g') | KeyCode::Home => app.tools_top(),
+        KeyCode::Char('G') | KeyCode::End => app.tools_bottom(),
         _ => {}
     }
 }
@@ -268,6 +312,60 @@ mod tests {
         assert!(
             text.contains("sudo journalctl"),
             "command missing:\n{}",
+            text
+        );
+    }
+
+    #[test]
+    fn t_opens_tools_and_keys_drive_it() {
+        let mut app = App::new_demo();
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(app.mode, Mode::Tools);
+        key(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.selected_tool().name, "logs");
+        key(&mut app, KeyCode::Char('G'));
+        assert_eq!(app.selected_tool().name, "bundle");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.pending_tool, None, "demo queues nothing");
+        assert!(app.status.contains("clinic bundle"));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.mode, Mode::Normal);
+        key(&mut app, KeyCode::Char('t'));
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(app.mode, Mode::Normal, "t toggles the browser closed");
+    }
+
+    #[test]
+    fn renders_tools_modal() {
+        let mut app = App::new_demo();
+        app.open_tools();
+        let text = render(&mut app, 120, 40);
+        assert!(text.contains("Tools"), "modal missing:\n{}", text);
+        assert!(text.contains("vitals"), "first tool missing:\n{}", text);
+        assert!(text.contains("bundle"), "last tool missing:\n{}", text);
+        assert!(
+            text.contains("clinic vitals"),
+            "selected command missing:\n{}",
+            text
+        );
+        assert!(text.contains("Enter run"), "run hint missing:\n{}", text);
+    }
+
+    #[test]
+    fn small_tools_modal_keeps_selection_visible() {
+        let mut app = App::new_demo();
+        app.open_tools();
+        app.tools_bottom();
+        let text = render(&mut app, 40, 12);
+        assert!(text.contains("Tools"), "modal missing:\n{}", text);
+        assert!(
+            text.contains("bundle"),
+            "selection scrolled into view:\n{}",
+            text
+        );
+        assert!(
+            text.contains("clinic bundle"),
+            "selected command visible:\n{}",
             text
         );
     }

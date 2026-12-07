@@ -11,7 +11,84 @@ pub enum Mode {
     Normal,
     Preview,
     Help,
+    Tools,
 }
+
+/// One read-only tool the interface can browse and run. The
+/// name is the subcommand (`clinic <name>`); the catalog is
+/// pinned against the command line by a test in clinic-cli,
+/// so a new tool cannot be missing here.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolEntry {
+    pub name: &'static str,
+    /// Short line for the list.
+    pub blurb: &'static str,
+    /// Fuller plain-language note for the detail pane.
+    pub detail: &'static str,
+}
+
+pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        name: "vitals",
+        blurb: "how the machine is doing right now",
+        detail: "Processor, memory, load, temperatures, and top processes, with a plain-language overall read.",
+    },
+    ToolEntry {
+        name: "logs",
+        blurb: "recent system errors, grouped and explained",
+        detail: "Errors from the journal grouped so repeats count once, each with a hint and a suggested command that is printed, never run.",
+    },
+    ToolEntry {
+        name: "net",
+        blurb: "listening ports and connections, explained",
+        detail: "Listening ports and active connections named by process, each with an expected or worth-a-look read. Sends no traffic and does no name lookups.",
+    },
+    ToolEntry {
+        name: "space",
+        blurb: "where the disk space went",
+        detail: "Scans your home folder and explains the biggest folders and files, grouped by kind. The scan can take a moment on a large home folder.",
+    },
+    ToolEntry {
+        name: "boot",
+        blurb: "how the last boot went and where the time went",
+        detail: "Boot phases with their shares, the slowest units in plain words, and the critical chain the boot actually waited on.",
+    },
+    ToolEntry {
+        name: "services",
+        blurb: "what is running and what each service does",
+        detail: "Running services explained, what starts at boot, and what failed. A missing size means accounting is off, not a problem.",
+    },
+    ToolEntry {
+        name: "packages",
+        blurb: "what is installed, orphans, and updates waiting",
+        detail: "Package count and sizes from the manager's own figures, the biggest packages, orphans, and updates waiting in the local lists.",
+    },
+    ToolEntry {
+        name: "users",
+        blurb: "who can log in and who holds administrator rights",
+        detail: "Accounts, administrator rights, password status, and last logins. Password hashes are never read into the report.",
+    },
+    ToolEntry {
+        name: "hardware",
+        blurb: "what this machine is made of",
+        detail: "System model, processor, memory, storage, and graphics with the driver in use. Serial numbers are never read.",
+    },
+    ToolEntry {
+        name: "history",
+        blurb: "how the health score has moved across checkups",
+        detail: "Score trend across recorded checkups: the areas that moved, home-folder growth, and services and ports that appeared or went away.",
+    },
+    ToolEntry {
+        name: "jobs",
+        blurb: "what runs on a schedule, in plain words",
+        detail: "Systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words, with the quietly broken jobs named.",
+    },
+    ToolEntry {
+        name: "bundle",
+        blurb: "one paste-ready support report",
+        detail: "Score, machine, boot, services, packages, accounts as counts only, jobs, recent errors, and trend in one report. Private details stay out; review it before posting.",
+    },
+];
 
 /// Which pane the keyboard drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +157,14 @@ pub struct App {
     pub detail_scroll: u16,
     pub preview_scroll: u16,
     pub help_scroll: u16,
+    /// Selected row in the tools browser (index into TOOLS).
+    pub tools_selected: usize,
+    /// First visible row in the tools browser, kept by the renderer.
+    pub tools_scroll: usize,
+    /// Tool the event loop should run on the handed-back
+    /// terminal (index into TOOLS). The runner itself lives
+    /// in clinic-cli; the interface only asks.
+    pub pending_tool: Option<usize>,
 }
 
 impl App {
@@ -106,6 +191,9 @@ impl App {
             detail_scroll: 0,
             preview_scroll: 0,
             help_scroll: 0,
+            tools_selected: 0,
+            tools_scroll: 0,
+            pending_tool: None,
         };
         app.rebuild_rows();
         app
@@ -147,6 +235,9 @@ impl App {
             detail_scroll: 0,
             preview_scroll: 0,
             help_scroll: 0,
+            tools_selected: 0,
+            tools_scroll: 0,
+            pending_tool: None,
         };
         app.rebuild_rows();
         app
@@ -341,6 +432,86 @@ impl App {
     pub fn open_help(&mut self) {
         self.mode = Mode::Help;
         self.help_scroll = 0;
+    }
+
+    pub fn open_tools(&mut self) {
+        self.mode = Mode::Tools;
+    }
+
+    pub fn selected_tool(&self) -> &'static ToolEntry {
+        &TOOLS[self.tools_selected.min(TOOLS.len() - 1)]
+    }
+
+    pub fn tools_move_down(&mut self) {
+        self.tools_selected = (self.tools_selected + 1).min(TOOLS.len() - 1);
+    }
+
+    pub fn tools_move_up(&mut self) {
+        self.tools_selected = self.tools_selected.saturating_sub(1);
+    }
+
+    pub fn tools_page_down(&mut self) {
+        self.tools_selected = (self.tools_selected + 5).min(TOOLS.len() - 1);
+    }
+
+    pub fn tools_page_up(&mut self) {
+        self.tools_selected = self.tools_selected.saturating_sub(5);
+    }
+
+    pub fn tools_top(&mut self) {
+        self.tools_selected = 0;
+    }
+
+    pub fn tools_bottom(&mut self) {
+        self.tools_selected = TOOLS.len() - 1;
+    }
+
+    /// Enter in the tools browser: queue the selected tool
+    /// for the event loop, which hands the terminal back,
+    /// runs it, and returns here. The demo runs nothing and
+    /// says where the real command lives instead.
+    pub fn request_tool(&mut self) {
+        let tool = self.selected_tool();
+        if self.is_demo() {
+            self.set_status(
+                StatusKind::Info,
+                format!(
+                    "Demo mode runs no tools. In a terminal: clinic {}",
+                    tool.name
+                ),
+            );
+            return;
+        }
+        self.pending_tool = Some(self.tools_selected);
+        self.set_status(StatusKind::Info, format!("Running clinic {}...", tool.name));
+    }
+
+    /// Take the queued tool, if any. The event loop calls
+    /// this after drawing, like execute_pending.
+    pub fn take_pending_tool(&mut self) -> Option<&'static ToolEntry> {
+        self.pending_tool.take().map(|i| &TOOLS[i])
+    }
+
+    /// Record a finished tool run. The browser stays open
+    /// so another tool can run right away.
+    pub fn tool_finished(&mut self, tool: &ToolEntry, ok: bool) {
+        if ok {
+            self.set_status(
+                StatusKind::Success,
+                format!(
+                    "Ran clinic {}. Press t for tools, Esc to go back.",
+                    tool.name
+                ),
+            );
+        } else {
+            self.set_status(
+                StatusKind::Error,
+                format!(
+                    "clinic {} did not finish cleanly; its output said why.",
+                    tool.name
+                ),
+            );
+        }
     }
 
     /// Queue the fix shown in the preview. Runs on the next loop pass,
@@ -654,6 +825,64 @@ mod tests {
         app.rescan();
         assert_eq!(app.report.score.total, before);
         assert!(app.status.contains("Demo rescanned"));
+    }
+
+    #[test]
+    fn tools_browser_moves_and_clamps() {
+        let mut app = App::new_demo();
+        app.open_tools();
+        assert_eq!(app.mode, Mode::Tools);
+        assert_eq!(app.selected_tool().name, "vitals");
+        app.tools_move_down();
+        assert_eq!(app.selected_tool().name, "logs");
+        app.tools_move_up();
+        app.tools_move_up();
+        assert_eq!(app.selected_tool().name, "vitals", "clamped at the top");
+        app.tools_bottom();
+        assert_eq!(app.selected_tool().name, "bundle");
+        app.tools_move_down();
+        assert_eq!(app.selected_tool().name, "bundle", "clamped at the bottom");
+        app.tools_top();
+        app.tools_page_down();
+        assert_eq!(app.tools_selected, 5);
+        app.tools_page_up();
+        assert_eq!(app.tools_selected, 0);
+    }
+
+    #[test]
+    fn demo_tool_request_runs_nothing() {
+        let mut app = App::new_demo();
+        app.open_tools();
+        app.tools_bottom();
+        app.request_tool();
+        assert_eq!(app.pending_tool, None);
+        assert!(
+            app.status.contains("clinic bundle"),
+            "status names the real command: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn real_tool_request_queues_for_the_event_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::new_real_with_snapshots(
+            crate::demo::demo_report(),
+            Executor::system(Vec::new()),
+            Config::default(),
+            SnapshotStore::at(tmp.path().join("snapshots.json")),
+        );
+        app.open_tools();
+        app.tools_move_down();
+        app.tools_move_down();
+        app.request_tool();
+        let tool = app.take_pending_tool().expect("tool queued");
+        assert_eq!(tool.name, "net");
+        assert_eq!(app.pending_tool, None, "taken once");
+        app.tool_finished(tool, true);
+        assert_eq!(app.status_kind, StatusKind::Success);
+        assert!(app.status.contains("clinic net"));
+        assert_eq!(app.mode, Mode::Tools, "browser stays open after a run");
     }
 
     #[test]

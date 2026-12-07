@@ -17,6 +17,13 @@ carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
 what counts as a breaking change.
 
+The tools also live inside the interactive interface: press `t` in
+the TUI to browse them with a one-line explanation each, and Enter
+to run one. The interface hands the terminal back while the tool
+prints its report, then returns when you press Enter. The demo
+interface lists the tools but runs none of them; it names the
+command to use in a terminal instead.
+
 ## `clinic vitals`
 
 How the machine is doing right now.

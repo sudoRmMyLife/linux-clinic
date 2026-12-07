@@ -300,7 +300,8 @@ fn run() -> Result<()> {
                 let report = checkup(&config, true);
                 let executor = Executor::system_with_config(&config);
                 let app = clinic_tui::app::App::new_real(report, executor, config);
-                clinic_tui::run(app)
+                let mut runner = |name: &str| run_tool_by_name(name, config_path);
+                clinic_tui::run(app, &mut runner)
             } else {
                 // Piped output: fall back to the text report.
                 let config = load_config(config_path)?;
@@ -338,7 +339,11 @@ fn run() -> Result<()> {
             if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
                 bail!("the demo is interactive and needs a terminal. For a text report run `clinic check`, or `clinic check --demo` for sample data.");
             }
-            clinic_tui::run(clinic_tui::app::App::new_demo())
+            // The demo never runs tools (the interface says
+            // so and queues nothing), so this runner is
+            // unreachable; it exists to satisfy the run API.
+            let mut runner = |_name: &str| Ok(());
+            clinic_tui::run(clinic_tui::app::App::new_demo(), &mut runner)
         }
         Some(Commands::Vitals {
             json,
@@ -372,6 +377,28 @@ fn run() -> Result<()> {
         }
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
+    }
+}
+
+/// Run one read-only tool by name with the same defaults
+/// as its subcommand. This is the interface tools
+/// browser's runner: the TUI catalog names must all land
+/// here, and a test pins the two lists together.
+fn run_tool_by_name(name: &str, config_path: Option<&std::path::Path>) -> Result<()> {
+    match name {
+        "vitals" => cmd_vitals(false, 8, 250),
+        "logs" => cmd_logs(false, "24 hours ago".to_string(), 2000, 12, None),
+        "net" => cmd_net(false, 25, false),
+        "space" => cmd_space(None, false, 15, false),
+        "boot" => cmd_boot(false, 10),
+        "services" => cmd_services(false, 15),
+        "packages" => cmd_packages(false, 15),
+        "users" => cmd_users(false),
+        "hardware" => cmd_hardware(false),
+        "history" => cmd_history(false, false, 8),
+        "jobs" => cmd_jobs(false),
+        "bundle" => cmd_bundle(config_path, false, None, 8),
+        other => bail!("unknown tool: {}", other),
     }
 }
 
@@ -1196,6 +1223,37 @@ mod bundle_cli_tests {
         assert!(
             Cli::try_parse_from(["clinic", "bundle", "--demo"]).is_err(),
             "bundle has no demo mode: it always reads the real machine"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tools_browser_tests {
+    use clap::Parser;
+
+    use super::{run_tool_by_name, Cli};
+
+    /// The interface tools browser and the command line
+    /// must carry the same tools: every catalog entry
+    /// parses as a subcommand, and the runner rejects
+    /// names outside the catalog.
+    #[test]
+    fn tools_catalog_matches_the_command_line() {
+        let expected = [
+            "vitals", "logs", "net", "space", "boot", "services", "packages", "users", "hardware",
+            "history", "jobs", "bundle",
+        ];
+        let catalog: Vec<&str> = clinic_tui::app::TOOLS.iter().map(|t| t.name).collect();
+        assert_eq!(catalog, expected, "TUI catalog drifted from the CLI tools");
+        for name in expected {
+            assert!(
+                Cli::try_parse_from(["clinic", name]).is_ok(),
+                "clinic {name} should parse"
+            );
+        }
+        assert!(
+            run_tool_by_name("definitely-not-a-tool", None).is_err(),
+            "unknown tool names are rejected"
         );
     }
 }

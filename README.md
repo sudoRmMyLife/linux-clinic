@@ -103,7 +103,7 @@ A manual page lives at [docs/clinic.1](docs/clinic.1) in this repo: every comman
 
 Shell completions for bash, zsh, and fish come with the native packages starting with the next release, installed where each shell looks for them. Any install can generate the same scripts: `clinic completions bash > ~/.local/share/bash-completion/completions/clinic`, `clinic completions zsh > ~/.zsh/completions/_clinic` (with that directory on your `fpath`), or `clinic completions fish > ~/.config/fish/completions/clinic.fish`. The scripts are generated from the binary's own command definition, and the copies under [completions/](completions/) that the packages install are pinned to that output by tests, so they cannot drift from the real flags.
 
-In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `?` for help, `q` to quit.
+In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `t` to browse and run the read-only tools, `?` for help, `q` to quit.
 
 Configuration lives at `~/.config/linux-clinic/config.toml` (thresholds, ignored checks, score weights, protected paths, trash directory). The older `~/.config/clinic/config.toml` path is still read when present and layered under the new file, so existing setups keep working. `clinic config` shows the effective settings and `clinic config --init` creates a starter file with every option explained (migrating legacy settings instead of replacing them). See [docs/tools.md](docs/tools.md#configuration) and [CHECKS.md](CHECKS.md) for the full check catalog.
 

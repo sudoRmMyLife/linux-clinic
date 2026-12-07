@@ -83,7 +83,12 @@ kernel or emptying old trash, say so before they run and ask first.
 Run without a command on a terminal,
 .B clinic
 opens the interactive interface: browse findings, read the diagnosis,
-preview a fix, apply it, and rescan. When output is piped or
+preview a fix, apply it, and rescan. Pressing
+.B t
+opens the tools browser: the read-only tools (vitals, logs, net,
+space, boot, services, packages, users, hardware, history, jobs,
+bundle), each with a one-line explanation; Enter runs the selected
+tool on the terminal and returns to the interface. When output is piped or
 redirected, it prints the text report instead, so
 .B clinic | head
 and similar pipelines behave.
