@@ -54,6 +54,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic history
 [\fB\-\-json\fR | \fB\-\-flex\fR] [\fB\-\-top\fR \fIN\fR]
 .br
+.B clinic jobs
+[\fB\-\-json\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -410,6 +413,38 @@ and the sparkline.
 .B \-\-top \fIN\fR
 How many home-folder movers to list. Default 8. Movers
 beyond the cap are counted, not hidden silently.
+.SS jobs
+Explain what runs on a schedule. Reports systemd timers in
+the system and user scopes (what each timer runs, its
+schedule in plain words, its next and last runs, and its
+state), cron entries from the system table, /etc/cron.d,
+your own crontab, and the run-parts folders, anacron
+entries, and the one-off at queue. Every cron schedule is
+translated into plain words ("every day at 03:30", "on
+Mondays at 04:00"). The read names the jobs worth a look: a
+timer enabled but not running, a timer whose unit file
+systemd refused to load, a timer firing a service that is
+missing or masked, a schedule line cron will skip, and a
+scheduled command whose program is an absolute path that
+does not exist. Deliberate states stay quiet: disabled,
+static, and masked timers are listed, not flagged.
+Read-only: jobs reads schedule records and changes
+nothing. Cron next-run times are not computed: cron runs
+on local time, so cron schedules are translated into words
+instead, while systemd timers carry exact next runs. Other
+users' crontabs need administrator access and are not
+read; only your own crontab is read, through
+.BR crontab\ \-l .
+Files in the cron folders that cron ignores (names it does
+not accept, run-parts files that are not executable)
+schedule nothing and are counted. For fixable timer
+findings and their fixes, run
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -665,6 +700,14 @@ See whether the machine is getting healthier, and share the trend:
 .B clinic history
 .br
 .B clinic history \-\-flex
+.RE
+.PP
+See what runs on a schedule, and whether any of it is quietly broken:
+.PP
+.RS
+.B clinic jobs
+.br
+.B clinic jobs \-\-json
 .RE
 .SH "EXIT STATUS"
 .TP

@@ -1,6 +1,6 @@
 # JSON output contract
 
-Eleven commands print JSON for scripts and CI:
+Twelve commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -15,8 +15,9 @@ Eleven commands print JSON for scripts and CI:
 | `clinic users --json` | The users report |
 | `clinic hardware --json` | The hardware report |
 | `clinic history --json` | The history report |
+| `clinic jobs --json` | The jobs report |
 
-This page is the contract for those eleven documents. It says what
+This page is the contract for those twelve documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -73,13 +74,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The eleven documents use two rules, frozen per document:
+The twelve documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, packages, users, hardware, and history reports always
+- The vitals, logs, net, space, boot, services, packages, users, hardware, history, and jobs reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -714,6 +715,96 @@ the retained window, never the machine's whole life.
 Scripts should key on `summary`, `checkups[].score_total`,
 `categories[].deducted_change`, and the byte counts, never
 on the prose or the sparkline characters.
+
+## The jobs report (`clinic jobs --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line summary: `All quiet`, `Worth a look`, or `No schedule data`. Display text; use `summary.attention` and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `summary` | object | The inventory in numbers, see below |
+| `timers` | array | Systemd timers, soonest next run first; timers without a next run last, by unit name. At most 40 examined per scope |
+| `hidden_timers` | integer | Timers beyond the per-scope examination cap |
+| `cron` | array | Cron entries by source, then path, then line. At most 100 listed |
+| `hidden_cron` | integer | Cron entries beyond the listing cap |
+| `anacron` | array | Anacron entries by line. At most 50 listed |
+| `hidden_anacron` | integer | Anacron entries beyond the listing cap |
+| `problems` | array | Schedule lines cron or anacron will skip, by source, then path, then line. At most 50 listed |
+| `hidden_problems` | integer | Problems beyond the listing cap |
+| `at_queue` | object or null | The one-off `at` queue; null when `atq` is not installed or could not be read |
+| `attention` | array | Jobs worth a look: timer items first in timer order, then skipped lines, then missing programs. At most 50 listed |
+| `hidden_attention` | integer | Attention items beyond the listing cap |
+| `unavailable` | array of strings | What could not be read, and why (prose) |
+
+`summary`: `timers` (found, both scopes, listed plus
+hidden), `timers_system`, `timers_user`, `timers_waiting`
+(timers waiting for their next run now), `cron_entries`,
+`anacron_entries`, `problems`, and `attention` (all
+totals, listed plus hidden), and `skipped_files` (files
+in the cron folders that schedule nothing because cron
+ignores them: names it does not accept, and run-parts
+files that are not executable programs).
+
+Nested objects:
+
+- `timers[]`: `unit`, `scope` (`system` or `user`),
+  `description` (systemd's description; null when systemd
+  reports none), `triggers` (the unit the timer activates;
+  null when systemd reports none), `trigger_load_state`
+  (load state of the triggered unit, such as `loaded`,
+  `not-found`, or `masked`; null when it could not be
+  read), `load_state`, `active_state`, `sub_state`,
+  `unit_file_state` (systemd's state words; null when the
+  timer could not be detailed), `enabled` (true when the
+  timer starts at boot or login), `schedule_words` (the
+  schedule in plain words from systemd's calendar and
+  monotonic timer properties; null when systemd reports
+  no schedule), `next_run_unix` and `next_run_at` (RFC
+  3339 UTC; null when no next run is scheduled or the
+  printed local time could not be converted), and
+  `last_run_unix` and `last_run_at` (null when the timer
+  has never fired or the time could not be converted).
+- `cron[]`: `source` (`system-crontab`, `cron-d`,
+  `user-crontab`, or `run-parts`), `source_path` (the
+  file, or `crontab -l` for the user crontab), `line`
+  (line number from 1; null for run-parts entries, which
+  are whole files), `user` (the user the job runs as;
+  null for the user crontab when the current user name
+  could not be read), `schedule` (as written: five cron
+  fields, an `@`-shortcut, or the run-parts period),
+  `schedule_words` (the schedule in plain words), and
+  `command`.
+- `anacron[]`: `line`, `period` (as written),
+  `period_days` (the period in days; null when the period
+  word does not name a plain day count), `period_words`,
+  `delay_minutes`, `job_id`, and `command`.
+- `problems[]`: `source` (as `cron[]`, plus `anacron`),
+  `source_path`, `line`, `text` (the line as written), and
+  `reason` (why cron or anacron will skip it, in plain
+  words).
+- `at_queue`: `queued` (jobs waiting), `earliest_unix`
+  and `earliest_at` (the earliest queued run; null when
+  the queue is empty or the printed times could not be
+  converted).
+- `attention[]`: `kind` (`timer-enabled-not-running`,
+  `timer-broken-unit-file`, `timer-missing-target`,
+  `timer-masked-target`, `cron-line-skipped`, or
+  `missing-program`), `subject` (a timer unit, a
+  `path:line` reference, or a missing program path), and
+  `text` (prose).
+
+The verdict is `Worth a look` when `summary.attention`
+is above zero, `All quiet` when it is zero, and `No
+schedule data` when no schedule source could be read at
+all. Cron next-run times are not computed: cron runs on
+local time, so cron schedules are translated into words
+instead, while systemd timers carry exact next runs.
+Other users' crontabs need administrator access and are
+not read. Scripts should key on `summary`, `timers[].scope`,
+`cron[].source`, `attention[].kind`, and the unix times,
+never on the prose or the schedule words.
 
 ## Files that are not part of this contract
 

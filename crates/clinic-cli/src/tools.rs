@@ -1,6 +1,6 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
-//! `services`, `packages`, `users`, `hardware`, `history`, and
-//! `config` commands.
+//! `services`, `packages`, `users`, `hardware`, `history`, `jobs`,
+//! and `config` commands.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -12,9 +12,11 @@ use clinic_core::boot::BootReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::history::HistoryReport;
+use clinic_core::jobs::{CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
 use clinic_core::packages::{PackageEntry, PackagesReport};
+use clinic_core::services::ServiceScope;
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
 use clinic_core::sys;
@@ -1207,6 +1209,261 @@ pub fn render_history(report: &HistoryReport) -> String {
     out
 }
 
+pub fn render_jobs(report: &JobsReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic jobs: what runs on a schedule, explained.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let summary = &report.summary;
+    out.push_str(&format!(
+        "Scheduled work: {} systemd timer{} ({} system, {} user session, {} waiting), {} cron entr{}, {} anacron entr{}",
+        summary.timers,
+        if summary.timers == 1 { "" } else { "s" },
+        summary.timers_system,
+        summary.timers_user,
+        summary.timers_waiting,
+        summary.cron_entries,
+        if summary.cron_entries == 1 { "y" } else { "ies" },
+        summary.anacron_entries,
+        if summary.anacron_entries == 1 { "y" } else { "ies" },
+    ));
+    if let Some(queue) = &report.at_queue {
+        out.push_str(&format!(
+            ", {} one-off at job{}",
+            queue.queued,
+            if queue.queued == 1 { "" } else { "s" }
+        ));
+    }
+    out.push_str(".\n\n");
+
+    if !report.timers.is_empty() {
+        out.push_str("Systemd timers (soonest next run first):\n");
+        for timer in &report.timers {
+            out.push_str(&timer_line(timer, report.generated_at_unix));
+        }
+        if report.hidden_timers > 0 {
+            out.push_str(&format!(
+                "  ... and {} more timer{} beyond the examination cap.\n",
+                report.hidden_timers,
+                if report.hidden_timers == 1 { "" } else { "s" }
+            ));
+        }
+        out.push('\n');
+    }
+
+    let cron_sections: [(CronSource, &str); 4] = [
+        (
+            CronSource::SystemCrontab,
+            "Cron, system table (/etc/crontab):",
+        ),
+        (CronSource::CronD, "Cron, /etc/cron.d:"),
+        (CronSource::UserCrontab, "Cron, your crontab:"),
+        (CronSource::RunParts, "Cron, run-parts folders:"),
+    ];
+    for (source, title) in cron_sections {
+        let entries: Vec<_> = report.cron.iter().filter(|c| c.source == source).collect();
+        if entries.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("{}\n", title));
+        for entry in entries {
+            let origin = match source {
+                CronSource::CronD => {
+                    format!("{} line {}: ", entry.source_path, entry.line.unwrap_or(0))
+                }
+                CronSource::RunParts => format!("{}: ", entry.source_path),
+                _ => String::new(),
+            };
+            let user = match (&entry.user, source) {
+                (Some(user), CronSource::SystemCrontab) | (Some(user), CronSource::CronD) => {
+                    format!(" (as {})", user)
+                }
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "  {}{}: {}{}\n",
+                origin, entry.schedule_words, entry.command, user
+            ));
+        }
+        out.push('\n');
+    }
+    if report.hidden_cron > 0 {
+        out.push_str(&format!(
+            "  ... and {} more cron entr{} beyond the listing cap.\n\n",
+            report.hidden_cron,
+            if report.hidden_cron == 1 { "y" } else { "ies" }
+        ));
+    }
+    if report.hidden_problems > 0 {
+        out.push_str(&format!(
+            "  ... and {} more schedule line{} cron will skip, beyond the listing cap.\n\n",
+            report.hidden_problems,
+            if report.hidden_problems == 1 { "" } else { "s" }
+        ));
+    }
+
+    if !report.anacron.is_empty() {
+        out.push_str("Anacron (jobs that catch up after downtime):\n");
+        for entry in &report.anacron {
+            out.push_str(&format!(
+                "  {}: {} ({} minute{} after anacron checks), job {}\n",
+                entry.period_words,
+                entry.command,
+                entry.delay_minutes,
+                if entry.delay_minutes == 1 { "" } else { "s" },
+                entry.job_id
+            ));
+        }
+        if report.hidden_anacron > 0 {
+            out.push_str(&format!(
+                "  ... and {} more anacron entr{} beyond the listing cap.\n",
+                report.hidden_anacron,
+                if report.hidden_anacron == 1 {
+                    "y"
+                } else {
+                    "ies"
+                }
+            ));
+        }
+        out.push('\n');
+    }
+
+    if let Some(queue) = &report.at_queue {
+        if queue.queued > 0 {
+            out.push_str("One-off at jobs:\n");
+            match queue.earliest_unix {
+                Some(unix) => out.push_str(&format!(
+                    "  {} job{} queued; the earliest runs at {} UTC ({}).\n",
+                    queue.queued,
+                    if queue.queued == 1 { "" } else { "s" },
+                    sys::format_datetime(unix).replace('T', " "),
+                    until_words(report.generated_at_unix, unix)
+                )),
+                None => out.push_str(&format!(
+                    "  {} job{} queued; their run times could not be converted.\n",
+                    queue.queued,
+                    if queue.queued == 1 { "" } else { "s" }
+                )),
+            }
+            out.push('\n');
+        }
+    }
+
+    if !report.attention.is_empty() {
+        out.push_str("Worth a look:\n");
+        for item in &report.attention {
+            out.push_str(&format!("  - {}\n", item.text));
+        }
+        if report.hidden_attention > 0 {
+            out.push_str(&format!(
+                "  ... and {} more item{} beyond the listing cap.\n",
+                report.hidden_attention,
+                if report.hidden_attention == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Not available:\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("  - {}\n", u));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Jobs only reads schedules and changes nothing. Cron next-run times are not computed: cron runs on local time, so each cron schedule is translated into words instead, while systemd timers carry exact next runs. Other users' crontabs need administrator access and are not read; only your own crontab is read, through `crontab -l`. Files in the cron folders that cron ignores (names it does not accept, run-parts files that are not executable) schedule nothing and are counted above. The fixable timer findings and their fixes stay with `clinic check`.\n");
+    out
+}
+
+fn timer_line(timer: &TimerJob, now: u64) -> String {
+    let mut out = String::new();
+    let scope = match timer.scope {
+        ServiceScope::System => "system",
+        ServiceScope::User => "user session",
+    };
+    let description = match &timer.description {
+        Some(d) => format!(" - {}", d),
+        None => String::new(),
+    };
+    out.push_str(&format!("  {} ({}){}\n", timer.unit, scope, description));
+    let triggers = match &timer.triggers {
+        Some(target) => format!("runs {}", target),
+        None => "runs its service".to_string(),
+    };
+    let schedule = match &timer.schedule_words {
+        Some(words) => words.clone(),
+        None => "schedule not reported by systemd".to_string(),
+    };
+    out.push_str(&format!("      {}; {}\n", triggers, schedule));
+    let next = match timer.next_run_unix {
+        Some(unix) => format!(
+            "next {} UTC ({})",
+            sys::format_datetime(unix).replace('T', " "),
+            until_words(now, unix)
+        ),
+        None => "no next run scheduled".to_string(),
+    };
+    let last = match timer.last_run_unix {
+        Some(unix) => format!("last {}", sys::format_date(unix)),
+        None => "never fired".to_string(),
+    };
+    let state = timer_state_words(timer);
+    out.push_str(&format!("      {}; {}; {}\n", next, last, state));
+    out
+}
+
+fn timer_state_words(timer: &TimerJob) -> String {
+    let active = timer.active_state.as_deref().unwrap_or("unknown");
+    let sub = timer.sub_state.as_deref().unwrap_or("");
+    let file_state = timer.unit_file_state.as_deref().unwrap_or("unknown");
+    let enabled_words = match file_state {
+        "enabled" | "enabled-runtime" => "enabled (starts at boot)",
+        "disabled" => "disabled",
+        "static" => "static (started by other units)",
+        "masked" => "masked (blocked on purpose)",
+        "indirect" => "indirect (enabled through another unit)",
+        other => other,
+    };
+    if sub.is_empty() || sub == active {
+        format!("state: {}, {}", active, enabled_words)
+    } else {
+        format!("state: {} ({}), {}", active, sub, enabled_words)
+    }
+}
+
+fn until_words(now: u64, then: u64) -> String {
+    if then <= now {
+        return "due now".to_string();
+    }
+    let delta = then - now;
+    if delta < 3600 {
+        let minutes = delta.div_ceil(60);
+        format!(
+            "in {} minute{}",
+            minutes,
+            if minutes == 1 { "" } else { "s" }
+        )
+    } else if delta < 86_400 {
+        let hours = delta / 3600;
+        format!("in {} hour{}", hours, if hours == 1 { "" } else { "s" })
+    } else {
+        let days = delta / 86_400;
+        format!("in {} day{}", days, if days == 1 { "" } else { "s" })
+    }
+}
+
 fn fmt_points(points: f32) -> String {
     if (points.fract()).abs() < 0.05 {
         format!("{:.0}", points)
@@ -1489,6 +1746,10 @@ pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clinic_core::jobs::{
+        collect_from as jobs_collect_from, AtInput, CronDirInput, JobsInput, JobsProbes,
+        RunPartsInput, RunPeriod, SourceText, TimerListInput, TimerScopeInput, UserCrontabInput,
+    };
     use clinic_core::logdigest::{build_digest, LogEntry, LogSource};
     use clinic_core::net::{collect_from as net_collect_from, NetOptions};
     use clinic_core::vitals::{collect_from as vitals_collect_from, VitalsOptions};
@@ -1857,6 +2118,119 @@ mod tests {
         let text = render_history(&empty);
         assert!(text.contains("Overall: No checkup history yet"), "{}", text);
         assert!(text.contains("Run `clinic check`"), "{}", text);
+    }
+
+    #[test]
+    fn jobs_render_shows_timers_cron_and_attention() {
+        let list = "Tue 2026-12-08 03:30:00 UTC 2h Mon 2026-12-07 03:30:00 UTC 1d ago backup.timer backup.service\n- - - - idle.timer idle.service\n";
+        let healthy = "LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\nDescription=Daily backup\nTriggers=backup.service\nTimersCalendar={ OnCalendar=*-*-* 03:30:00 ; next_elapse=Tue 2026-12-08 03:30:00 UTC }\nTimersMonotonic=\nNextElapseUSecRealtime=Tue 2026-12-08 03:30:00 UTC\nNextElapseUSecMonotonic=\nLastTriggerUSec=Mon 2026-12-07 03:30:00 UTC\n";
+        let idle = healthy
+            .replace("ActiveState=active", "ActiveState=inactive")
+            .replace("SubState=waiting", "SubState=dead")
+            .replace("backup.service", "idle.service")
+            .replace(
+                "NextElapseUSecRealtime=Tue 2026-12-08 03:30:00 UTC",
+                "NextElapseUSecRealtime=",
+            );
+        let shows = [
+            ("backup.timer", Some(healthy)),
+            ("idle.timer", Some(idle.as_str())),
+        ];
+        let loads = [
+            ("backup.service", Some("loaded")),
+            ("idle.service", Some("loaded")),
+        ];
+        let daily_files = [clinic_core::jobs::RunPartsFile {
+            name: "logrotate",
+            regular: true,
+            executable: true,
+        }];
+        let run_parts = [(RunPeriod::Daily, RunPartsInput::Files(&daily_files))];
+        let input = JobsInput {
+            now_unix: 1_796_601_600,
+            boot_unix: Some(1_796_515_200),
+            utc_offset_seconds: Some(0),
+            system_timers: TimerScopeInput {
+                list: TimerListInput::Text(list),
+                shows: &shows,
+                trigger_loads: &loads,
+            },
+            user_timers: TimerScopeInput {
+                list: TimerListInput::Text(""),
+                shows: &[],
+                trigger_loads: &[],
+            },
+            system_crontab: SourceText::Text(
+                "30 3 * * * root /usr/bin/backup --full\n99 3 * * * root /usr/bin/backup\n",
+            ),
+            cron_d: CronDirInput::Missing,
+            user_crontab: UserCrontabInput::NoCrontab,
+            current_user: Some("mehdi"),
+            run_parts: &run_parts,
+            anacrontab: SourceText::Text(
+                "1 5 cron.daily /usr/sbin/logrotate /etc/logrotate.conf\n",
+            ),
+            at: AtInput::Output("1\tTue Dec  8 09:00:00 2026 a mehdi\n"),
+        };
+        let probes = JobsProbes {
+            program_exists: &|path: &str| {
+                path == "/usr/bin/backup" || path == "/usr/sbin/logrotate"
+            },
+        };
+        let report = jobs_collect_from(input, &probes);
+        let text = render_jobs(&report);
+        assert!(text.contains("what runs on a schedule"), "{}", text);
+        assert!(text.contains("Overall: Worth a look"), "{}", text);
+        assert!(
+            text.contains("Systemd timers (soonest next run first):"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("backup.timer (system) - Daily backup"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("runs backup.service; every day at 03:30"),
+            "{}",
+            text
+        );
+        assert!(text.contains("next 2026-12-08 03:30:00 UTC"), "{}", text);
+        assert!(
+            text.contains("Cron, system table (/etc/crontab):"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("every day at 03:30: /usr/bin/backup --full (as root)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Cron, run-parts folders:"), "{}", text);
+        assert!(
+            text.contains("Anacron (jobs that catch up after downtime):"),
+            "{}",
+            text
+        );
+        assert!(text.contains("One-off at jobs:"), "{}", text);
+        assert!(text.contains("Worth a look:"), "{}", text);
+        assert!(
+            text.contains("idle.timer is enabled but not running"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Cron will skip /etc/crontab line 2"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Cron next-run times are not computed"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Other users' crontabs"), "{}", text);
     }
 
     #[test]

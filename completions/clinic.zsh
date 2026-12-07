@@ -170,6 +170,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(jobs)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -258,6 +266,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(jobs)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -297,6 +309,7 @@ _clinic_commands() {
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
+'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -361,6 +374,7 @@ _clinic__subcmd__help_commands() {
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
+'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -417,6 +431,11 @@ _clinic__subcmd__help__subcmd__history_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help history commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__help__subcmd__jobs_commands] )) ||
+_clinic__subcmd__help__subcmd__jobs_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help jobs commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help__subcmd__logs_commands] )) ||
 _clinic__subcmd__help__subcmd__logs_commands() {
     local commands; commands=()
@@ -461,6 +480,11 @@ _clinic__subcmd__help__subcmd__vitals_commands() {
 _clinic__subcmd__history_commands() {
     local commands; commands=()
     _describe -t commands 'clinic history commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__jobs_commands] )) ||
+_clinic__subcmd__jobs_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic jobs commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__logs_commands] )) ||
 _clinic__subcmd__logs_commands() {

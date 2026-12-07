@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The eleven `--json` outputs are a promise to scripts and CI, written
+//! The twelve `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -26,6 +26,10 @@ mod tests {
         self, DiskInput, DiskKind, DmiInput, HardwareInput, HardwareReport, PciInput,
     };
     use crate::history::{self, HistoryOptions, HistoryReport};
+    use crate::jobs::{
+        self, AtInput, CronDirInput, JobsInput, JobsProbes, JobsReport, RunPartsFile,
+        RunPartsInput, RunPeriod, SourceText, TimerListInput, TimerScopeInput, UserCrontabInput,
+    };
     use crate::logdigest::{build_digest, LogDigest, LogEntry, LogSource};
     use crate::net::{self, NetOptions, NetReport, Proto, Scope};
     use crate::packages::{self, PackagesInput, PackagesOptions, PackagesReport};
@@ -1971,6 +1975,310 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HistoryReport = serde_json::from_value(v).expect("old history JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- jobs -------------------------------------------------------------
+
+    fn jobs_fixture() -> JobsReport {
+        let list = "Tue 2026-12-08 03:30:00 UTC 2h Mon 2026-12-07 03:30:00 UTC 1d ago backup.timer backup.service\n- - - - idle.timer idle.service\nTue 2026-12-08 04:00:00 UTC 3h - - gone.timer gone.service\n";
+        let healthy = "LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\nDescription=Daily backup\nTriggers=backup.service\nTimersCalendar={ OnCalendar=*-*-* 03:30:00 ; next_elapse=Tue 2026-12-08 03:30:00 UTC }\nTimersMonotonic=\nNextElapseUSecRealtime=Tue 2026-12-08 03:30:00 UTC\nNextElapseUSecMonotonic=\nLastTriggerUSec=Mon 2026-12-07 03:30:00 UTC\n";
+        let idle = healthy
+            .replace("ActiveState=active", "ActiveState=inactive")
+            .replace("SubState=waiting", "SubState=dead")
+            .replace("backup.service", "idle.service")
+            .replace(
+                "NextElapseUSecRealtime=Tue 2026-12-08 03:30:00 UTC",
+                "NextElapseUSecRealtime=",
+            );
+        let gone = healthy.replace("backup.service", "gone.service");
+        let shows = [
+            ("backup.timer", Some(healthy)),
+            ("idle.timer", Some(idle.as_str())),
+            ("gone.timer", Some(gone.as_str())),
+        ];
+        let loads = [
+            ("backup.service", Some("loaded")),
+            ("idle.service", Some("loaded")),
+            ("gone.service", Some("not-found")),
+        ];
+        let daily_files = [RunPartsFile {
+            name: "logrotate",
+            regular: true,
+            executable: true,
+        }];
+        let run_parts = [(RunPeriod::Daily, RunPartsInput::Files(&daily_files))];
+        let input = JobsInput {
+            now_unix: 1_796_601_600,
+            boot_unix: Some(1_796_515_200),
+            utc_offset_seconds: Some(0),
+            system_timers: TimerScopeInput {
+                list: TimerListInput::Text(list),
+                shows: &shows,
+                trigger_loads: &loads,
+            },
+            user_timers: TimerScopeInput {
+                list: TimerListInput::Text(""),
+                shows: &[],
+                trigger_loads: &[],
+            },
+            system_crontab: SourceText::Text(
+                "30 3 * * * root /usr/bin/backup --full\n*/15 * * * * root /usr/bin/certbot renew\n@reboot root /bin/true\n99 3 * * * root /usr/bin/backup\n0 5 * * * root /usr/local/bin/gone --now\n",
+            ),
+            cron_d: CronDirInput::Missing,
+            user_crontab: UserCrontabInput::Text("0 4 * * 1 /usr/local/bin/report weekly\n"),
+            current_user: Some("mehdi"),
+            run_parts: &run_parts,
+            anacrontab: SourceText::Text(
+                "1 5 cron.daily /usr/sbin/logrotate /etc/logrotate.conf\n",
+            ),
+            at: AtInput::Output("1\tTue Dec  8 09:00:00 2026 a mehdi\n"),
+        };
+        let probes = JobsProbes {
+            program_exists: &|path: &str| {
+                matches!(
+                    path,
+                    "/usr/bin/backup"
+                        | "/usr/bin/certbot"
+                        | "/bin/true"
+                        | "/usr/local/bin/report"
+                        | "/usr/sbin/logrotate"
+                )
+            },
+        };
+        jobs::collect_from(input, &probes)
+    }
+
+    #[test]
+    fn jobs_shape() {
+        let report = jobs_fixture();
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "summary",
+                "timers",
+                "hidden_timers",
+                "cron",
+                "hidden_cron",
+                "anacron",
+                "hidden_anacron",
+                "problems",
+                "hidden_problems",
+                "at_queue",
+                "attention",
+                "hidden_attention",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "timers",
+                "timers_system",
+                "timers_user",
+                "timers_waiting",
+                "cron_entries",
+                "anacron_entries",
+                "problems",
+                "attention",
+                "skipped_files",
+            ],
+        );
+        assert_eq!(summary["timers"], 3);
+        assert_eq!(summary["timers_system"], 3);
+        assert_eq!(summary["timers_user"], 0);
+        assert_eq!(summary["timers_waiting"], 2);
+        assert_eq!(summary["cron_entries"], 6);
+        assert_eq!(summary["anacron_entries"], 1);
+        assert_eq!(summary["problems"], 1);
+        assert_eq!(summary["attention"], 4);
+
+        // Timers sort by next run, then unit; no-next-run last.
+        let timers = v["timers"].as_array().unwrap();
+        assert_eq!(timers.len(), 3);
+        assert_eq!(timers[0]["unit"], "backup.timer");
+        assert_eq!(timers[1]["unit"], "gone.timer");
+        assert_eq!(timers[2]["unit"], "idle.timer");
+        expect_keys(
+            &timers[0],
+            &[
+                "unit",
+                "scope",
+                "description",
+                "triggers",
+                "trigger_load_state",
+                "load_state",
+                "active_state",
+                "sub_state",
+                "unit_file_state",
+                "enabled",
+                "schedule_words",
+                "next_run_unix",
+                "next_run_at",
+                "last_run_unix",
+                "last_run_at",
+            ],
+        );
+        assert_eq!(timers[0]["scope"], "system");
+        assert_eq!(timers[0]["description"], "Daily backup");
+        assert_eq!(timers[0]["triggers"], "backup.service");
+        assert_eq!(timers[0]["trigger_load_state"], "loaded");
+        assert_eq!(timers[0]["enabled"], true);
+        assert_eq!(timers[0]["schedule_words"], "every day at 03:30");
+        assert_eq!(timers[0]["next_run_at"], "2026-12-08T03:30:00Z");
+        assert_eq!(timers[0]["last_run_at"], "2026-12-07T03:30:00Z");
+        // Nulls are present, never absent.
+        assert!(timers[2]["next_run_unix"].is_null());
+        assert!(timers[2]["next_run_at"].is_null());
+        assert_eq!(timers[1]["trigger_load_state"], "not-found");
+
+        // Cron sorts by source rank, then path, then line.
+        let cron = v["cron"].as_array().unwrap();
+        assert_eq!(cron.len(), 6);
+        expect_keys(
+            &cron[0],
+            &[
+                "source",
+                "source_path",
+                "line",
+                "user",
+                "schedule",
+                "schedule_words",
+                "command",
+            ],
+        );
+        assert_eq!(cron[0]["source"], "system-crontab");
+        assert_eq!(cron[0]["source_path"], "/etc/crontab");
+        assert_eq!(cron[0]["line"], 1);
+        assert_eq!(cron[0]["user"], "root");
+        assert_eq!(cron[0]["schedule"], "30 3 * * *");
+        assert_eq!(cron[0]["schedule_words"], "every day at 03:30");
+        assert_eq!(cron[1]["schedule_words"], "every 15 minutes");
+        assert_eq!(cron[2]["schedule"], "@reboot");
+        assert_eq!(cron[2]["schedule_words"], "at boot");
+        assert_eq!(cron[4]["source"], "user-crontab");
+        assert_eq!(cron[4]["source_path"], "crontab -l");
+        assert_eq!(cron[4]["user"], "mehdi");
+        assert_eq!(cron[4]["schedule_words"], "on Mondays at 04:00");
+        assert_eq!(cron[5]["source"], "run-parts");
+        assert_eq!(cron[5]["source_path"], "/etc/cron.daily/logrotate");
+        assert!(cron[5]["line"].is_null());
+        assert_eq!(cron[5]["schedule"], "daily");
+
+        let anacron = v["anacron"].as_array().unwrap();
+        assert_eq!(anacron.len(), 1);
+        expect_keys(
+            &anacron[0],
+            &[
+                "line",
+                "period",
+                "period_days",
+                "period_words",
+                "delay_minutes",
+                "job_id",
+                "command",
+            ],
+        );
+        assert_eq!(anacron[0]["period_days"], 1);
+        assert_eq!(anacron[0]["period_words"], "every day");
+        assert_eq!(anacron[0]["delay_minutes"], 5);
+
+        let problems = v["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1);
+        expect_keys(
+            &problems[0],
+            &["source", "source_path", "line", "text", "reason"],
+        );
+        assert_eq!(problems[0]["source"], "system-crontab");
+        assert_eq!(problems[0]["line"], 4);
+
+        let queue = &v["at_queue"];
+        expect_keys(queue, &["queued", "earliest_unix", "earliest_at"]);
+        assert_eq!(queue["queued"], 1);
+        assert_eq!(queue["earliest_at"], "2026-12-08T09:00:00Z");
+
+        // Attention order: timers in timer order, skipped
+        // lines, then missing programs.
+        let attention = v["attention"].as_array().unwrap();
+        assert_eq!(attention.len(), 4);
+        expect_keys(&attention[0], &["kind", "subject", "text"]);
+        let kinds: Vec<&str> = attention
+            .iter()
+            .map(|a| a["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "timer-missing-target",
+                "timer-enabled-not-running",
+                "cron-line-skipped",
+                "missing-program"
+            ]
+        );
+        assert_eq!(attention[0]["subject"], "gone.timer");
+        assert_eq!(attention[2]["subject"], "/etc/crontab:4");
+        assert_eq!(attention[3]["subject"], "/usr/local/bin/gone");
+
+        assert_round_trip::<JobsReport>(&v);
+
+        // Without atq the queue is null, never absent, and
+        // unavailable names the reason.
+        let mut bare_input = JobsInput {
+            now_unix: 1_796_601_600,
+            boot_unix: None,
+            utc_offset_seconds: None,
+            system_timers: TimerScopeInput {
+                list: TimerListInput::Unavailable("systemctl is not available"),
+                shows: &[],
+                trigger_loads: &[],
+            },
+            user_timers: TimerScopeInput {
+                list: TimerListInput::Unavailable("systemctl is not available"),
+                shows: &[],
+                trigger_loads: &[],
+            },
+            system_crontab: SourceText::Missing,
+            cron_d: CronDirInput::Missing,
+            user_crontab: UserCrontabInput::NoCrontab,
+            current_user: None,
+            run_parts: &[],
+            anacrontab: SourceText::Missing,
+            at: AtInput::Unavailable("the atq command is not installed"),
+        };
+        bare_input.now_unix = 1_796_601_600;
+        let probes = JobsProbes {
+            program_exists: &|_: &str| true,
+        };
+        let bare = jobs::collect_from(bare_input, &probes);
+        let v = value(&bare);
+        assert!(v["at_queue"].is_null());
+        assert_eq!(v["verdict"], "All quiet");
+        assert!(v["unavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u.as_str().unwrap().contains("atq")));
+    }
+
+    #[test]
+    fn jobs_old_json_still_loads() {
+        let report = jobs_fixture();
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: JobsReport = serde_json::from_value(v).expect("old jobs JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 

@@ -16,10 +16,11 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_hardware, collect_history, collect_logs, collect_net, collect_packages,
-    collect_services, collect_space, collect_users, collect_vitals, run_checks, BootOptions,
-    CheckContext, Config, Executor, HistoryOptions, LogOptions, NetOptions, PackagesOptions,
-    Report, Safety, ServicesOptions, Snapshot, SnapshotStore, SpaceOptions, VitalsOptions,
+    collect_boot, collect_hardware, collect_history, collect_jobs, collect_logs, collect_net,
+    collect_packages, collect_services, collect_space, collect_users, collect_vitals, run_checks,
+    BootOptions, CheckContext, Config, Executor, HistoryOptions, JobsOptions, LogOptions,
+    NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot, SnapshotStore,
+    SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -203,6 +204,17 @@ enum Commands {
         #[arg(long, default_value_t = 8)]
         top: usize,
     },
+    /// Explain what runs on a schedule: systemd timers,
+    /// cron entries, anacron jobs, and the at queue, each
+    /// schedule in plain words. Read-only
+    #[command(
+        long_about = "Explain what runs on a schedule: systemd timers in the system and user scopes, cron entries from the system table, /etc/cron.d, your crontab, and the run-parts folders, anacron entries, and the one-off at queue. Each schedule is translated into plain words (\"every day at 03:30\", \"on Mondays at 04:00\"), systemd timers carry their exact next and last runs, and the read names the jobs worth a look: a timer enabled but not running, a timer whose unit file systemd refused to load, a timer firing a service that is missing or masked, a cron line cron will skip, and a scheduled command whose program does not exist.\n\nCron next-run times are not computed: cron runs on local time, so cron schedules are translated instead. Other users' crontabs need administrator access and are not read. The fixable timer findings and their fixes stay with `clinic check`; this command only reads and explains."
+    )]
+    Jobs {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -335,6 +347,7 @@ fn run() -> Result<()> {
         Some(Commands::Users { json }) => cmd_users(json),
         Some(Commands::Hardware { json }) => cmd_hardware(json),
         Some(Commands::History { json, flex, top }) => cmd_history(json, flex, top),
+        Some(Commands::Jobs { json }) => cmd_jobs(json),
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -524,6 +537,16 @@ fn cmd_history(json: bool, flex: bool, top: usize) -> Result<()> {
         emitln(&card::render_history_flex(&report));
     } else {
         emit(&tools::render_history(&report));
+    }
+    Ok(())
+}
+
+fn cmd_jobs(json: bool) -> Result<()> {
+    let report = collect_jobs(&JobsOptions);
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_jobs(&report));
     }
     Ok(())
 }

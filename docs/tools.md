@@ -1,15 +1,16 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went,
 what is running, what is installed, who can log in, what the
-machine is made of, and how its health has moved over time. All of them are read-only. None of them makes network calls:
+machine is made of, how its health has moved over time, and what
+runs on a schedule. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
 the package manager's records, the account files, the hardware
-records, and the clinic's own checkup snapshots) and explain it in plain language.
+records, the clinic's own checkup snapshots, and the schedule records) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -453,6 +454,65 @@ day is called short. History reads the snapshot file only
 and changes nothing; today's diagnosis and fixes stay
 with `clinic check`, and the shareable one-liner is
 `clinic history --flex`.
+
+## `clinic jobs`
+
+What runs on a schedule, and whether any of it is quietly
+broken.
+
+```bash
+clinic jobs            # the full inventory
+clinic jobs --json
+```
+
+The checkup's timers check judges one slice of scheduled
+work: timers that will never fire. Jobs shows the whole
+picture first. It reports:
+
+- **Systemd timers**: system and user-session timers,
+  soonest next run first. Each one names what it runs, its
+  schedule in plain words (from systemd's calendar and
+  monotonic timer properties), its exact next and last
+  runs, and its state: waiting, enabled, disabled, static,
+  masked, elapsed.
+- **Cron entries**: the system table (`/etc/crontab`),
+  `/etc/cron.d`, your own crontab, and the run-parts
+  folders (`/etc/cron.daily` and friends). Each schedule is
+  translated into plain words: `30 3 * * *` reads "every
+  day at 03:30", `*/15 * * * *` reads "every 15 minutes",
+  `0 4 * * 1` reads "on Mondays at 04:00", and the
+  `@`-shortcuts (`@daily`, `@weekly`, `@reboot`, and the
+  rest) read the same way. When both day-of-month and
+  day-of-week are restricted, cron runs the job when
+  either matches, and the words say so.
+- **Anacron**: entries from `/etc/anacrontab` with their
+  period in plain words ("every day", "every week") and
+  their start delay.
+- **One-off at jobs**: how many are queued and when the
+  earliest runs, when `atq` is installed.
+- **Worth a look**: the jobs that will not run as written:
+  a timer enabled but not running, a timer whose unit file
+  systemd refused to load, a timer firing a service that
+  is missing or masked, a schedule line cron will skip
+  (named with its file and line number), and a scheduled
+  command whose program is an absolute path that does not
+  exist. Deliberate states stay quiet: disabled, static,
+  and masked timers are listed, not flagged.
+
+The edges are stated instead of hidden. Cron next-run
+times are not computed: cron runs on local time, so each
+cron schedule is translated into words instead, while
+systemd timers carry exact next runs from systemd's own
+accounting. Other users' crontabs need administrator
+access and are not read; only your own crontab is read,
+through `crontab -l`. Files in the cron folders that cron
+ignores (names it does not accept, run-parts files that
+are not executable) schedule nothing and are counted.
+Without systemd, as in a container, the timer inventory is
+unavailable with that reason, while the cron sources still
+report. Jobs reads schedule records only and changes
+nothing; the fixable timer findings and their fixes stay
+with `clinic check`.
 
 ## Configuration
 
