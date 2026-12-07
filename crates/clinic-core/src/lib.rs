@@ -35,6 +35,7 @@ pub mod config;
 pub mod distro;
 pub mod executor;
 pub mod finding;
+pub mod firewall;
 pub mod fix;
 pub mod hardware;
 pub mod history;
@@ -63,6 +64,7 @@ pub use executor::{
     ApplyReport, CommandRunner, ExecError, Executor, SystemRunner, UndoRecord, UndoReport,
 };
 pub use finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
+pub use firewall::{collect_firewall, FirewallState, FirewallSummary};
 pub use fix::{FixPlan, FixStep, Safety};
 pub use hardware::{collect_hardware, DiskKind, HardwareReport};
 pub use history::{collect_history, HistoryOptions, HistoryReport};

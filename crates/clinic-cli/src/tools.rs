@@ -12,6 +12,7 @@ use std::path::Path;
 use clinic_core::boot::BootReport;
 use clinic_core::bundle::BundleReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
+use clinic_core::firewall::{FirewallState, FirewallSummary};
 use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::history::HistoryReport;
 use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
@@ -219,6 +220,39 @@ pub fn render_logs(digest: &LogDigest) -> String {
     out
 }
 
+fn render_firewall(firewall: &FirewallSummary) -> String {
+    let mut out = String::new();
+    out.push_str("Firewall:\n");
+    let headline = match (&firewall.tool, firewall.state) {
+        (Some(tool), FirewallState::Active) => format!("{} is active", tool),
+        (Some(tool), FirewallState::Inactive) => {
+            format!("{} is installed but off", tool)
+        }
+        (_, FirewallState::NotInstalled) => "no host firewall tool found".to_string(),
+        (_, FirewallState::Unknown) => "state could not be verified".to_string(),
+        (None, _) => firewall.state.label().to_string(),
+    };
+    let policy = match &firewall.default_input_policy {
+        Some(p) => format!(", default incoming policy {}", p),
+        None => String::new(),
+    };
+    out.push_str(&format!("  {}{}.\n", headline, policy));
+    if !firewall.open_ports.is_empty() {
+        out.push_str(&format!(
+            "  Open ports: {}.\n",
+            firewall.open_ports.join(", ")
+        ));
+    }
+    if !firewall.open_services.is_empty() {
+        out.push_str(&format!(
+            "  Open services: {}.\n",
+            firewall.open_services.join(", ")
+        ));
+    }
+    out.push_str(&format!("  {}\n\n", firewall.detail));
+    out
+}
+
 pub fn render_net(report: &NetReport) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic net: what is listening, what is connected, and whether that looks expected.\n");
@@ -246,6 +280,8 @@ pub fn render_net(report: &NetReport) -> String {
         out.push_str(&format!("      {}: {}\n", l.scope.label(), l.explanation));
     }
     out.push('\n');
+
+    out.push_str(&render_firewall(&report.firewall));
 
     out.push_str(&format!(
         "Active connections ({}):\n",
@@ -315,7 +351,7 @@ pub fn render_net(report: &NetReport) -> String {
     }
 
     out.push_str(
-        "Net only reads the kernel's socket tables; it sends no traffic and changes nothing.\n",
+        "Net only reads the kernel's socket tables and the firewall's own records; it sends no traffic and changes nothing.\n",
     );
     out
 }
@@ -2517,6 +2553,35 @@ mod tests {
         assert!(text.contains("6379"));
         assert!(text.contains("worth a look"));
         assert!(text.contains("No network traffic was sent"));
+        // Fixture reports carry the not-collected firewall default.
+        assert!(text.contains("Firewall:"));
+        assert!(text.contains("could not be verified"));
+    }
+
+    #[test]
+    fn net_render_shows_active_firewall() {
+        use clinic_core::firewall::FirewallState;
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        std::fs::write(
+            proc_root.join("net").join("tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:18EB 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 44444 1 0000000000000000 100 0 0 10 0\n",
+        )
+        .unwrap();
+        let mut report = net_collect_from(&proc_root, &NetOptions::default());
+        report.firewall = clinic_core::firewall::FirewallSummary {
+            state: FirewallState::Active,
+            tool: Some("firewalld".to_string()),
+            default_input_policy: Some("reject".to_string()),
+            open_ports: Vec::new(),
+            open_services: vec!["ssh".to_string()],
+            rules_known: true,
+            detail: "firewalld is running.".to_string(),
+        };
+        let text = render_net(&report);
+        assert!(text.contains("firewalld is active, default incoming policy reject"));
+        assert!(text.contains("Open services: ssh"));
     }
 
     #[test]

@@ -115,6 +115,19 @@ this machine, the local network, or the internet, and the owning process.
 Transitional states (TIME_WAIT, CLOSE_WAIT, and friends) are counted and
 explained; TIME_WAIT in particular is normal and the report says why.
 
+The report also carries the host firewall state: whether ufw, firewalld,
+nftables, or iptables is guarding the listening ports, its default
+incoming policy, and the ports and services it lists as open when its
+rules can be read. When the firewall is active and a reachable listener
+is missing from its open list, net says the firewall likely blocks
+outside access to it, so a shielded service does not read as exposed.
+When the firewall is off while ports listen on the network, net names
+it and points at `clinic check`, where the `firewall` check weighs the
+exposure in the health score with the safe enable commands. Reading
+nftables and iptables rules needs administrator access; without it the
+state reports as unverified instead of guessed, and `sudo clinic net`
+verifies it. Net never changes firewall rules.
+
 Net reads the kernel socket tables (`/proc/net/tcp*`, `udp*`) and maps
 sockets to processes through `/proc/<pid>/fd`. It sends no traffic and
 does no name lookups, so addresses stay numeric. Sockets owned by other

@@ -17,6 +17,7 @@ pub mod disk_pressure;
 pub mod distro_eol;
 pub mod docker;
 pub mod failed_units;
+pub mod firewall;
 pub mod giant_files;
 pub mod journal;
 pub(crate) mod kernel_versions;
@@ -79,6 +80,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
+        Box::new(firewall::FirewallCheck),
     ]
 }
 

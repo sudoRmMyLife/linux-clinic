@@ -135,5 +135,6 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `ssh-perms` | Hygiene | SSH key/config permissions |
 | `world-writable` | Hygiene | World-writable paths under `$HOME` |
 | `ports` | Hygiene | Listening ports + risky exposures |
+| `firewall` | Hygiene | Host firewall state (ufw, firewalld, nftables, iptables) against the exposed listening ports: installed but off, or no tool found, while ports listen on all interfaces. Report only with safe enable commands (SSH allowed first); a state that cannot be verified without administrator access skips with that reason, and containers skip because the host firewall guards them |
 
 The `vitals`, `logs`, and `net` commands are tools, not checks: they read system state and explain it, but they do not produce findings or deductions. They are documented in [docs/tools.md](docs/tools.md).

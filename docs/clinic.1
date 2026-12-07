@@ -215,8 +215,13 @@ Only this unit, for example sshd.service.
 .SS net
 List listening ports and active connections from the kernel socket
 tables, named by process where possible. Each listener gets an
-expected or worth-a-look read with the reason. Sends no network
-traffic and does no name lookups.
+expected or worth-a-look read with the reason. The report also
+carries the host firewall state (ufw, firewalld, nftables, or
+iptables): whether it guards the ports, its default incoming
+policy, and the ports and services it lists as open when its rules
+can be read. Reading nftables and iptables rules needs
+administrator access; without it the state reports as unverified.
+Sends no network traffic and does no name lookups.
 .TP
 .B \-\-json
 Print the report as JSON. Carries a

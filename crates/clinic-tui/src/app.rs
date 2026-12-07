@@ -41,7 +41,7 @@ pub const TOOLS: &[ToolEntry] = &[
     ToolEntry {
         name: "net",
         blurb: "listening ports and connections, explained",
-        detail: "Listening ports and active connections named by process, each with an expected or worth-a-look read. Sends no traffic and does no name lookups.",
+        detail: "Listening ports and active connections named by process, each with an expected or worth-a-look read, plus whether the host firewall guards the ports. Sends no traffic and does no name lookups.",
     },
     ToolEntry {
         name: "space",

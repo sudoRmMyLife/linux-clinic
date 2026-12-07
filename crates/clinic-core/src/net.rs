@@ -20,6 +20,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::firewall::{FirewallState, FirewallSummary};
 use crate::sys;
 
 const MAX_SOCKETS: usize = 20_000;
@@ -137,6 +138,11 @@ pub struct NetReport {
     pub generated_at_unix: u64,
     pub generated_at: String,
     pub listeners: Vec<ListenerInfo>,
+    /// Whether a host firewall guards the listening ports. Added
+    /// after the first contract release; older JSON loads with the
+    /// unknown default.
+    #[serde(default)]
+    pub firewall: FirewallSummary,
     pub connections: Vec<ConnectionInfo>,
     pub hidden_connections: usize,
     /// Counts of TCP states other than listening and established.
@@ -152,11 +158,26 @@ fn default_schema_version() -> u32 {
 
 /// Collect the network report from the real system.
 pub fn collect_net(options: &NetOptions) -> NetReport {
-    collect_from(Path::new("/proc"), options)
+    collect_from_with(
+        Path::new("/proc"),
+        options,
+        crate::firewall::collect_firewall(),
+    )
 }
 
-/// Collect from an explicit procfs root. Tests point this at fixtures.
+/// Collect from an explicit procfs root. Tests point this at
+/// fixtures; the firewall summary stays at its not-collected
+/// default so fixture reports do not depend on the machine
+/// running the test.
 pub fn collect_from(proc_root: &Path, options: &NetOptions) -> NetReport {
+    collect_from_with(proc_root, options, FirewallSummary::default())
+}
+
+fn collect_from_with(
+    proc_root: &Path,
+    options: &NetOptions,
+    firewall: FirewallSummary,
+) -> NetReport {
     let mut unavailable: Vec<String> = Vec::new();
     let mut sockets: Vec<RawSocket> = Vec::new();
     let mut any_table = false;
@@ -185,7 +206,7 @@ pub fn collect_from(proc_root: &Path, options: &NetOptions) -> NetReport {
         .map(|t| parse_net_dev(&t))
         .unwrap_or_default();
 
-    build_report(sockets, &owners, interfaces, unavailable, options)
+    build_report(sockets, &owners, interfaces, unavailable, options, firewall)
 }
 
 fn build_report(
@@ -194,6 +215,7 @@ fn build_report(
     interfaces: Vec<InterfaceInfo>,
     mut unavailable: Vec<String>,
     options: &NetOptions,
+    firewall: FirewallSummary,
 ) -> NetReport {
     let mut listener_sockets: Vec<&RawSocket> = Vec::new();
     let mut established: Vec<&RawSocket> = Vec::new();
@@ -262,7 +284,18 @@ fn build_report(
         .collect();
     other_states.sort_by_key(|s| std::cmp::Reverse(s.count));
 
-    let notes = net_notes(&listeners, &established, &other_states, total_connections);
+    let notes = net_notes(
+        &listeners,
+        &established,
+        &other_states,
+        total_connections,
+        &firewall,
+    );
+
+    if firewall.state == FirewallState::Unknown && firewall.detail != crate::firewall::NOT_COLLECTED
+    {
+        unavailable.push(format!("Firewall state: {}", firewall.detail));
+    }
 
     let unnamed = sockets
         .iter()
@@ -280,6 +313,7 @@ fn build_report(
         generated_at_unix: now,
         generated_at: sys::format_datetime_z(now),
         listeners,
+        firewall,
         connections,
         hidden_connections,
         other_states,
@@ -294,6 +328,7 @@ fn net_notes(
     established: &[&RawSocket],
     other_states: &[StateCount],
     _total_connections: usize,
+    firewall: &FirewallSummary,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let loopback = listeners
@@ -323,6 +358,7 @@ fn net_notes(
             look
         ));
     }
+    notes.extend(firewall_notes(listeners, firewall));
     if !established.is_empty() {
         let mut this_machine = 0;
         let mut local = 0;
@@ -359,6 +395,91 @@ fn net_notes(
     notes.push(
         "This list comes from the kernel's local socket tables. No network traffic was sent to build it, and addresses are shown as numbers because looking up names would need network queries.".to_string(),
     );
+    notes
+}
+
+/// Firewall-aware notes: whether anything guards the reachable
+/// listeners, and whether the firewall's open list matches them.
+/// A mismatch in the safe direction (listening but not open) means
+/// the firewall likely blocks outside access, which is worth
+/// saying plainly instead of leaving the listener looking exposed.
+fn firewall_notes(listeners: &[ListenerInfo], firewall: &FirewallSummary) -> Vec<String> {
+    let mut notes = Vec::new();
+    let reachable: Vec<&ListenerInfo> = listeners
+        .iter()
+        .filter(|l| l.scope != Scope::Loopback)
+        .collect();
+    let tool = firewall.tool.as_deref().unwrap_or("the host firewall");
+    match firewall.state {
+        FirewallState::Inactive => {
+            if reachable.is_empty() {
+                notes.push(format!(
+                    "The host firewall ({}) is off. Nothing listens on the network right now, so the exposure is theoretical; turning it on is still good practice before that changes.",
+                    tool
+                ));
+            } else {
+                notes.push(format!(
+                    "Worth a look: the host firewall ({}) is off while {} port(s) listen on the network. `clinic check` reports this as a finding with the commands to turn it on safely.",
+                    tool,
+                    reachable.len()
+                ));
+            }
+        }
+        FirewallState::NotInstalled => {
+            if !reachable.is_empty() {
+                notes.push(format!(
+                    "No host firewall tool was found on this machine while {} port(s) listen on the network. A router or cloud network may still shield them; `clinic check` weighs this in the health score.",
+                    reachable.len()
+                ));
+            }
+        }
+        FirewallState::Active => {
+            if firewall.default_input_policy.as_deref() == Some("accept") {
+                notes.push(format!(
+                    "The host firewall ({}) is running, but its default policy accepts incoming traffic, so only its explicit rules guard the listening ports.",
+                    tool
+                ));
+            } else if firewall.rules_known
+                && matches!(
+                    firewall.default_input_policy.as_deref(),
+                    Some("drop") | Some("reject")
+                )
+            {
+                let blocked: Vec<String> = reachable
+                    .iter()
+                    .filter(|l| !firewall.covers(l.port, l.proto.label()))
+                    .map(|l| format!("{}/{}", l.port, l.proto.label()))
+                    .collect();
+                if blocked.is_empty() {
+                    if !reachable.is_empty() {
+                        notes.push(format!(
+                            "The host firewall ({}) is active, and every reachable listener matches its open list. The firewall, not this list, decides who can actually connect.",
+                            tool
+                        ));
+                    }
+                } else {
+                    let shown: Vec<&str> = blocked.iter().take(3).map(|s| s.as_str()).collect();
+                    let extra = if blocked.len() > 3 {
+                        format!(" and {} more", blocked.len() - 3)
+                    } else {
+                        String::new()
+                    };
+                    notes.push(format!(
+                        "The host firewall ({}) is active and does not list {} as open{}, so it likely blocks outside access to those listener(s). If a service should be reachable, open its port in the firewall; if not, it is already shielded.",
+                        tool,
+                        shown.join(", "),
+                        extra
+                    ));
+                }
+            } else if !reachable.is_empty() {
+                notes.push(format!(
+                    "The host firewall ({}) is active. It decides who can actually reach the listening ports above.",
+                    tool
+                ));
+            }
+        }
+        FirewallState::Unknown => {}
+    }
     notes
 }
 

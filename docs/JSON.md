@@ -257,6 +257,7 @@ descending, then by recency. Each group:
 | `schema_version` | integer | Currently 1 |
 | `generated_at_unix`, `generated_at` | integer, string | As above |
 | `listeners` | array | Listening ports, sorted by port, then protocol |
+| `firewall` | object | Host firewall state (below). Absent in JSON written before the firewall object existed; consumers must treat a missing `firewall` as state `unknown` |
 | `connections` | array | Active connections, sorted by process name, then remote address |
 | `hidden_connections` | integer | Connections beyond the `--limit` cap (clamped to 1-200) |
 | `other_states` | array | Counts of transitional TCP states, by count descending |
@@ -276,6 +277,18 @@ Each listener:
 | `service` | string or null | What this port usually is, when recognized (prose) |
 | `verdict` | string | `expected` or `worth a look` |
 | `explanation` | string | Why that verdict, prose |
+
+The `firewall` object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `state` | string | `active` (a firewall guards incoming traffic), `inactive` (installed but off, or rules that guard nothing), `not-installed` (no firewall tooling found), or `unknown` (tooling exists but the state could not be verified, usually because reading rules needs administrator access; containers also report `unknown`) |
+| `tool` | string or null | `ufw`, `firewalld`, `nftables`, or `iptables`; null when no tool was found or the state cannot be tied to one tool |
+| `default_input_policy` | string or null | `drop`, `reject`, or `accept`; null when it cannot be read |
+| `open_ports` | array of strings | Ports the firewall lists as open, as `22/tcp`, sorted by port then protocol, at most 50. Empty when no rules could be read |
+| `open_services` | array of strings | Named services the firewall lists as open (firewalld service names, ufw app profiles), sorted, at most 50 |
+| `rules_known` | boolean | True when the open lists reflect rules the clinic actually read. False when they are empty because the rules need administrator access; an empty list with `rules_known` false means "not read", never "nothing open" |
+| `detail` | string | Plain-language read of the state and its limits (prose) |
 
 Each connection: `proto`, `local` and `remote` (display
 `address:port` strings; IPv6 in brackets), `state` (a TCP state

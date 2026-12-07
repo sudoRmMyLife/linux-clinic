@@ -8,16 +8,16 @@ use clinic_core::{
 pub struct PortsCheck;
 
 #[derive(Debug, Clone, PartialEq)]
-struct Listener {
-    addr: String,
-    port: u16,
-    process: Option<String>,
-    exposed: bool,       // bound to 0.0.0.0 / [::] / *
-    proto: &'static str, // "tcp" or "udp"
+pub(crate) struct Listener {
+    pub(crate) addr: String,
+    pub(crate) port: u16,
+    pub(crate) process: Option<String>,
+    pub(crate) exposed: bool,       // bound to 0.0.0.0 / [::] / *
+    pub(crate) proto: &'static str, // "tcp" or "udp"
 }
 
 /// Ports that should never face the network unguarded.
-const RISKY_PORTS: &[(u16, &str)] = &[
+pub(crate) const RISKY_PORTS: &[(u16, &str)] = &[
     (21, "FTP (plaintext credentials)"),
     (23, "Telnet (plaintext everything)"),
     (69, "TFTP (no authentication)"),
@@ -121,7 +121,7 @@ impl Check for PortsCheck {
     }
 }
 
-fn listeners() -> Option<Vec<Listener>> {
+pub(crate) fn listeners() -> Option<Vec<Listener>> {
     // TCP and UDP: several risky services (TFTP, rpcbind, NFS) speak UDP.
     if let Some(out) = sys::run_capture("ss", &["-tulnpH"]) {
         if out.success {

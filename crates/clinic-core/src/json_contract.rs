@@ -794,6 +794,7 @@ mod tests {
                 "generated_at_unix",
                 "generated_at",
                 "listeners",
+                "firewall",
                 "connections",
                 "hidden_connections",
                 "other_states",
@@ -804,6 +805,27 @@ mod tests {
         );
         assert_eq!(v["schema_version"], 1);
         assert_timestamp(&v);
+
+        // Fixture reports carry the not-collected firewall default.
+        let fw = &v["firewall"];
+        expect_keys(
+            fw,
+            &[
+                "state",
+                "tool",
+                "default_input_policy",
+                "open_ports",
+                "open_services",
+                "rules_known",
+                "detail",
+            ],
+        );
+        assert_eq!(fw["state"], "unknown");
+        assert!(fw["tool"].is_null());
+        assert!(fw["default_input_policy"].is_null());
+        assert_eq!(fw["open_ports"].as_array().unwrap().len(), 0);
+        assert_eq!(fw["open_services"].as_array().unwrap().len(), 0);
+        assert_eq!(fw["rules_known"], false);
 
         let listeners = v["listeners"].as_array().unwrap();
         assert_eq!(listeners.len(), 1);
@@ -860,6 +882,37 @@ mod tests {
         assert_eq!(value(&Proto::Udp), "udp");
         assert_eq!(value(&Scope::AllInterfaces), "all-interfaces");
         assert_eq!(value(&Scope::Specific), "specific");
+        assert_eq!(value(&crate::firewall::FirewallState::Active), "active");
+        assert_eq!(value(&crate::firewall::FirewallState::Inactive), "inactive");
+        assert_eq!(
+            value(&crate::firewall::FirewallState::NotInstalled),
+            "not-installed"
+        );
+        assert_eq!(value(&crate::firewall::FirewallState::Unknown), "unknown");
+    }
+
+    #[test]
+    fn net_firewall_active_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = net::collect_from(&dir.path().join("nope"), &NetOptions::default());
+        report.firewall = crate::firewall::FirewallSummary {
+            state: crate::firewall::FirewallState::Active,
+            tool: Some("ufw".to_string()),
+            default_input_policy: Some("drop".to_string()),
+            open_ports: vec!["22/tcp".to_string()],
+            open_services: vec!["OpenSSH".to_string()],
+            rules_known: true,
+            detail: "ufw is active.".to_string(),
+        };
+        let v = value(&report);
+        let fw = &v["firewall"];
+        assert_eq!(fw["state"], "active");
+        assert_eq!(fw["tool"], "ufw");
+        assert_eq!(fw["default_input_policy"], "drop");
+        assert_eq!(fw["open_ports"][0], "22/tcp");
+        assert_eq!(fw["open_services"][0], "OpenSSH");
+        assert_eq!(fw["rules_known"], true);
+        assert_round_trip::<NetReport>(&v);
     }
 
     #[test]
@@ -869,9 +922,12 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        // JSON written before the firewall object existed.
+        obj.remove("firewall");
         obj.insert("future_field".into(), serde_json::json!(null));
         let back: NetReport = serde_json::from_value(v).expect("old net JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert_eq!(back.firewall.state, crate::firewall::FirewallState::Unknown);
     }
 
     // ---- space ------------------------------------------------------------
