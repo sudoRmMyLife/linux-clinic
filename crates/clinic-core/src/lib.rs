@@ -10,23 +10,26 @@
 //! - `snapshot`: change tracking between checkups.
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
 //! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
-//!   `packages`, `users`, `hardware`, `history`, `jobs`:
-//!   read-only system tools behind the `clinic vitals`,
-//!   `clinic logs`, `clinic net`, `clinic space`, `clinic
-//!   boot`, `clinic services`, `clinic packages`, `clinic
-//!   users`, `clinic hardware`, `clinic history`, and
-//!   `clinic jobs` commands. They only read local system
-//!   state (procfs, sysfs, the journal, log files, folder
-//!   sizes, boot timing, service records, package records,
-//!   account files, hardware records, the clinic's own
-//!   checkup snapshots, schedule records) and never make
-//!   network calls.
+//!   `packages`, `users`, `hardware`, `history`, `jobs`,
+//!   `bundle`: read-only system tools behind the `clinic
+//!   vitals`, `clinic logs`, `clinic net`, `clinic space`,
+//!   `clinic boot`, `clinic services`, `clinic packages`,
+//!   `clinic users`, `clinic hardware`, `clinic history`,
+//!   `clinic jobs`, and `clinic bundle` commands. They only
+//!   read local system state (procfs, sysfs, the journal,
+//!   log files, folder sizes, boot timing, service records,
+//!   package records, account files, hardware records, the
+//!   clinic's own checkup snapshots, schedule records) and
+//!   never make network calls. `bundle` summarizes the
+//!   checkup and the other tools into one paste-ready
+//!   support report with private details left out.
 //!   `boot` also carries the unit knowledge base the boot-blame
 //!   check judges with and the services tool explains with.
 //!   `packages` carries the orphan and update parsers the
 //!   packages check counts with.
 
 pub mod boot;
+pub mod bundle;
 pub mod check;
 pub mod config;
 pub mod distro;
@@ -50,6 +53,9 @@ pub mod users;
 pub mod vitals;
 
 pub use boot::{collect_boot, BootOptions, BootReport};
+pub use bundle::{
+    build_bundle, collect_bundle, BundleInput, BundleOptions, BundleReport, Redaction,
+};
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
 pub use distro::{DistroFamily, DistroInfo, PackageManager};

@@ -178,6 +178,16 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(bundle)
+_arguments "${_arguments_options[@]}" : \
+'--out=[Write the bundle to this file instead of printing it]:PATH:_files' \
+'--top=[How many top findings to list]:TOP:_default' \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the bundle as JSON (for scripts and CI)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
@@ -270,6 +280,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(bundle)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (config)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -310,6 +324,7 @@ _clinic_commands() {
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
+'bundle:Assemble a support bundle\: one paste-ready report with the health score, machine, boot, services, packages, accounts, scheduled jobs, recent errors, and trend, with private details left out. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -320,6 +335,11 @@ _clinic_commands() {
 _clinic__subcmd__boot_commands() {
     local commands; commands=()
     _describe -t commands 'clinic boot commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__bundle_commands] )) ||
+_clinic__subcmd__bundle_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic bundle commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__card_commands] )) ||
 _clinic__subcmd__card_commands() {
@@ -375,6 +395,7 @@ _clinic__subcmd__help_commands() {
 'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
+'bundle:Assemble a support bundle\: one paste-ready report with the health score, machine, boot, services, packages, accounts, scheduled jobs, recent errors, and trend, with private details left out. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
 'help:Print this message or the help of the given subcommand(s)' \
@@ -385,6 +406,11 @@ _clinic__subcmd__help_commands() {
 _clinic__subcmd__help__subcmd__boot_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help boot commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__help__subcmd__bundle_commands] )) ||
+_clinic__subcmd__help__subcmd__bundle_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help bundle commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__help__subcmd__card_commands] )) ||
 _clinic__subcmd__help__subcmd__card_commands() {

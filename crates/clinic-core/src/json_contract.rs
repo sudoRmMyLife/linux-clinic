@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The twelve `--json` outputs are a promise to scripts and CI, written
+//! The thirteen `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -17,6 +17,7 @@ mod tests {
     use serde_json::Value;
 
     use crate::boot::{self, BootOptions, BootReport};
+    use crate::bundle::{self, BundleOptions, BundleReport};
     use crate::check::{run_checks, Check, CheckContext, CheckOutcome, Report};
     use crate::config::Config;
     use crate::distro::{DistroFamily, DistroInfo};
@@ -2296,6 +2297,383 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: UsersReport = serde_json::from_value(v).expect("old users JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- bundle -----------------------------------------------------------
+
+    #[test]
+    fn bundle_shape() {
+        let report = bundle::fixture_bundle();
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "clinic_version",
+                "verdict",
+                "notes",
+                "distro",
+                "health",
+                "machine",
+                "now",
+                "boot",
+                "services",
+                "packages",
+                "accounts",
+                "scheduled",
+                "errors",
+                "trend",
+                "privacy",
+                "unavailable",
+                "unavailable_total",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Ready to share");
+        assert!(!v["clinic_version"].as_str().unwrap().is_empty());
+
+        expect_keys(&v["distro"], &["name", "id", "version_id", "family"]);
+        assert_eq!(v["distro"]["name"], "Ubuntu");
+        assert_eq!(v["distro"]["family"], "debian");
+
+        let health = &v["health"];
+        expect_keys(
+            health,
+            &[
+                "score",
+                "mood",
+                "findings_total",
+                "findings_by_severity",
+                "reclaimable_bytes",
+                "flagged_bytes",
+                "flagged_seconds",
+                "categories",
+                "top_findings",
+                "hidden_findings",
+                "skipped",
+                "skipped_total",
+                "hidden_skipped",
+                "changes",
+            ],
+        );
+        assert_eq!(health["score"], 87);
+        assert_eq!(health["mood"], "healthy");
+        expect_keys(
+            &health["findings_by_severity"],
+            &["info", "low", "medium", "high", "critical"],
+        );
+        assert_eq!(health["findings_by_severity"]["critical"], 1);
+        assert_eq!(health["categories"].as_array().unwrap().len(), 6);
+        expect_keys(
+            &health["categories"][0],
+            &["category", "weight", "deducted"],
+        );
+        assert_eq!(health["categories"][0]["category"], "disk-pressure");
+        let findings = health["top_findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 8);
+        expect_keys(
+            &findings[0],
+            &[
+                "id", "title", "severity", "family", "points", "reason", "fixable", "bytes",
+                "seconds",
+            ],
+        );
+        assert_eq!(findings[0]["severity"], "critical");
+        assert_eq!(findings[0]["family"], "disk");
+        assert_eq!(findings[0]["points"], 8.0);
+        assert_eq!(findings[0]["fixable"], false);
+        assert!(findings[0]["bytes"].is_null());
+        assert!(findings[1]["title"].as_str().unwrap().contains("~/Videos"));
+        assert_eq!(findings[1]["fixable"], true);
+        expect_keys(&health["skipped"][0], &["check_id", "reason"]);
+
+        let machine = &v["machine"];
+        expect_keys(
+            machine,
+            &[
+                "system",
+                "cpu_model",
+                "physical_cores",
+                "threads",
+                "max_mhz",
+                "memory_total_bytes",
+                "swap_total_bytes",
+                "kernel_version",
+                "architecture",
+                "disks",
+                "disks_total",
+                "hidden_disks",
+                "graphics",
+                "hidden_graphics",
+            ],
+        );
+        expect_keys(
+            &machine["system"],
+            &[
+                "vendor",
+                "product",
+                "board",
+                "chassis",
+                "firmware_version",
+                "firmware_date",
+                "virtual_machine",
+            ],
+        );
+        assert!(machine["system"]["virtual_machine"].is_null());
+        expect_keys(
+            &machine["disks"][0],
+            &["name", "model", "size_bytes", "kind", "holds_system"],
+        );
+        assert_eq!(machine["disks"][0]["kind"], "nvme");
+        assert_eq!(machine["disks"][0]["holds_system"], true);
+        expect_keys(&machine["graphics"][0], &["name", "vendor", "driver"]);
+
+        let now = &v["now"];
+        expect_keys(
+            now,
+            &[
+                "verdict",
+                "cpu_busy_percent",
+                "cpu_cores",
+                "load",
+                "memory",
+                "uptime_seconds",
+                "hottest_temperature",
+                "top_cpu",
+                "top_memory",
+            ],
+        );
+        expect_keys(
+            &now["load"],
+            &["one", "five", "fifteen", "running", "total_tasks"],
+        );
+        expect_keys(
+            &now["memory"],
+            &[
+                "total_bytes",
+                "available_bytes",
+                "used_bytes",
+                "swap_total_bytes",
+                "swap_used_bytes",
+            ],
+        );
+        expect_keys(&now["hottest_temperature"], &["label", "celsius"]);
+        // Processes carry names and numbers, never a command line.
+        expect_keys(
+            &now["top_cpu"][0],
+            &["name", "cpu_percent", "cpu_share_percent", "rss_bytes"],
+        );
+        assert_eq!(now["top_cpu"][0]["name"], "fixture");
+
+        let boot = &v["boot"];
+        expect_keys(
+            boot,
+            &[
+                "verdict",
+                "total_seconds",
+                "partial",
+                "phases",
+                "slowest",
+                "failed_units",
+                "failed_total",
+                "system_state",
+            ],
+        );
+        assert!(boot["total_seconds"].is_null());
+        assert_eq!(boot["partial"], true);
+        expect_keys(
+            &boot["phases"][0],
+            &["phase", "seconds", "percent_of_total"],
+        );
+        assert_eq!(boot["phases"][0]["phase"], "kernel");
+        expect_keys(&boot["slowest"][0], &["unit", "seconds"]);
+
+        expect_keys(
+            &v["services"],
+            &[
+                "verdict",
+                "installed",
+                "running",
+                "running_system",
+                "running_user",
+                "finished",
+                "enabled_at_boot",
+                "enabled_not_running",
+                "failed",
+                "failed_total",
+                "masked",
+            ],
+        );
+        assert_eq!(v["services"]["failed"][0], "sshd.service");
+
+        let packages = &v["packages"];
+        expect_keys(
+            packages,
+            &[
+                "verdict",
+                "package_manager",
+                "installed",
+                "size_known",
+                "total_size_bytes",
+                "manual_count",
+                "dependency_count",
+                "foreign_count",
+                "held_count",
+                "orphan_count",
+                "orphan_size_bytes",
+                "pending_updates",
+                "security_updates",
+                "cache_bytes",
+                "snap_packages",
+                "flatpak_apps",
+                "flatpak_runtimes",
+                "biggest",
+            ],
+        );
+        assert_eq!(packages["package_manager"], "apt");
+        assert!(packages["foreign_count"].is_null());
+        expect_keys(&packages["biggest"][0], &["name", "version", "size_bytes"]);
+
+        expect_keys(
+            &v["accounts"],
+            &[
+                "verdict",
+                "accounts_total",
+                "human_accounts",
+                "system_accounts",
+                "root_accounts",
+                "administrators",
+                "can_log_in",
+                "hidden_users",
+                "empty_passwords",
+                "extra_root_accounts",
+                "passwordless_root",
+                "root_equivalent_members",
+                "system_login_shells",
+                "failed_logins_sampled",
+                "shadow_readable",
+                "sudoers_readable",
+            ],
+        );
+        assert_eq!(v["accounts"]["administrators"], 2);
+        assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
+
+        let scheduled = &v["scheduled"];
+        expect_keys(
+            scheduled,
+            &[
+                "verdict",
+                "timers",
+                "timers_waiting",
+                "cron_entries",
+                "anacron_entries",
+                "problems",
+                "attention",
+                "attention_total",
+                "hidden_attention",
+                "next_job",
+                "at_queued",
+            ],
+        );
+        expect_keys(&scheduled["attention"][0], &["kind", "subject"]);
+        assert_eq!(
+            scheduled["attention"][0]["kind"],
+            "timer-enabled-not-running"
+        );
+        expect_keys(
+            &scheduled["next_job"],
+            &["unit", "schedule_words", "next_run_unix", "next_run_at"],
+        );
+        assert_eq!(scheduled["next_job"]["unit"], "backup.timer");
+
+        let errors = &v["errors"];
+        expect_keys(
+            errors,
+            &[
+                "source",
+                "window",
+                "scanned",
+                "total_errors",
+                "groups",
+                "hidden_groups",
+                "busiest",
+            ],
+        );
+        assert_eq!(errors["source"], "journal");
+        // Groups carry no message text: no sample, no signature.
+        expect_keys(
+            &errors["groups"][0],
+            &[
+                "unit",
+                "count",
+                "worst_priority",
+                "first_seen_unix",
+                "last_seen_unix",
+                "hint",
+            ],
+        );
+        expect_keys(&errors["busiest"], &["unit", "count"]);
+
+        let trend = &v["trend"];
+        expect_keys(
+            trend,
+            &[
+                "verdict",
+                "checkups",
+                "first_score",
+                "latest_score",
+                "score_change",
+                "best_score",
+                "worst_score",
+                "average_score",
+                "span_days",
+                "sparkline",
+            ],
+        );
+        assert_eq!(trend["score_change"], -10);
+
+        expect_keys(&v["privacy"], &["excluded", "redactions"]);
+        assert!(v["unavailable_total"].as_u64().unwrap() >= 1);
+
+        assert_round_trip::<BundleReport>(&v);
+
+        // With fewer than two recorded checkups the trend is
+        // null, never absent.
+        let mut f = bundle::fixture_reports();
+        f.history.summary = None;
+        let bare = bundle::build_bundle(
+            &bundle::BundleInput {
+                report: &f.report,
+                vitals: &f.vitals,
+                hardware: &f.hardware,
+                boot: &f.boot,
+                services: &f.services,
+                packages: &f.packages,
+                users: &f.users,
+                jobs: &f.jobs,
+                logs: &f.logs,
+                history: &f.history,
+                now_unix: 1_796_601_600,
+            },
+            &bundle::fixture_redaction(),
+            &BundleOptions::default(),
+        );
+        let v = value(&bare);
+        assert!(v["trend"].is_null());
+    }
+
+    #[test]
+    fn bundle_old_json_still_loads() {
+        let report = bundle::fixture_bundle();
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 }

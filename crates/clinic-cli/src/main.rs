@@ -16,11 +16,11 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_hardware, collect_history, collect_jobs, collect_logs, collect_net,
-    collect_packages, collect_services, collect_space, collect_users, collect_vitals, run_checks,
-    BootOptions, CheckContext, Config, Executor, HistoryOptions, JobsOptions, LogOptions,
-    NetOptions, PackagesOptions, Report, Safety, ServicesOptions, Snapshot, SnapshotStore,
-    SpaceOptions, VitalsOptions,
+    collect_boot, collect_bundle, collect_hardware, collect_history, collect_jobs, collect_logs,
+    collect_net, collect_packages, collect_services, collect_space, collect_users, collect_vitals,
+    run_checks, BootOptions, BundleOptions, CheckContext, Config, Executor, HistoryOptions,
+    JobsOptions, LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions,
+    Snapshot, SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -215,6 +215,24 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Assemble a support bundle: one paste-ready report
+    /// with the health score, machine, boot, services,
+    /// packages, accounts, scheduled jobs, recent errors,
+    /// and trend, with private details left out. Read-only
+    #[command(
+        long_about = "Assemble a support bundle: one paste-ready Markdown report for a forum post, an issue, or a chat with whoever is helping you. It carries the health score with its reasons and top findings, the machine and its kernel, how the machine is doing right now, the last boot, the services with any failures named, the packages with updates waiting, the accounts as counts only, the scheduled jobs worth a look, the recent error groups, and the score trend across recorded checkups.\n\nPrivate details stay out by construction: no account names or full names, no process command lines, no log message text, no network addresses, and no hardware serial numbers (the clinic never reads them). Home paths are shortened to ~ and personal user names in the remaining text are replaced, because finding titles can name files. Review the bundle before posting; the privacy section lists exactly what is left out.\n\nThe bundle runs a fresh checkup but records no snapshot, like the card and flex runs, so the trend comes from checkups recorded earlier. With --out the bundle writes to a file instead of standard output. Read-only: nothing on the system changes."
+    )]
+    Bundle {
+        /// Print the bundle as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// Write the bundle to this file instead of printing it
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// How many top findings to list
+        #[arg(long, default_value_t = 8)]
+        top: usize,
+    },
     /// Show the effective configuration, or create a starter config file
     Config {
         /// Write a starter config file with every option explained
@@ -348,6 +366,10 @@ fn run() -> Result<()> {
         Some(Commands::Hardware { json }) => cmd_hardware(json),
         Some(Commands::History { json, flex, top }) => cmd_history(json, flex, top),
         Some(Commands::Jobs { json }) => cmd_jobs(json),
+        Some(Commands::Bundle { json, out, top }) => {
+            require_home()?;
+            cmd_bundle(config_path, json, out, top)
+        }
         Some(Commands::Config { init }) => cmd_config(config_path, init),
         Some(Commands::Completions { shell }) => cmd_completions(shell),
     }
@@ -547,6 +569,45 @@ fn cmd_jobs(json: bool) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_jobs(&report));
+    }
+    Ok(())
+}
+
+fn cmd_bundle(
+    config_path: Option<&std::path::Path>,
+    json: bool,
+    out: Option<PathBuf>,
+    top: usize,
+) -> Result<()> {
+    let config = load_config(config_path)?;
+    // A share run, like the card: a fresh checkup, but no
+    // snapshot recorded, so the trend reads earlier checkups.
+    let report = checkup(&config, false);
+    let bundle = collect_bundle(&report, &BundleOptions { top });
+    let text = if json {
+        format!("{}\n", serde_json::to_string_pretty(&bundle)?)
+    } else {
+        tools::render_bundle(&bundle)
+    };
+    match out {
+        Some(path) => {
+            std::fs::write(&path, text).map_err(|e| {
+                anyhow::anyhow!(
+                    "could not write {} (current directory: {}): {}",
+                    path.display(),
+                    std::env::current_dir()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_else(|_| "unknown".to_string()),
+                    e
+                )
+            })?;
+            println!(
+                "Wrote {} (health score {}/100). Review it, then share it anywhere.",
+                path.display(),
+                bundle.health.score
+            );
+        }
+        None => emit(&text),
     }
     Ok(())
 }
@@ -1097,6 +1158,48 @@ mod completions_tests {
         assert!(
             Cli::try_parse_from(["clinic", "completions"]).is_err(),
             "the shell argument is required"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bundle_cli_tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands};
+
+    #[test]
+    fn bundle_command_parses() {
+        let cli = Cli::try_parse_from(["clinic", "bundle"]).expect("plain bundle parses");
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Bundle {
+                json: false,
+                out: None,
+                top: 8
+            })
+        ));
+        let cli = Cli::try_parse_from([
+            "clinic",
+            "bundle",
+            "--json",
+            "--out",
+            "bundle.json",
+            "--top",
+            "3",
+        ])
+        .expect("bundle with flags parses");
+        match cli.command {
+            Some(Commands::Bundle { json, out, top }) => {
+                assert!(json);
+                assert_eq!(out.unwrap().to_string_lossy(), "bundle.json");
+                assert_eq!(top, 3);
+            }
+            _ => panic!("expected the bundle command"),
+        }
+        assert!(
+            Cli::try_parse_from(["clinic", "bundle", "--demo"]).is_err(),
+            "bundle has no demo mode: it always reads the real machine"
         );
     }
 }

@@ -57,6 +57,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic jobs
 [\fB\-\-json\fR]
 .br
+.B clinic bundle
+[\fB\-\-json\fR] [\fB\-\-out\fR \fIPATH\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic config
 [\fB\-\-init\fR]
 .br
@@ -445,6 +448,39 @@ findings and their fixes, run
 Print the report as JSON. Carries a
 .B schema_version
 field (currently 1); see docs/JSON.md for the contract.
+.SS bundle
+Assemble a support bundle: one paste-ready Markdown
+report for a forum post, an issue, or a chat with whoever
+is helping you. It carries the health score with its
+reasons and top findings, the machine and its kernel, how
+the machine is doing right now, the last boot, the
+services with any failures named, the packages with
+updates waiting, the accounts as counts only, the
+scheduled jobs worth a look, the recent error groups, and
+the score trend across recorded checkups. Private details
+stay out by construction: no account names or full names,
+no process command lines, no log message text, no
+network addresses, and no hardware serial numbers (the
+clinic never reads them). Home paths are shortened to ~
+and personal user names in the remaining text are
+replaced, because finding titles can name files. Review
+the bundle before posting; its privacy section lists
+exactly what is left out. The bundle runs a fresh
+checkup but records no snapshot, like the card and flex
+runs, so the trend comes from checkups recorded earlier.
+Read-only: nothing on the system changes.
+.TP
+.B \-\-json
+Print the bundle as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-out \fIPATH\fR
+Write the bundle to this file instead of printing it.
+.TP
+.B \-\-top \fIN\fR
+How many top findings to list. Default 8. Findings beyond
+the cap are counted, not hidden silently.
 .SS config
 Show the effective configuration: files loaded, ignored checks, trash
 directory, score weights, and thresholds.
@@ -708,6 +744,14 @@ See what runs on a schedule, and whether any of it is quietly broken:
 .B clinic jobs
 .br
 .B clinic jobs \-\-json
+.RE
+.PP
+Assemble a support bundle to paste into a help request:
+.PP
+.RS
+.B clinic bundle
+.br
+.B clinic bundle \-\-out bundle.md
 .RE
 .SH "EXIT STATUS"
 .TP

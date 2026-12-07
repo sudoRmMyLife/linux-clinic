@@ -1,4 +1,4 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, bundle, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
@@ -6,7 +6,8 @@ right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went,
 what is running, what is installed, who can log in, what the
 machine is made of, how its health has moved over time, and what
-runs on a schedule. All of them are read-only. None of them makes network calls:
+runs on a schedule. The bundle gathers the checkup and the tools
+into one paste-ready support report. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
 the package manager's records, the account files, the hardware
@@ -514,6 +515,68 @@ report. Jobs reads schedule records only and changes
 nothing; the fixable timer findings and their fixes stay
 with `clinic check`.
 
+## `clinic bundle`
+
+One paste-ready support report, assembled from the
+checkup and the tools above.
+
+```bash
+clinic bundle                 # Markdown to standard output
+clinic bundle --out bundle.md # write it to a file
+clinic bundle --json          # the same bundle as JSON
+clinic bundle --top 15        # list more top findings
+```
+
+Asking for help usually means pasting facts: the distro,
+the kernel, the hardware, what failed, what the logs
+say. The bundle gathers those facts in one Markdown
+report with the clinic's diagnosis on top: the health
+score with its category table and top findings, the
+machine and its kernel, how the machine is doing right
+now, the last boot, the services with failures named,
+the packages with updates waiting, the accounts as
+counts only, the scheduled jobs worth a look, the
+recent error groups, and the score trend across
+recorded checkups.
+
+The bundle is made to be shared, so private details
+stay out by construction:
+
+- Account names, full names, home paths, and login
+  hosts never enter it. Accounts appear as counts:
+  how many personal accounts, how many administrators,
+  how many empty passwords, how much failed-login
+  pressure.
+- Process command lines and arguments never enter it.
+  Processes appear by name, with their processor and
+  memory use.
+- Log message text never enters it. Error groups carry
+  the unit, the count, the times, and the hint, so a
+  pasted bundle cannot leak a path or an address from
+  a log line.
+- Network addresses and connections never enter it:
+  the bundle has no network section. Listening-port
+  findings from the checkup can still appear by port
+  and process, as the checkup reports them.
+- Hardware serial numbers and UUIDs are never read by
+  the clinic at all.
+- Finding titles and reasons can name files, so home
+  paths are shortened to `~`, other home folders read
+  `/home/user`, and personal user names in the
+  remaining text become `user`.
+
+The bundle's privacy section lists all of this in the
+report itself. Still, review it before posting: finding
+titles can name files and services, and package and
+unit names are shown as they are.
+
+The bundle runs a fresh checkup but records no
+snapshot, like the card and flex runs, so the trend
+section reads checkups recorded earlier. Run
+`clinic check` first when the trend should include
+today. Bundle changes nothing; the fixes stay with
+`clinic check`.
+
 ## Configuration
 
 ```bash
@@ -584,14 +647,16 @@ Notes on individual settings:
 
 ## Safety notes for the tools
 
-- Vitals, logs, net, space, boot, services, and packages never change the
+- Vitals, logs, net, space, boot, services, packages, users,
+  hardware, history, jobs, and bundle never change the
   system. They read files and, for logs, run `journalctl` or
   `dmesg` in read-only modes with bounded output. Space reads
   folder sizes and runs `df` for the filesystem totals. Boot
   reads `systemd-analyze` and `systemctl` timing records.
   Services reads `systemctl` service records. Packages reads
   the package manager's local records and list commands, and
-  refreshes nothing.
+  refreshes nothing. Bundle assembles the other reports and
+  writes only where `--out` tells it to.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.

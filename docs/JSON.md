@@ -1,6 +1,6 @@
 # JSON output contract
 
-Twelve commands print JSON for scripts and CI:
+Thirteen commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -16,8 +16,9 @@ Twelve commands print JSON for scripts and CI:
 | `clinic hardware --json` | The hardware report |
 | `clinic history --json` | The history report |
 | `clinic jobs --json` | The jobs report |
+| `clinic bundle --json` | The support bundle |
 
-This page is the contract for those twelve documents. It says what
+This page is the contract for those thirteen documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -74,13 +75,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The twelve documents use two rules, frozen per document:
+The thirteen documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, packages, users, hardware, history, and jobs reports always
+- The vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, and bundle reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -805,6 +806,145 @@ Other users' crontabs need administrator access and are
 not read. Scripts should key on `summary`, `timers[].scope`,
 `cron[].source`, `attention[].kind`, and the unix times,
 never on the prose or the schedule words.
+
+## The support bundle (`clinic bundle --json`)
+
+The bundle summarizes the checkup and the read-only tools
+into one document made to be shared. It follows the null
+rule: fields are always present, and "no value" is null.
+Private details are excluded by construction (see
+`privacy` below); scripts can rely on that exclusion as
+part of the contract: no field carries an account name,
+a process command line, log message text, or a network
+address.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `clinic_version` | string | The clinic version that assembled the bundle |
+| `verdict` | string | `Ready to share`. Display text; use `health.score` and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `distro` | object | `name`, `id`, `version_id`, `family` (as in the checkup report) |
+| `health` | object | The checkup summary, see below |
+| `machine` | object | The hardware summary, see below |
+| `now` | object | The vitals summary, see below |
+| `boot` | object | The boot summary, see below |
+| `services` | object | The services summary, see below |
+| `packages` | object | The packages summary, see below |
+| `accounts` | object | Accounts in aggregate only, see below |
+| `scheduled` | object | The scheduled-jobs summary, see below |
+| `errors` | object | The recent-error summary, see below |
+| `trend` | object or null | The score trend across recorded checkups; null with fewer than two recorded checkups |
+| `privacy` | object | `excluded` and `redactions`: what never enters the bundle and what is rewritten in the text that remains (prose lists) |
+| `unavailable` | array of strings | Gaps from the source reports, each prefixed with its section (`vitals: `, `boot: `, ...). At most 30 listed |
+| `unavailable_total` | integer | Unavailable lines in total, listed plus hidden |
+
+Nested objects:
+
+- `health`: `score`, `mood` (as in the checkup report),
+  `findings_total`, `findings_by_severity` (`info`,
+  `low`, `medium`, `high`, `critical` counts),
+  `reclaimable_bytes`, `flagged_bytes`, `flagged_seconds`,
+  `categories` (the six score categories in fixed order;
+  each `category`, `weight`, `deducted`), `top_findings`
+  (checkup order, at most the `--top` count),
+  `hidden_findings`, `skipped` (checks that could not
+  run, at most 10; each `check_id` and prose `reason`),
+  `skipped_total`, `hidden_skipped`, and `changes`
+  (change lines from the checkup; bundle runs record no
+  snapshot, so this is usually empty).
+- `health.top_findings[]`: `id`, `title` (prose),
+  `severity` and `family` (as in the checkup report),
+  `points` and `reason` (the deduction after the
+  category cap; null when the finding deducts nothing),
+  `fixable` (true when `clinic fix <id>` offers a
+  treatment), `bytes` and `seconds` (the finding's
+  impact; null when absent).
+- `machine`: `system` (null when no firmware identity
+  could be read; `vendor`, `product`, `board`,
+  `chassis`, `firmware_version`, `firmware_date`,
+  `virtual_machine`, each null when unknown),
+  `cpu_model`, `physical_cores`, `threads`, `max_mhz`,
+  `memory_total_bytes`, `swap_total_bytes`,
+  `kernel_version`, `architecture` (each null when
+  unreadable), `disks` (system disk first, at most 8;
+  each `name`, `model`, `size_bytes`, `kind` as in the
+  hardware report, `holds_system`), `disks_total`,
+  `hidden_disks`, `graphics` (at most 4; each `name`,
+  `vendor`, `driver`), `hidden_graphics`.
+- `now`: `verdict` (the vitals verdict, prose),
+  `cpu_busy_percent`, `cpu_cores` (null when the
+  processor figures could not be read), `load` (`one`,
+  `five`, `fifteen`, `running`, `total_tasks`; null
+  when unreadable), `memory` (`total_bytes`,
+  `available_bytes`, `used_bytes`, `swap_total_bytes`,
+  `swap_used_bytes`; null when unreadable),
+  `uptime_seconds`, `hottest_temperature` (`label`,
+  `celsius`; null when no sensor could be read),
+  `top_cpu` and `top_memory` (at most 3 each; each
+  `name`, `cpu_percent`, `cpu_share_percent`,
+  `rss_bytes`. Names only: command lines never enter
+  the bundle).
+- `boot`: `verdict` (prose), `total_seconds` (null when
+  systemd reported no total), `partial` (true when
+  phases were reported without a total), `phases` (each
+  `phase`, `seconds`, `percent_of_total` as in the boot
+  report), `slowest` (at most 3; each `unit`,
+  `seconds`), `failed_units` (at most 10),
+  `failed_total`, `system_state` (null when unreadable).
+- `services`: `verdict` (prose), `installed`,
+  `running`, `running_system`, `running_user`,
+  `finished`, `enabled_at_boot`, `enabled_not_running`,
+  `failed` (failed unit names, at most 10),
+  `failed_total`, `masked`.
+- `packages`: `verdict` (prose), `package_manager`,
+  `installed`, `size_known`, `total_size_bytes`,
+  `manual_count`, `dependency_count`, `foreign_count`,
+  `held_count`, `orphan_count`, `orphan_size_bytes`,
+  `pending_updates`, `security_updates`, `cache_bytes`,
+  `snap_packages`, `flatpak_apps`, `flatpak_runtimes`
+  (null rules as in the packages report), and `biggest`
+  (at most 3; each `name`, `version`, `size_bytes`).
+- `accounts`: `verdict` (prose), `accounts_total`,
+  `human_accounts`, `system_accounts`, `root_accounts`,
+  `administrators` and `can_log_in` (counts over listed
+  accounts; floors when `hidden_users` is above zero),
+  `hidden_users`, `empty_passwords`,
+  `extra_root_accounts`, `passwordless_root`,
+  `root_equivalent_members`, `system_login_shells`,
+  `failed_logins_sampled` (null when the records could
+  not be read), `shadow_readable`, `sudoers_readable`.
+  Counts only: no account name appears anywhere in the
+  bundle.
+- `scheduled`: `verdict` (prose), `timers`,
+  `timers_waiting`, `cron_entries`, `anacron_entries`,
+  `problems`, `attention` (at most 10; each `kind` as
+  in the jobs report and `subject`), `attention_total`,
+  `hidden_attention`, `next_job` (the soonest timer
+  run; `unit`, `schedule_words`, `next_run_unix`,
+  `next_run_at`; null when no timer has a next run),
+  `at_queued` (null when `atq` could not be read).
+- `errors`: `source` (as in the log digest), `window`,
+  `scanned`, `total_errors`, `groups` (at most 5; each
+  `unit`, `count`, `worst_priority`, `first_seen_unix`,
+  `last_seen_unix`, `hint`. No message text: the log
+  digest's `sample` and `signature` never enter the
+  bundle), `hidden_groups`, `busiest` (`unit`, `count`;
+  null when no errors were grouped).
+- `trend`: `verdict` (prose), `checkups`,
+  `first_score`, `latest_score`, `score_change`,
+  `best_score`, `worst_score`, `average_score`,
+  `span_days`, `sparkline` (as in the history report).
+
+Text copied from the source reports (finding titles and
+reasons, hints, unit names, model names) is redacted
+before it enters the bundle: the home path becomes `~`,
+other home folders become `/home/user`, and personal
+user names standing as words become `user`. Scripts
+should key on ids, enums, and numbers, never on the
+prose, and should not expect a finding title to match
+the checkup report's title byte for byte.
 
 ## Files that are not part of this contract
 

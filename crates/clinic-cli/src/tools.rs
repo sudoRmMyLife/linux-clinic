@@ -1,6 +1,7 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
 //! `services`, `packages`, `users`, `hardware`, `history`, `jobs`,
-//! and `config` commands.
+//! `bundle`, and `config` commands. The bundle renders as
+//! Markdown, made to paste into a forum post or an issue.
 //!
 //! Each report explains itself first, then shows numbers. The wording
 //! rules match the rest of the clinic: plain language, specific numbers,
@@ -9,10 +10,11 @@
 use std::path::Path;
 
 use clinic_core::boot::BootReport;
+use clinic_core::bundle::BundleReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
 use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::history::HistoryReport;
-use clinic_core::jobs::{CronSource, JobsReport, TimerJob};
+use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
 use clinic_core::packages::{PackageEntry, PackagesReport};
@@ -1619,6 +1621,685 @@ fn manager_label(pm: clinic_core::PackageManager) -> &'static str {
     }
 }
 
+/// One copied string, made safe for a Markdown line:
+/// whitespace collapses to single spaces and backticks
+/// become apostrophes, so a file name cannot break out of
+/// the sentence carrying it.
+fn md_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('`', "'")
+}
+
+/// A Markdown table cell: `md_text` plus pipe escaping.
+fn md_cell(text: &str) -> String {
+    md_text(text).replace('|', "\\|")
+}
+
+fn bundle_count(n: usize, singular: &str, plural: &str) -> String {
+    if n == 1 {
+        format!("1 {}", singular)
+    } else {
+        format!("{} {}", n, plural)
+    }
+}
+
+fn attention_words(kind: AttentionKind) -> &'static str {
+    match kind {
+        AttentionKind::TimerEnabledNotRunning => "timer enabled but not running",
+        AttentionKind::TimerBrokenUnitFile => "timer unit file refused",
+        AttentionKind::TimerMissingTarget => "timer target missing",
+        AttentionKind::TimerMaskedTarget => "timer target masked",
+        AttentionKind::CronLineSkipped => "schedule line skipped",
+        AttentionKind::MissingProgram => "program missing",
+    }
+}
+
+pub fn render_bundle(report: &BundleReport) -> String {
+    let mut out = String::new();
+    out.push_str("# Linux Clinic support bundle\n\n");
+
+    let distro = if report.distro.version_id.is_empty() {
+        md_text(&report.distro.name)
+    } else {
+        format!(
+            "{} {}",
+            md_text(&report.distro.name),
+            md_text(&report.distro.version_id)
+        )
+    };
+    out.push_str(&format!(
+        "Generated {} · clinic {} · {}\n\n",
+        report.generated_at, report.clinic_version, distro
+    ));
+    out.push_str(&format!(
+        "**Health score: {}/100 ({})** · {} · {} reclaimable\n\n",
+        report.health.score,
+        report.health.mood.label(),
+        bundle_count(report.health.findings_total, "finding", "findings"),
+        sys::human_bytes(report.health.reclaimable_bytes)
+    ));
+    for note in &report.notes {
+        out.push_str(&format!(
+            "- [{}] {}\n",
+            note.level.label(),
+            md_text(&note.text)
+        ));
+    }
+    out.push('\n');
+
+    // Health.
+    out.push_str("## Health\n\n");
+    out.push_str("| Area | Points lost | Of |\n|---|---:|---:|\n");
+    for cat in &report.health.categories {
+        out.push_str(&format!(
+            "| {} | {} | {} |\n",
+            md_cell(cat.category.label()),
+            fmt_points(cat.deducted),
+            fmt_points(cat.weight)
+        ));
+    }
+    out.push('\n');
+    let counts = &report.health.findings_by_severity;
+    let severity_parts: Vec<String> = [
+        (counts.critical, "critical"),
+        (counts.high, "high"),
+        (counts.medium, "medium"),
+        (counts.low, "low"),
+        (counts.info, "info"),
+    ]
+    .iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, label)| format!("{} {}", n, label))
+    .collect();
+    if severity_parts.is_empty() {
+        out.push_str("No findings. The checkup found nothing to treat.\n\n");
+    } else {
+        out.push_str(&format!(
+            "Findings by severity: {}.\n\n",
+            severity_parts.join(", ")
+        ));
+        out.push_str("Top findings:\n\n");
+        for f in &report.health.top_findings {
+            let mut line = format!("- [{}] {}", f.severity.label(), md_text(&f.title));
+            if let Some(bytes) = f.bytes {
+                line.push_str(&format!(" ({})", sys::human_bytes(bytes)));
+            } else if let Some(seconds) = f.seconds {
+                line.push_str(&format!(" ({} of boot time)", sys::human_seconds(seconds)));
+            }
+            line.push_str(&format!(" (`{}`)", f.id));
+            if let (Some(points), Some(reason)) = (f.points, &f.reason) {
+                line.push_str(&format!(
+                    ": -{} pts: {}",
+                    fmt_points(points),
+                    md_text(reason)
+                ));
+            }
+            if f.fixable {
+                line.push_str(&format!(" A fix is available (`clinic fix {}`).", f.id));
+            } else {
+                line.push_str(" No automatic fix.");
+            }
+            line.push('\n');
+            out.push_str(&line);
+        }
+        if report.health.hidden_findings > 0 {
+            out.push_str(&format!(
+                "- ... and {} more. Run `clinic check` for the full list.\n",
+                bundle_count(report.health.hidden_findings, "finding", "findings")
+            ));
+        }
+        out.push('\n');
+    }
+    if report.health.skipped_total > 0 {
+        out.push_str(&format!(
+            "Checks that could not run ({}):\n\n",
+            report.health.skipped_total
+        ));
+        for s in &report.health.skipped {
+            out.push_str(&format!("- `{}`: {}\n", s.check_id, md_text(&s.reason)));
+        }
+        if report.health.hidden_skipped > 0 {
+            out.push_str(&format!(
+                "- ... and {} more.\n",
+                bundle_count(
+                    report.health.hidden_skipped,
+                    "skipped check",
+                    "skipped checks"
+                )
+            ));
+        }
+        out.push('\n');
+    }
+    if !report.health.changes.is_empty() {
+        out.push_str("Since the previous checkup:\n\n");
+        for change in &report.health.changes {
+            out.push_str(&format!("- {}\n", md_text(change)));
+        }
+        out.push('\n');
+    }
+
+    // Machine.
+    out.push_str("## Machine\n\n");
+    let m = &report.machine;
+    let machine_empty = m.system.is_none()
+        && m.cpu_model.is_none()
+        && m.kernel_version.is_none()
+        && m.disks.is_empty()
+        && m.graphics.is_empty();
+    if machine_empty {
+        out.push_str("- No hardware data could be read on this system.\n");
+    }
+    if let Some(system) = &m.system {
+        let name = match (&system.vendor, &system.product) {
+            (Some(vendor), Some(product)) => {
+                if product.to_lowercase().starts_with(&vendor.to_lowercase()) {
+                    md_text(product)
+                } else {
+                    format!("{} {}", md_text(vendor), md_text(product))
+                }
+            }
+            (Some(vendor), None) => md_text(vendor),
+            (None, Some(product)) => md_text(product),
+            (None, None) => "Unknown system".to_string(),
+        };
+        let chassis = match &system.chassis {
+            Some(chassis) => format!(" ({})", md_text(&chassis.to_lowercase())),
+            None => String::new(),
+        };
+        out.push_str(&format!("- System: {}{}\n", name, chassis));
+        if let Some(board) = &system.board {
+            out.push_str(&format!("- Board: {}\n", md_text(board)));
+        }
+        if let Some(vm) = &system.virtual_machine {
+            out.push_str(&format!("- Virtual machine: {}\n", md_text(vm)));
+        }
+        match (&system.firmware_version, &system.firmware_date) {
+            (Some(version), Some(date)) => out.push_str(&format!(
+                "- Firmware: {} ({})\n",
+                md_text(version),
+                md_text(date)
+            )),
+            (Some(version), None) => out.push_str(&format!("- Firmware: {}\n", md_text(version))),
+            (None, Some(date)) => out.push_str(&format!("- Firmware: dated {}\n", md_text(date))),
+            (None, None) => {}
+        }
+    }
+    if m.cpu_model.is_some() || m.threads.is_some() {
+        let model = m
+            .cpu_model
+            .as_deref()
+            .map(md_text)
+            .unwrap_or_else(|| "Processor".to_string());
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(cores) = m.physical_cores {
+            parts.push(bundle_count(cores, "core", "cores"));
+        }
+        if let Some(threads) = m.threads {
+            parts.push(bundle_count(threads, "thread", "threads"));
+        }
+        if let Some(mhz) = m.max_mhz {
+            parts.push(format!("up to {}", clock_words(mhz)));
+        }
+        if parts.is_empty() {
+            out.push_str(&format!("- Processor: {}\n", model));
+        } else {
+            out.push_str(&format!("- Processor: {}, {}\n", model, parts.join(", ")));
+        }
+    }
+    if let Some(total) = m.memory_total_bytes {
+        let swap = match m.swap_total_bytes {
+            Some(swap) if swap > 0 => format!(" · swap {}", sys::human_bytes(swap)),
+            _ => " · no swap".to_string(),
+        };
+        out.push_str(&format!("- Memory: {}{}\n", sys::human_bytes(total), swap));
+    }
+    if let Some(kernel) = &m.kernel_version {
+        let arch = match &m.architecture {
+            Some(arch) => format!(" ({})", md_text(arch)),
+            None => String::new(),
+        };
+        out.push_str(&format!("- Kernel: {}{}\n", md_text(kernel), arch));
+    }
+    for disk in &m.disks {
+        let model = match &disk.model {
+            Some(model) => format!("{}, ", md_text(model)),
+            None => String::new(),
+        };
+        let system_tag = if disk.holds_system {
+            ", holds the system"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "- Storage {}: {}{}, {}{}\n",
+            md_text(&disk.name),
+            model,
+            sys::human_bytes(disk.size_bytes),
+            kind_words(disk.kind),
+            system_tag
+        ));
+    }
+    if m.hidden_disks > 0 {
+        out.push_str(&format!(
+            "- ... and {} more storage devices.\n",
+            m.hidden_disks
+        ));
+    }
+    for gpu in &m.graphics {
+        let name = match &gpu.name {
+            Some(name) => md_text(name),
+            None => format!("{} graphics", md_text(&gpu.vendor)),
+        };
+        let driver = match &gpu.driver {
+            Some(driver) => format!("driver: {}", md_text(driver)),
+            None => "no driver in use".to_string(),
+        };
+        out.push_str(&format!("- Graphics: {} ({})\n", name, driver));
+    }
+    if m.hidden_graphics > 0 {
+        out.push_str(&format!(
+            "- ... and {} more graphics devices.\n",
+            m.hidden_graphics
+        ));
+    }
+    out.push('\n');
+
+    // Right now.
+    out.push_str("## Right now\n\n");
+    let now = &report.now;
+    out.push_str(&format!("- Overall: {}\n", md_text(&now.verdict)));
+    if let Some(busy) = now.cpu_busy_percent {
+        let cores = match now.cpu_cores {
+            Some(cores) => format!(" across {}", bundle_count(cores, "core", "cores")),
+            None => String::new(),
+        };
+        out.push_str(&format!("- Processor busy: {:.0}%{}\n", busy, cores));
+    }
+    if let Some(load) = &now.load {
+        out.push_str(&format!(
+            "- Load: {:.2} / {:.2} / {:.2} (1, 5, 15 minutes), {} running of {} tasks\n",
+            load.one, load.five, load.fifteen, load.running, load.total_tasks
+        ));
+    }
+    if let Some(mem) = &now.memory {
+        let swap = if mem.swap_total_bytes > 0 {
+            format!(
+                "; swap {} of {} used",
+                sys::human_bytes(mem.swap_used_bytes),
+                sys::human_bytes(mem.swap_total_bytes)
+            )
+        } else {
+            "; no swap configured".to_string()
+        };
+        out.push_str(&format!(
+            "- Memory: {} available of {}{}\n",
+            sys::human_bytes(mem.available_bytes),
+            sys::human_bytes(mem.total_bytes),
+            swap
+        ));
+    }
+    if let Some(uptime) = now.uptime_seconds {
+        out.push_str(&format!("- Up for {}\n", human_uptime(uptime)));
+    }
+    if let Some(temp) = &now.hottest_temperature {
+        out.push_str(&format!(
+            "- Hottest sensor: {} at {:.0} C\n",
+            md_text(&temp.label),
+            temp.celsius
+        ));
+    }
+    if !now.top_cpu.is_empty() {
+        let parts: Vec<String> = now
+            .top_cpu
+            .iter()
+            .map(|p| format!("{} ({:.0}% of one core)", md_text(&p.name), p.cpu_percent))
+            .collect();
+        out.push_str(&format!("- Top by processor: {}\n", parts.join(", ")));
+    }
+    if !now.top_memory.is_empty() {
+        let parts: Vec<String> = now
+            .top_memory
+            .iter()
+            .map(|p| format!("{} ({})", md_text(&p.name), sys::human_bytes(p.rss_bytes)))
+            .collect();
+        out.push_str(&format!("- Top by memory: {}\n", parts.join(", ")));
+    }
+    out.push('\n');
+
+    // Boot.
+    out.push_str("## Boot\n\n");
+    let boot = &report.boot;
+    out.push_str(&format!("- Overall: {}\n", md_text(&boot.verdict)));
+    match boot.total_seconds {
+        Some(total) => out.push_str(&format!(
+            "- Total boot time: {}\n",
+            sys::human_seconds(total)
+        )),
+        None if boot.partial => out.push_str(
+            "- Total boot time: partial. The phases below are what systemd reported; containers and virtual machines often report only the services phase.\n",
+        ),
+        None => out.push_str("- Total boot time: not reported.\n"),
+    }
+    for phase in &boot.phases {
+        out.push_str(&format!(
+            "- {}: {} ({:.0}% of the reported {})\n",
+            phase.phase.label(),
+            sys::human_seconds(phase.seconds),
+            phase.percent_of_total,
+            if boot.partial { "phases" } else { "total" }
+        ));
+    }
+    if !boot.slowest.is_empty() {
+        let parts: Vec<String> = boot
+            .slowest
+            .iter()
+            .map(|u| format!("{} ({})", md_text(&u.unit), sys::human_seconds(u.seconds)))
+            .collect();
+        out.push_str(&format!("- Slowest units: {}\n", parts.join(", ")));
+    }
+    if boot.failed_total == 0 {
+        out.push_str("- Failed units: none\n");
+    } else {
+        let names: Vec<String> = boot.failed_units.iter().map(|u| md_text(u)).collect();
+        let more = if boot.failed_total > names.len() {
+            format!(" and {} more", boot.failed_total - names.len())
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("- Failed units: {}{}\n", names.join(", "), more));
+    }
+    if let Some(state) = &boot.system_state {
+        out.push_str(&format!("- System state: {}\n", md_text(state)));
+    }
+    out.push('\n');
+
+    // Services.
+    out.push_str("## Services\n\n");
+    let s = &report.services;
+    out.push_str(&format!(
+        "- {} running ({} system, {} user session) of {} installed; {} finished one-shot jobs; {} enabled but not running (many start on demand)\n",
+        s.running, s.running_system, s.running_user, s.installed, s.finished, s.enabled_not_running
+    ));
+    if s.failed_total == 0 {
+        out.push_str("- Failed: none\n");
+    } else {
+        let names: Vec<String> = s.failed.iter().map(|u| md_text(u)).collect();
+        let more = if s.failed_total > names.len() {
+            format!(" and {} more", s.failed_total - names.len())
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("- Failed: {}{}\n", names.join(", "), more));
+    }
+    if s.masked > 0 {
+        out.push_str(&format!("- Masked (blocked from starting): {}\n", s.masked));
+    }
+    out.push('\n');
+
+    // Packages.
+    out.push_str("## Packages\n\n");
+    let p = &report.packages;
+    let total = match p.total_size_bytes {
+        Some(bytes) => format!("{} total", sys::human_bytes(bytes)),
+        None => "sizes not reported".to_string(),
+    };
+    out.push_str(&format!(
+        "- {} installed ({}), {}\n",
+        p.installed,
+        manager_label(p.package_manager),
+        total
+    ));
+    if let (Some(manual), Some(deps)) = (p.manual_count, p.dependency_count) {
+        out.push_str(&format!(
+            "- {} chosen directly, {} dependencies\n",
+            manual, deps
+        ));
+    }
+    match p.orphan_count {
+        Some(0) => out.push_str("- Orphans: none\n"),
+        Some(n) => {
+            let size = match p.orphan_size_bytes {
+                Some(bytes) => format!(" ({})", sys::human_bytes(bytes)),
+                None => String::new(),
+            };
+            out.push_str(&format!("- Orphans: {}{}\n", n, size));
+        }
+        None => {}
+    }
+    match p.pending_updates {
+        Some(n) => {
+            let security = match p.security_updates {
+                Some(m) if m > 0 => format!(" ({} security)", m),
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "- Updates waiting in the local lists: {}{}\n",
+                n, security
+            ));
+        }
+        None => out.push_str("- Updates waiting: could not be read from the local lists\n"),
+    }
+    if let Some(cache) = p.cache_bytes {
+        out.push_str(&format!("- Package cache: {}\n", sys::human_bytes(cache)));
+    }
+    let mut also: Vec<String> = Vec::new();
+    if let Some(n) = p.snap_packages {
+        also.push(format!("snap {}", n));
+    }
+    if let Some(n) = p.flatpak_apps {
+        also.push(format!("flatpak apps {}", n));
+    }
+    if let Some(n) = p.flatpak_runtimes {
+        also.push(format!("flatpak runtimes {}", n));
+    }
+    if !also.is_empty() {
+        out.push_str(&format!("- Also installed: {}\n", also.join(", ")));
+    }
+    if !p.biggest.is_empty() {
+        let parts: Vec<String> = p
+            .biggest
+            .iter()
+            .map(|e| {
+                let version = match &e.version {
+                    Some(v) => format!(" {}", md_text(v)),
+                    None => String::new(),
+                };
+                let size = match e.size_bytes {
+                    Some(bytes) => sys::human_bytes(bytes),
+                    None => "size unknown".to_string(),
+                };
+                format!("{}{} ({})", md_text(&e.name), version, size)
+            })
+            .collect();
+        out.push_str(&format!("- Biggest: {}\n", parts.join(", ")));
+    }
+    out.push('\n');
+
+    // Accounts.
+    out.push_str("## Accounts\n\n");
+    let a = &report.accounts;
+    out.push_str(&format!(
+        "- {}, {}, {}\n",
+        bundle_count(a.human_accounts, "personal account", "personal accounts"),
+        bundle_count(a.system_accounts, "system account", "system accounts"),
+        bundle_count(a.root_accounts, "root account", "root accounts")
+    ));
+    let hidden_note = if a.hidden_users > 0 {
+        format!(
+            " (counts cover listed accounts; {} more personal accounts exist)",
+            a.hidden_users
+        )
+    } else {
+        String::new()
+    };
+    out.push_str(&format!(
+        "- Administrators: {} · Can log in: {}{}\n",
+        a.administrators, a.can_log_in, hidden_note
+    ));
+    out.push_str(&format!(
+        "- Empty passwords: {} · Extra root-power accounts: {} · Passwordless root sudo: {} · Container-runtime group members: {} · System accounts with login shells: {}\n",
+        a.empty_passwords,
+        a.extra_root_accounts,
+        a.passwordless_root,
+        a.root_equivalent_members,
+        a.system_login_shells
+    ));
+    match a.failed_logins_sampled {
+        Some(n) => out.push_str(&format!("- Failed logins in recent records: {}\n", n)),
+        None => out.push_str("- Failed logins: records could not be read\n"),
+    }
+    if !a.shadow_readable {
+        out.push_str("- Password status could not be read for every account (the shadow file needs administrator access).\n");
+    }
+    if !a.sudoers_readable {
+        out.push_str("- Administrator rights fall back to the standard groups (the sudo rules could not be read).\n");
+    }
+    out.push('\n');
+
+    // Scheduled jobs.
+    out.push_str("## Scheduled jobs\n\n");
+    let j = &report.scheduled;
+    out.push_str(&format!(
+        "- {} timers ({} waiting) · {} cron entries · {} anacron entries · {} skipped schedule lines\n",
+        j.timers, j.timers_waiting, j.cron_entries, j.anacron_entries, j.problems
+    ));
+    if let Some(next) = &j.next_job {
+        let words = match &next.schedule_words {
+            Some(words) => format!(" ({})", md_text(words)),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "- Next job: {} at {}{}\n",
+            md_text(&next.unit),
+            next.next_run_at,
+            words
+        ));
+    }
+    if let Some(queued) = j.at_queued {
+        out.push_str(&format!("- One-off at jobs waiting: {}\n", queued));
+    }
+    if j.attention_total == 0 {
+        out.push_str("- Nothing scheduled looks broken.\n");
+    } else {
+        for item in &j.attention {
+            out.push_str(&format!(
+                "- [{}] {}\n",
+                attention_words(item.kind),
+                md_text(&item.subject)
+            ));
+        }
+        if j.hidden_attention > 0 {
+            out.push_str(&format!(
+                "- ... and {} more.\n",
+                bundle_count(j.hidden_attention, "attention item", "attention items")
+            ));
+        }
+    }
+    out.push('\n');
+
+    // Recent errors.
+    out.push_str("## Recent errors\n\n");
+    let e = &report.errors;
+    out.push_str(&format!(
+        "- Source: {} · {} · {} among {} scanned\n",
+        e.source.label(),
+        md_text(&e.window),
+        bundle_count(e.total_errors, "error", "errors"),
+        e.scanned
+    ));
+    if let Some(busiest) = &e.busiest {
+        out.push_str(&format!(
+            "- Busiest unit: {} ({})\n",
+            md_text(&busiest.unit),
+            bundle_count(busiest.count, "error", "errors")
+        ));
+    }
+    if e.groups.is_empty() {
+        out.push_str("- No error groups in the window.\n");
+    }
+    for g in &e.groups {
+        let last = match g.last_seen_unix {
+            Some(unix) => format!(", last seen {}", sys::format_datetime_z(unix)),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "- {} x{} ({}{})\n  - Hint: {}\n",
+            md_text(&g.unit),
+            g.count,
+            priority_label(g.worst_priority),
+            last,
+            md_text(&g.hint)
+        ));
+    }
+    if e.hidden_groups > 0 {
+        out.push_str(&format!(
+            "- ... and {} more error groups. Run `clinic logs` for the full digest.\n",
+            e.hidden_groups
+        ));
+    }
+    out.push('\n');
+
+    // Health trend.
+    out.push_str("## Health trend\n\n");
+    match &report.trend {
+        Some(t) => {
+            out.push_str(&format!(
+                "- {}: {} {} -> {} ({:+}) across {} checkups over {:.1} days; average {:.1}, best {}, worst {}\n",
+                md_text(&t.verdict),
+                t.sparkline,
+                t.first_score,
+                t.latest_score,
+                t.score_change,
+                t.checkups,
+                t.span_days,
+                t.average_score,
+                t.best_score,
+                t.worst_score
+            ));
+            out.push_str("- The blocks use a fixed 0 to 100 scale, oldest first.\n");
+        }
+        None => {
+            out.push_str("- Fewer than two recorded checkups, so no trend yet. Run `clinic check` to record one; the bundle itself records none.\n");
+        }
+    }
+    out.push('\n');
+
+    // Privacy.
+    out.push_str("## Privacy\n\n");
+    out.push_str("This bundle leaves out:\n\n");
+    for item in &report.privacy.excluded {
+        out.push_str(&format!("- {}\n", md_text(item)));
+    }
+    out.push_str("\nRedactions applied:\n\n");
+    for item in &report.privacy.redactions {
+        out.push_str(&format!("- {}\n", md_text(item)));
+    }
+    out.push_str("\nReview before posting: finding titles can name files and services, and package and unit names are shown as they are.\n\n");
+
+    // Unavailable.
+    if !report.unavailable.is_empty() {
+        out.push_str("## Not available\n\n");
+        for u in &report.unavailable {
+            out.push_str(&format!("- {}\n", md_text(u)));
+        }
+        if report.unavailable_total > report.unavailable.len() {
+            out.push_str(&format!(
+                "- ... and {} more gaps.\n",
+                report.unavailable_total - report.unavailable.len()
+            ));
+        }
+        out.push('\n');
+    }
+
+    out.push_str(&format!(
+        "Generated locally by Linux Clinic {}. No telemetry, no network calls, nothing changed. For full detail run `clinic check`, `clinic hardware`, `clinic boot`, `clinic services`, `clinic packages`, `clinic users`, `clinic jobs`, `clinic logs`, and `clinic history`.\n",
+        report.clinic_version
+    ));
+    out
+}
+
 pub fn render_config(config: &Config, override_path: Option<&Path>) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic configuration\n\n");
@@ -2231,6 +2912,321 @@ mod tests {
             text
         );
         assert!(text.contains("Other users' crontabs"), "{}", text);
+    }
+
+    fn bundle_fixture() -> BundleReport {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "generated_at_unix": 1796601600,
+            "generated_at": "2026-12-08T04:00:00Z",
+            "clinic_version": "0.3.0",
+            "verdict": "Ready to share",
+            "notes": [
+                {"level": "look", "text": "2 findings are high or critical. They lead the health section."},
+                {"level": "good", "text": "Assembled locally. Nothing was sent anywhere."}
+            ],
+            "distro": {"name": "Ubuntu", "id": "ubuntu", "version_id": "24.04", "family": "debian"},
+            "health": {
+                "score": 87,
+                "mood": "healthy",
+                "findings_total": 3,
+                "findings_by_severity": {"info": 0, "low": 1, "medium": 0, "high": 1, "critical": 1},
+                "reclaimable_bytes": 5000000000u64,
+                "flagged_bytes": 5000000000u64,
+                "flagged_seconds": 0.0,
+                "categories": [
+                    {"category": "disk-pressure", "weight": 25.0, "deducted": 10.0},
+                    {"category": "boot", "weight": 20.0, "deducted": 0.0},
+                    {"category": "failed-services", "weight": 20.0, "deducted": 0.0},
+                    {"category": "reclaimable-junk", "weight": 15.0, "deducted": 3.0},
+                    {"category": "hygiene", "weight": 10.0, "deducted": 0.0},
+                    {"category": "package-freshness", "weight": 10.0, "deducted": 0.0}
+                ],
+                "top_findings": [
+                    {
+                        "id": "giant-file-abc",
+                        "title": "Giant file at ~/Videos/a`b\nc.mkv",
+                        "severity": "high",
+                        "family": "disk",
+                        "points": 3.0,
+                        "reason": "5.0 GB untouched in ~/Videos",
+                        "fixable": true,
+                        "bytes": 5000000000u64,
+                        "seconds": null
+                    },
+                    {
+                        "id": "smart-fail",
+                        "title": "Drive reports failing health",
+                        "severity": "critical",
+                        "family": "disk",
+                        "points": 8.0,
+                        "reason": "Drive verdict FAILED",
+                        "fixable": false,
+                        "bytes": null,
+                        "seconds": null
+                    }
+                ],
+                "hidden_findings": 1,
+                "skipped": [{"check_id": "smart-health", "reason": "smartctl is not installed"}],
+                "skipped_total": 1,
+                "hidden_skipped": 0,
+                "changes": []
+            },
+            "machine": {
+                "system": {
+                    "vendor": "Fixture Inc",
+                    "product": "FixtureBox 15",
+                    "board": null,
+                    "chassis": "Laptop",
+                    "firmware_version": "1.2.3",
+                    "firmware_date": "2019-05-01",
+                    "virtual_machine": null
+                },
+                "cpu_model": "Fixture i5",
+                "physical_cores": 4,
+                "threads": 8,
+                "max_mhz": 4200,
+                "memory_total_bytes": 16000000000u64,
+                "swap_total_bytes": 2000000000u64,
+                "kernel_version": "6.8.0-45-generic",
+                "architecture": "x86_64",
+                "disks": [
+                    {"name": "nvme0n1", "model": "Fixture NVMe", "size_bytes": 512000000000u64, "kind": "nvme", "holds_system": true}
+                ],
+                "disks_total": 1,
+                "hidden_disks": 0,
+                "graphics": [
+                    {"name": "Fixture GPU", "vendor": "NVIDIA", "driver": "nvidia"}
+                ],
+                "hidden_graphics": 0
+            },
+            "now": {
+                "verdict": "Worth a look",
+                "cpu_busy_percent": 42.0,
+                "cpu_cores": 4,
+                "load": {"one": 1.5, "five": 1.0, "fifteen": 0.5, "running": 2, "total_tasks": 300},
+                "memory": {
+                    "total_bytes": 16000000000u64,
+                    "available_bytes": 8000000000u64,
+                    "used_bytes": 7000000000u64,
+                    "swap_total_bytes": 2000000000u64,
+                    "swap_used_bytes": 100000000u64
+                },
+                "uptime_seconds": 7200,
+                "hottest_temperature": {"label": "Core 0", "celsius": 71.0},
+                "top_cpu": [
+                    {"name": "fixture", "cpu_percent": 80.0, "cpu_share_percent": 20.0, "rss_bytes": 1000}
+                ],
+                "top_memory": [
+                    {"name": "bigapp", "cpu_percent": 5.0, "cpu_share_percent": 1.0, "rss_bytes": 2000000000u64}
+                ]
+            },
+            "boot": {
+                "verdict": "Slow boot",
+                "total_seconds": 34.0,
+                "partial": false,
+                "phases": [
+                    {"phase": "kernel", "seconds": 2.0, "percent_of_total": 6.0},
+                    {"phase": "userspace", "seconds": 32.0, "percent_of_total": 94.0}
+                ],
+                "slowest": [
+                    {"unit": "NetworkManager-wait-online.service", "seconds": 9.0}
+                ],
+                "failed_units": ["sshd.service"],
+                "failed_total": 1,
+                "system_state": "degraded"
+            },
+            "services": {
+                "verdict": "Worth a look",
+                "installed": 100,
+                "running": 20,
+                "running_system": 15,
+                "running_user": 5,
+                "finished": 3,
+                "enabled_at_boot": 25,
+                "enabled_not_running": 5,
+                "failed": ["sshd.service"],
+                "failed_total": 1,
+                "masked": 1
+            },
+            "packages": {
+                "verdict": "Worth a look",
+                "package_manager": "apt",
+                "installed": 784,
+                "size_known": 780,
+                "total_size_bytes": 2600000000u64,
+                "manual_count": 158,
+                "dependency_count": 626,
+                "foreign_count": null,
+                "held_count": 1,
+                "orphan_count": 3,
+                "orphan_size_bytes": 50000000u64,
+                "pending_updates": 4,
+                "security_updates": 2,
+                "cache_bytes": 600000000u64,
+                "snap_packages": 5,
+                "flatpak_apps": 2,
+                "flatpak_runtimes": 3,
+                "biggest": [
+                    {"name": "fonts-noto", "version": "1.0", "size_bytes": 326000000u64}
+                ]
+            },
+            "accounts": {
+                "verdict": "Worth a look",
+                "accounts_total": 25,
+                "human_accounts": 2,
+                "system_accounts": 22,
+                "root_accounts": 1,
+                "administrators": 2,
+                "can_log_in": 3,
+                "hidden_users": 0,
+                "empty_passwords": 1,
+                "extra_root_accounts": 1,
+                "passwordless_root": 1,
+                "root_equivalent_members": 1,
+                "system_login_shells": 1,
+                "failed_logins_sampled": 73,
+                "shadow_readable": true,
+                "sudoers_readable": true
+            },
+            "scheduled": {
+                "verdict": "Worth a look",
+                "timers": 3,
+                "timers_waiting": 2,
+                "cron_entries": 6,
+                "anacron_entries": 1,
+                "problems": 1,
+                "attention": [
+                    {"kind": "timer-enabled-not-running", "subject": "idle.timer"}
+                ],
+                "attention_total": 1,
+                "hidden_attention": 0,
+                "next_job": {
+                    "unit": "backup.timer",
+                    "schedule_words": "every day at 03:30",
+                    "next_run_unix": 1796650000,
+                    "next_run_at": "2026-12-08T03:30:00Z"
+                },
+                "at_queued": 1
+            },
+            "errors": {
+                "source": "journal",
+                "window": "since 24 hours ago",
+                "scanned": 100,
+                "total_errors": 12,
+                "groups": [
+                    {
+                        "unit": "sshd.service",
+                        "count": 7,
+                        "worst_priority": 3,
+                        "first_seen_unix": 1000,
+                        "last_seen_unix": 2000,
+                        "hint": "Check disk\nspace now."
+                    }
+                ],
+                "hidden_groups": 2,
+                "busiest": {"unit": "sshd.service", "count": 7}
+            },
+            "trend": {
+                "verdict": "Declining",
+                "checkups": 2,
+                "first_score": 97,
+                "latest_score": 87,
+                "score_change": -10,
+                "best_score": 97,
+                "worst_score": 87,
+                "average_score": 92.0,
+                "span_days": 3.0,
+                "sparkline": "█▅"
+            },
+            "privacy": {
+                "excluded": ["Hardware serial numbers and UUIDs (the clinic never reads them)"],
+                "redactions": ["Home paths shortened to ~"]
+            },
+            "unavailable": [],
+            "unavailable_total": 0
+        }))
+        .expect("bundle fixture must load")
+    }
+
+    #[test]
+    fn bundle_render_shows_sections_and_privacy() {
+        let text = render_bundle(&bundle_fixture());
+        assert!(text.contains("# Linux Clinic support bundle"), "{}", text);
+        assert!(
+            text.contains("**Health score: 87/100 (Healthy)**"),
+            "{}",
+            text
+        );
+        assert!(text.contains("| Area | Points lost | Of |"), "{}", text);
+        assert!(text.contains("| Disk pressure | 10 | 25 |"), "{}", text);
+        assert!(text.contains("## Machine"), "{}", text);
+        assert!(text.contains("NVMe drive, holds the system"), "{}", text);
+        assert!(text.contains("## Right now"), "{}", text);
+        assert!(text.contains("fixture (80% of one core)"), "{}", text);
+        assert!(text.contains("## Boot"), "{}", text);
+        assert!(
+            text.contains("NetworkManager-wait-online.service (9.0s)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("## Services"), "{}", text);
+        assert!(text.contains("- Failed: sshd.service"), "{}", text);
+        assert!(text.contains("## Packages"), "{}", text);
+        assert!(text.contains("(2 security)"), "{}", text);
+        assert!(text.contains("## Accounts"), "{}", text);
+        assert!(
+            text.contains("Failed logins in recent records: 73"),
+            "{}",
+            text
+        );
+        assert!(text.contains("## Scheduled jobs"), "{}", text);
+        assert!(
+            text.contains("[timer enabled but not running] idle.timer"),
+            "{}",
+            text
+        );
+        assert!(text.contains("## Recent errors"), "{}", text);
+        assert!(text.contains("Hint: Check disk space now."), "{}", text);
+        assert!(text.contains("## Health trend"), "{}", text);
+        assert!(text.contains("97 -> 87 (-10)"), "{}", text);
+        assert!(text.contains("## Privacy"), "{}", text);
+        assert!(text.contains("serial numbers"), "{}", text);
+        assert!(text.contains("Review before posting"), "{}", text);
+        assert!(text.contains("No telemetry, no network calls"), "{}", text);
+        // Markdown safety: the backtick and newline in the
+        // finding title are neutralized.
+        assert!(text.contains("a'b c.mkv"), "{}", text);
+        assert!(!text.contains("a`b"), "{}", text);
+        assert!(!text.contains('\u{2014}'), "em dash in bundle render");
+    }
+
+    #[test]
+    fn bundle_render_handles_gaps() {
+        let mut report = bundle_fixture();
+        report.trend = None;
+        report.boot.total_seconds = None;
+        report.boot.partial = true;
+        report.errors.groups.clear();
+        report.errors.busiest = None;
+        report.unavailable = vec!["boot: firmware phase not reported".to_string()];
+        report.unavailable_total = 3;
+        let text = render_bundle(&report);
+        assert!(text.contains("Total boot time: partial"), "{}", text);
+        assert!(
+            text.contains("Fewer than two recorded checkups"),
+            "{}",
+            text
+        );
+        assert!(text.contains("No error groups in the window."), "{}", text);
+        assert!(text.contains("## Not available"), "{}", text);
+        assert!(text.contains("... and 2 more gaps."), "{}", text);
+    }
+
+    #[test]
+    fn md_helpers_escape_markdown() {
+        assert_eq!(md_text("a`b\nc  d"), "a'b c d");
+        assert_eq!(md_cell("a|b`c\nd"), "a\\|b'c d");
     }
 
     #[test]
