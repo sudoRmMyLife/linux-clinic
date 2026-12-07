@@ -939,12 +939,16 @@ Nested objects:
 
 Text copied from the source reports (finding titles and
 reasons, hints, unit names, model names) is redacted
-before it enters the bundle: the home path becomes `~`,
-other home folders become `/home/user`, and personal
-user names standing as words become `user`. Scripts
-should key on ids, enums, and numbers, never on the
-prose, and should not expect a finding title to match
-the checkup report's title byte for byte.
+before it enters the bundle: the home path becomes `~`
+(`/var/home` paths included), other home folders
+become `/home/user`, and personal user names standing
+as words become `user`. A user name standing inside a
+finding `id` is replaced the same way, so a bundle id
+can differ from the checkup report's id for the same
+finding. Scripts should key on ids, enums, and
+numbers, never on the prose, and should not expect a
+finding title to match the checkup report's title
+byte for byte.
 
 ## Files that are not part of this contract
 

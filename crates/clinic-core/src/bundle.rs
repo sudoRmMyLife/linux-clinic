@@ -153,6 +153,20 @@ impl Redaction {
         out
     }
 
+    /// Clean a finding id for sharing. Ids are lookup keys,
+    /// so they pass through unchanged unless a personal
+    /// user name stands in one as a word (a slug segment
+    /// counts): that segment becomes "user", and the fix
+    /// command's closest-id suggestion still finds the
+    /// finding from the shared id.
+    pub fn redact_id(&self, id: &str) -> String {
+        let mut out = id.to_string();
+        for name in &self.usernames {
+            out = replace_word(&out, name, "user");
+        }
+        out
+    }
+
     fn current_name(&self) -> Option<&str> {
         self.home.as_deref().and_then(home_basename)
     }
@@ -161,7 +175,9 @@ impl Redaction {
 fn home_basename(home: &str) -> Option<&str> {
     let home = home.trim_end_matches('/');
     let (parent, name) = home.rsplit_once('/')?;
-    if parent == "/home" && !name.is_empty() && name != "root" {
+    // "/home" on most systems, "/var/home" on atomic
+    // Fedora (Silverblue, Kinoite), where /home is a link.
+    if (parent == "/home" || parent == "/var/home") && !name.is_empty() && name != "root" {
         Some(name)
     } else {
         None
@@ -205,6 +221,9 @@ fn replace_home(text: &str, home: &str) -> String {
 /// already shortened by `replace_home`; a bare
 /// "/home/<current>" that survived (a home path the
 /// redaction does not know exactly) shortens here too.
+/// "/var/home/<name>" (atomic Fedora) reads the same way:
+/// the "/home/" inside it matches, so other users become
+/// "/var/home/user" and the current user becomes "~".
 fn replace_other_homes(text: &str, current: Option<&str>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -756,7 +775,7 @@ pub fn build_bundle(
         .iter()
         .take(top)
         .map(|f| BundleFinding {
-            id: f.id.clone(),
+            id: redaction.redact_id(&f.id),
             title: r(&f.title),
             severity: f.severity,
             family: f.family,
@@ -1201,6 +1220,7 @@ pub fn build_bundle(
                 "Home paths shortened to ~".to_string(),
                 "Other home folders shown as /home/user".to_string(),
                 "Personal user names in the remaining text replaced with user".to_string(),
+                "Personal user names inside finding ids replaced the same way".to_string(),
             ],
         },
         unavailable: unavailable_all,
@@ -1288,7 +1308,7 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             "Drive verdict FAILED on the root filesystem",
         )),
         Finding::new(
-            "giant-file-abc",
+            "artifact-home-mehdi-videos-1a2b3c4d",
             "giant-files",
             Family::Disk,
             "Giant file at /home/mehdi/Videos/old.mkv",
@@ -1998,6 +2018,35 @@ mod tests {
         assert_eq!(r.redact("/home/ali2/x"), "/home/user/x");
         assert_eq!(r.redact("the root filesystem"), "the root filesystem");
         assert_eq!(r.redact("home folder"), "home folder");
+    }
+
+    #[test]
+    fn redaction_covers_var_home_and_ids() {
+        // Atomic Fedora puts homes under /var/home, with
+        // /home as a link to it. Both spellings redact.
+        let r = Redaction {
+            home: Some("/var/home/mehdi".to_string()),
+            usernames: vec!["alice".to_string(), "mehdi".to_string()],
+        };
+        assert_eq!(r.redact("/var/home/mehdi/x"), "~/x");
+        assert_eq!(r.redact("/home/mehdi/x"), "~/x");
+        assert_eq!(r.redact("/var/home/alice/x"), "/var/home/user/x");
+        assert_eq!(r.redact("/home/alice/x"), "/home/user/x");
+        // Ids keep their shape unless a user name stands
+        // in one as a slug segment.
+        assert_eq!(r.redact_id("journal-size"), "journal-size");
+        assert_eq!(
+            r.redact_id("artifact-home-mehdi-videos-1a2b3c4d"),
+            "artifact-home-user-videos-1a2b3c4d"
+        );
+        assert_eq!(
+            r.redact_id("cache-hog-mehdi-00052d"),
+            "cache-hog-user-00052d"
+        );
+        assert_eq!(
+            r.redact_id("failed-mehdi-backup.service"),
+            "failed-user-backup.service"
+        );
     }
 
     #[test]

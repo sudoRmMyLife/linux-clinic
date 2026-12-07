@@ -186,12 +186,29 @@ fn project_idle_days(project: &Path, artifact: &Path, now: u64) -> u64 {
     now.saturating_sub(newest) / 86_400
 }
 
-/// Short stable slug for finding ids. A short hash of the full path keeps
-/// ids unique when two projects end with the same directory names.
+/// Short stable slug for finding ids, built from the last
+/// two path components (project folder and artifact folder)
+/// plus a short hash of the full path. The hash keeps ids
+/// unique when two projects end with the same directory
+/// names, and the two-component limit keeps the home path
+/// and the user name out of the id: ids travel into shared
+/// reports, where a full path tail would name the user.
 fn slug(path: &Path) -> String {
     let s = path.display().to_string();
+    let mut tail: Vec<String> = path
+        .components()
+        .rev()
+        .take(2)
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    tail.reverse();
+    let joined = if tail.is_empty() {
+        "artifact".to_string()
+    } else {
+        tail.join("-")
+    };
     let mut out = String::new();
-    for c in s.chars() {
+    for c in joined.chars() {
         if c.is_ascii_alphanumeric() {
             out.push(c.to_ascii_lowercase());
         } else if !out.ends_with('-') {
@@ -199,6 +216,11 @@ fn slug(path: &Path) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
+    let out = if out.is_empty() {
+        "artifact".to_string()
+    } else {
+        out
+    };
     let tail = if out.len() > 40 {
         out[out.len() - 40..].to_string()
     } else {
@@ -281,6 +303,20 @@ mod tests {
         let b = slug(Path::new("/home/b/work/app/node_modules"));
         assert_ne!(a, b);
         assert!(a.len() <= 49);
+    }
+
+    #[test]
+    fn slugs_keep_the_home_path_out_of_the_id() {
+        // Ids travel into shared reports (the bundle, the
+        // score card), so the user name and the home path
+        // must never be readable in one.
+        let id = slug(Path::new("/home/mehdi/app/node_modules"));
+        assert!(!id.contains("mehdi"), "{}", id);
+        assert!(!id.contains("home"), "{}", id);
+        assert!(id.starts_with("app-node-modules-"), "{}", id);
+        let deep = slug(Path::new("/var/home/alice/work/site/target"));
+        assert!(!deep.contains("alice"), "{}", deep);
+        assert!(deep.starts_with("site-target-"), "{}", deep);
     }
 
     #[test]

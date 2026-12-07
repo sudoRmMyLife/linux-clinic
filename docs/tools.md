@@ -568,9 +568,14 @@ stay out by construction:
 - Hardware serial numbers and UUIDs are never read by
   the clinic at all.
 - Finding titles and reasons can name files, so home
-  paths are shortened to `~`, other home folders read
+  paths are shortened to `~` (including `/var/home`
+  paths on atomic Fedora), other home folders read
   `/home/user`, and personal user names in the
-  remaining text become `user`.
+  remaining text become `user`. A user name standing
+  inside a finding id is replaced the same way, so an
+  id in a shared bundle can differ from the checkup's
+  id; `clinic fix` suggests the closest id when the
+  shared one does not match.
 
 The bundle's privacy section lists all of this in the
 report itself. Still, review it before posting: finding

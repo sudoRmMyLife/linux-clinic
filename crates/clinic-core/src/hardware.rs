@@ -982,15 +982,19 @@ fn disk_kind(name: &str, rotational: Option<bool>) -> DiskKind {
 fn clean_dmi_value(raw: &str) -> Option<String> {
     let value = raw.trim();
     let lowered = value.to_lowercase();
-    const PLACEHOLDERS: [&str; 11] = [
+    const PLACEHOLDERS: [&str; 15] = [
         "",
         "none",
         "not specified",
         "to be filled by o.e.m.",
+        "to be filled by o.e.m",
         "default string",
         "system product name",
+        "system manufacturer",
         "system version",
         "not applicable",
+        "not settable",
+        "n/a",
         "unknown",
         "0",
         "0123456789",
@@ -1378,6 +1382,9 @@ mod tests {
         assert_eq!(chassis_words("2"), None);
         assert_eq!(chassis_words("abc"), None);
         assert_eq!(clean_dmi_value("To be filled by O.E.M."), None);
+        assert_eq!(clean_dmi_value("To Be Filled By O.E.M"), None);
+        assert_eq!(clean_dmi_value("System Manufacturer"), None);
+        assert_eq!(clean_dmi_value("Not Settable"), None);
         assert_eq!(clean_dmi_value("  None "), None);
         assert_eq!(clean_dmi_value("0"), None);
         assert_eq!(
