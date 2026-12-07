@@ -173,6 +173,22 @@ fn listening_ports() -> Vec<u16> {
     ports
 }
 
+/// Record a checkup: capture its snapshot, attach the change
+/// lines against the previous snapshot to the report, and
+/// append the snapshot to the store. Every surface that runs a
+/// recording checkup (text check, fix runs, the interactive
+/// interface) goes through here so the record can never drift
+/// between them. Returns false when the snapshot could not be
+/// written; the change lines are still attached.
+pub fn record_checkup(report: &mut Report, home: &std::path::Path, store: &SnapshotStore) -> bool {
+    let snapshot = Snapshot::capture(report, home);
+    report.changes = match store.last() {
+        Some(prev) => snapshot.diff(&prev),
+        None => Vec::new(),
+    };
+    store.save(snapshot).is_ok()
+}
+
 /// JSON snapshot store.
 pub struct SnapshotStore {
     path: PathBuf,
@@ -271,6 +287,44 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains(".cache grew")));
         assert!(lines.iter().any(|l| l.contains("b.service")));
         assert!(lines.iter().any(|l| l.contains("8080")));
+    }
+
+    fn report_with_score(total: u8) -> Report {
+        let mut score = crate::scoring::ScoreReport::compute(&[]);
+        score.total = total;
+        Report {
+            schema_version: 1,
+            generated_at_unix: 1_700_000_000,
+            generated_at: String::new(),
+            distro: crate::distro::DistroInfo::unknown(),
+            score,
+            findings: Vec::new(),
+            skipped: Vec::new(),
+            changes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn record_checkup_saves_and_attaches_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".cache")).unwrap();
+        let store = SnapshotStore::at(tmp.path().join("snapshots.json"));
+
+        let mut first = report_with_score(80);
+        assert!(record_checkup(&mut first, &home, &store));
+        assert!(first.changes.is_empty(), "first checkup has no previous");
+        assert_eq!(store.load().len(), 1);
+        assert_eq!(store.last().unwrap().score_total, 80);
+
+        let mut second = report_with_score(90);
+        assert!(record_checkup(&mut second, &home, &store));
+        assert_eq!(store.load().len(), 2);
+        assert!(
+            second.changes.iter().any(|l| l.contains("80 -> 90")),
+            "change lines name the score move: {:?}",
+            second.changes
+        );
     }
 
     #[test]

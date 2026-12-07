@@ -20,7 +20,7 @@ use clinic_core::{
     collect_net, collect_packages, collect_services, collect_space, collect_users, collect_vitals,
     run_checks, BootOptions, BundleOptions, CheckContext, Config, Executor, HistoryOptions,
     JobsOptions, LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions,
-    Snapshot, SnapshotStore, SpaceOptions, VitalsOptions,
+    SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -669,11 +669,7 @@ fn checkup(config: &Config, save_snapshot: bool) -> Report {
     // change tracking, and CI should not pay for a home walk.
     if save_snapshot {
         let store = SnapshotStore::system();
-        let snapshot = Snapshot::capture(&report, &ctx.home);
-        if let Some(prev) = store.last() {
-            report.changes = snapshot.diff(&prev);
-        }
-        let _ = store.save(snapshot);
+        clinic_core::snapshot::record_checkup(&mut report, &ctx.home, &store);
     }
     report
 }

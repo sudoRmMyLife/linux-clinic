@@ -1,5 +1,6 @@
 //! TUI application state and event handling.
 
+use clinic_core::snapshot::{record_checkup, SnapshotStore};
 use clinic_core::{
     run_checks, CheckContext, Config, Executor, Family, Finding, Report, Safety, ScoreReport,
 };
@@ -52,6 +53,9 @@ pub enum AppKind {
     Real {
         executor: Executor,
         config: Box<Config>,
+        /// Where rescans record their checkup snapshot, the
+        /// same store the text checkup writes to.
+        snapshots: SnapshotStore,
     },
 }
 
@@ -108,6 +112,18 @@ impl App {
     }
 
     pub fn new_real(report: Report, executor: Executor, config: Config) -> App {
+        Self::new_real_with_snapshots(report, executor, config, SnapshotStore::system())
+    }
+
+    /// Real app with an explicit snapshot store. Tests point it
+    /// at a temporary file so rescans never touch the real
+    /// checkup history.
+    pub fn new_real_with_snapshots(
+        report: Report,
+        executor: Executor,
+        config: Config,
+        snapshots: SnapshotStore,
+    ) -> App {
         let mut app = App {
             report,
             rows: Vec::new(),
@@ -122,6 +138,7 @@ impl App {
             kind: AppKind::Real {
                 executor,
                 config: Box::new(config),
+                snapshots,
             },
             color: color_enabled(),
             pending: None,
@@ -455,6 +472,18 @@ impl App {
         }
     }
 
+    /// Install a fresh report after a rescan. A real rescan
+    /// records its snapshot exactly like a text checkup, so
+    /// fixes applied and undone in the interface reach
+    /// `clinic history`; the demo records nothing.
+    fn finish_rescan(&mut self, mut report: Report, home: &std::path::Path) {
+        if let AppKind::Real { snapshots, .. } = &self.kind {
+            record_checkup(&mut report, home, snapshots);
+        }
+        self.report = report;
+        self.rebuild_rows();
+    }
+
     fn rescan_quiet(&mut self) {
         match &self.kind {
             AppKind::Demo { .. } => {
@@ -466,8 +495,8 @@ impl App {
             }
             AppKind::Real { config, .. } => {
                 let ctx = CheckContext::system((**config).clone());
-                self.report = run_checks(&clinic_checks::all_checks(), &ctx);
-                self.rebuild_rows();
+                let report = run_checks(&clinic_checks::all_checks(), &ctx);
+                self.finish_rescan(report, &ctx.home);
             }
         }
     }
@@ -625,6 +654,51 @@ mod tests {
         app.rescan();
         assert_eq!(app.report.score.total, before);
         assert!(app.status.contains("Demo rescanned"));
+    }
+
+    #[test]
+    fn real_rescan_records_a_snapshot_like_a_text_checkup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let store = SnapshotStore::at(tmp.path().join("snapshots.json"));
+        let mut app = App::new_real_with_snapshots(
+            crate::demo::demo_report(),
+            Executor::system(Vec::new()),
+            Config::default(),
+            SnapshotStore::at(tmp.path().join("snapshots.json")),
+        );
+
+        app.finish_rescan(crate::demo::demo_report(), &home);
+        assert_eq!(store.load().len(), 1, "rescan recorded one snapshot");
+        assert!(
+            app.report.changes.is_empty(),
+            "first record has no previous"
+        );
+
+        let mut improved = crate::demo::demo_report();
+        improved.score.total = 99;
+        app.finish_rescan(improved, &home);
+        assert_eq!(store.load().len(), 2);
+        assert!(
+            app.report.changes.iter().any(|l| l.contains("-> 99")),
+            "change lines ride the rescanned report: {:?}",
+            app.report.changes
+        );
+    }
+
+    #[test]
+    fn demo_rescan_records_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::new_demo();
+        let mut report = crate::demo::demo_report();
+        report.changes = vec!["demo line".to_string()];
+        app.finish_rescan(report, tmp.path());
+        assert_eq!(
+            app.report.changes,
+            vec!["demo line".to_string()],
+            "demo keeps its canned changes and writes no snapshot"
+        );
     }
 
     #[test]
