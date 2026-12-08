@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The README demo recording now shows the tools browser as it stands today: all fourteen read-only tools, ending on `clinic startup`. The recording predated the startup tool, so the browser it showed stopped at thirteen.
+
 ## 0.5.0 - 2026-12-08
 
 ### Added
