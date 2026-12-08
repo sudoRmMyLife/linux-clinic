@@ -145,10 +145,11 @@ impl Check for SshPermsCheck {
         // prompt, or "Permission denied (publickey)"), so a 775
         // home from a shared umask setup breaks key login with no
         // hint why. Only the write bits for group and others are
-        // removed; read and execute bits stay as they are.
-        if let Some(home_mode) = mode_of(&ctx.home) {
+        // removed; read, execute, and special bits (a setgid home
+        // directory keeps its setgid) stay as they are.
+        if let Some(home_mode) = full_mode_of(&ctx.home) {
             if home_mode & 0o022 != 0 {
-                let want = home_mode & !0o022;
+                let want = (home_mode & 0o7000) | (home_mode & 0o777 & !0o022);
                 let mut finding = Finding::new(
                     "ssh-home-perms",
                     self.id(),
@@ -235,6 +236,16 @@ fn mode_of(path: &std::path::Path) -> Option<u32> {
     std::fs::symlink_metadata(path)
         .ok()
         .map(|m| m.permissions().mode() & 0o777)
+}
+
+/// Mode including the special bits (setuid, setgid, sticky), for
+/// targets whose fix adjusts bits instead of setting an absolute
+/// mode: the home directory keeps its setgid when the group and
+/// other write bits come off.
+fn full_mode_of(path: &std::path::Path) -> Option<u32> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o7777)
 }
 
 /// Heuristic: the file is a private key. PEM and OpenSSH keys
@@ -419,6 +430,26 @@ mod tests {
         let fix = outcome.findings[0].fix.as_ref().unwrap();
         match &fix.steps[0] {
             FixStep::Chmod { mode, .. } => assert_eq!(*mode, 0o755),
+            other => panic!("expected a chmod step, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn setgid_home_keeps_its_setgid() {
+        // A setgid home directory (2770) becomes 2750, not 750:
+        // the fix removes write bits, nothing else.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        set_mode(home, 0o2770);
+        let ssh = home.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        set_mode(&ssh, 0o700);
+
+        let outcome = SshPermsCheck.run(&ctx_for(home));
+        assert_eq!(outcome.findings.len(), 1);
+        let fix = outcome.findings[0].fix.as_ref().unwrap();
+        match &fix.steps[0] {
+            FixStep::Chmod { mode, .. } => assert_eq!(*mode, 0o2750),
             other => panic!("expected a chmod step, got {:?}", other),
         }
     }
