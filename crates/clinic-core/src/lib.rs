@@ -31,7 +31,11 @@
 //!   `boot` also carries the unit knowledge base the boot-blame
 //!   check judges with and the services tool explains with.
 //!   `packages` carries the orphan and update parsers the
-//!   packages check counts with.
+//!   packages check counts with. `hwhealth` reads how the
+//!   parts are holding up (drive wear, battery health,
+//!   temperatures, memory errors, graphics load) for the
+//!   hardware report, and the drive and battery checks score
+//!   from the same facts so the two never disagree.
 
 pub mod boot;
 pub mod bundle;
@@ -45,6 +49,7 @@ pub mod firewall;
 pub mod fix;
 pub mod hardware;
 pub mod history;
+pub mod hwhealth;
 pub mod jobs;
 #[cfg(test)]
 mod json_contract;
@@ -76,6 +81,10 @@ pub use firewall::{collect_firewall, FirewallState, FirewallSummary};
 pub use fix::{FixPlan, FixStep, Safety};
 pub use hardware::{collect_hardware, DiskKind, HardwareReport};
 pub use history::{collect_history, HistoryOptions, HistoryReport};
+pub use hwhealth::{
+    collect_health, BatteryHealth, DriveHealthReport, GpuHealth, HardwareHealth, HealthVerdict,
+    MemoryHealth, TempState, ThermalHealth,
+};
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use net::{collect_net, NetOptions, NetReport};

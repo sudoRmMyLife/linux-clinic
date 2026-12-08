@@ -397,6 +397,48 @@ pub struct BundleMachine {
     pub hidden_disks: usize,
     pub graphics: Vec<BundleGpu>,
     pub hidden_graphics: usize,
+    /// Drive health verdicts from the hardware report.
+    /// Additive in schema version 1.
+    #[serde(default)]
+    pub drive_health: Vec<BundleDriveHealth>,
+    /// Battery health summaries. Additive in schema
+    /// version 1.
+    #[serde(default)]
+    pub battery_health: Vec<BundleBatteryHealth>,
+    /// The hottest temperature sensor, when any read.
+    #[serde(default)]
+    pub hottest_sensor: Option<BundleTemp>,
+    /// Memory error counters from the memory controller.
+    /// Null when the machine exposes none.
+    #[serde(default)]
+    pub ecc_corrected: Option<u64>,
+    #[serde(default)]
+    pub ecc_uncorrected: Option<u64>,
+}
+
+/// One drive's health verdict for the bundle: the verdict
+/// and the numbers behind it, no serial numbers (the clinic
+/// never reads them).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleDriveHealth {
+    pub name: String,
+    /// "healthy", "watch", or "replace-soon".
+    pub verdict: String,
+    pub percentage_used: Option<u64>,
+    pub wear_remaining_percent: Option<u64>,
+    pub power_on_hours: Option<u64>,
+    pub temperature_c: Option<i64>,
+}
+
+/// One battery's health summary for the bundle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleBatteryHealth {
+    pub name: String,
+    /// Full-charge capacity as a share of design, percent.
+    pub health_percent: Option<f64>,
+    pub cycles: Option<u64>,
+    /// "healthy", "watch", or "replace-soon".
+    pub verdict: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -870,6 +912,37 @@ pub fn build_bundle(
             })
             .collect(),
         hidden_graphics: hw.hidden_graphics + hw.graphics.len().saturating_sub(MAX_GRAPHICS),
+        drive_health: hw
+            .health
+            .drives
+            .iter()
+            .take(MAX_DISKS)
+            .map(|d| BundleDriveHealth {
+                name: r(&d.name),
+                verdict: d.verdict.as_str().to_string(),
+                percentage_used: d.percentage_used,
+                wear_remaining_percent: d.wear_remaining_percent,
+                power_on_hours: d.power_on_hours,
+                temperature_c: d.temperature_c,
+            })
+            .collect(),
+        battery_health: hw
+            .health
+            .batteries
+            .iter()
+            .map(|b| BundleBatteryHealth {
+                name: r(&b.name),
+                health_percent: b.health_percent.map(finite),
+                cycles: b.cycles,
+                verdict: b.verdict.as_str().to_string(),
+            })
+            .collect(),
+        hottest_sensor: hw.health.thermals.hottest().map(|t| BundleTemp {
+            label: r(&t.label),
+            celsius: finite(t.celsius),
+        }),
+        ecc_corrected: hw.health.memory.as_ref().and_then(|m| m.ecc_corrected),
+        ecc_uncorrected: hw.health.memory.as_ref().and_then(|m| m.ecc_uncorrected),
     };
 
     // Right now.
@@ -1232,6 +1305,69 @@ pub fn build_bundle(
 /// the JSON contract tests: every section populated, with
 /// private strings planted where redaction must catch them.
 #[cfg(test)]
+pub(crate) fn fixture_health() -> crate::hwhealth::HardwareHealth {
+    use crate::hwhealth::{
+        BatteryHealth, DriveHealthReport, HealthVerdict, MemoryHealth, TempSensor, ThermalHealth,
+    };
+    crate::hwhealth::HardwareHealth {
+        drives: vec![DriveHealthReport {
+            name: "nvme0n1".to_string(),
+            model: Some("Fixture NVMe".to_string()),
+            verdict: HealthVerdict::Watch,
+            reasons: vec!["the drive has used 85% of its rated write life".to_string()],
+            percentage_used: Some(85),
+            tbw_written: Some("120 TB".to_string()),
+            power_on_hours: Some(9000),
+            temperature_c: Some(44),
+            reallocated: None,
+            pending: None,
+            wear_remaining_percent: None,
+            media_errors: Some(0),
+            available_spare: Some(100),
+            power_cycles: Some(300),
+            unsafe_shutdowns: Some(2),
+        }],
+        batteries: vec![BatteryHealth {
+            name: "BAT0".to_string(),
+            model: Some("FixtureCell".to_string()),
+            health_percent: Some(75.0),
+            full_display: Some("42.0 Wh".to_string()),
+            design_display: Some("56.0 Wh".to_string()),
+            cycles: Some(812),
+            charge_percent: Some(64),
+            status: Some("Discharging".to_string()),
+            failure: None,
+            verdict: HealthVerdict::Watch,
+            reasons: vec!["holds 75.0% of its design capacity".to_string()],
+        }],
+        thermals: ThermalHealth {
+            sensors: vec![TempSensor {
+                label: "coretemp Core 0".to_string(),
+                celsius: 62.0,
+                crit_celsius: Some(100.0),
+                kind: crate::hwhealth::SensorKind::Cpu,
+                state: crate::hwhealth::TempState::Normal,
+            }],
+            fans: vec![],
+            verdict: crate::hwhealth::TempState::Normal,
+            reasons: vec![],
+        },
+        memory: Some(MemoryHealth {
+            total_bytes: 16_000_000_000,
+            available_bytes: 8_000_000_000,
+            swap_total_bytes: 4_000_000_000,
+            swap_used_bytes: 0,
+            ecc_corrected: Some(3),
+            ecc_uncorrected: Some(0),
+            verdict: HealthVerdict::Watch,
+            reasons: vec!["the memory controller has corrected 3 memory errors".to_string()],
+        }),
+        gpus: vec![],
+        unavailable: vec![],
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn fixture_bundle() -> BundleReport {
     let f = fixture_reports();
     build_bundle(
@@ -1509,6 +1645,7 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             .collect(),
         hidden_graphics: 1,
         unavailable: vec!["memory slots: needs administrator access".to_string()],
+        health: fixture_health(),
     };
 
     let boot = BootReport {

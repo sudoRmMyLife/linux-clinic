@@ -369,7 +369,8 @@ fixable findings (SSH key permissions and friends) stay with
 
 ## `clinic hardware`
 
-What this machine is made of.
+What this machine is made of, and how its parts are holding
+up.
 
 ```bash
 clinic hardware         # the hardware read
@@ -401,6 +402,33 @@ first on an unfamiliar machine: what is in here? It reports:
   and a plain note on what that driver means (the open
   nouveau driver against the proprietary NVIDIA one, the
   standard amdgpu and i915 drivers, virtual displays).
+- **Drive health**: each drive's verdict (Healthy, Watch, or
+  Replace soon) with its reasons and numbers: rated write
+  life used or remaining, total bytes written, hours
+  powered on, temperature, reallocated and pending sectors,
+  spare blocks, and power cycles, read from the drive's own
+  SMART diary through `smartctl`.
+- **Battery health**: full-charge capacity against design
+  capacity, charge cycles, and the current charge and state.
+- **Temperatures and fans**: every sensor with its normal,
+  warm, or hot state, judged against the maker's critical
+  limit when the sensor reports one.
+- **Memory health**: how much memory is available, whether
+  swap is under pressure, and the memory controller's
+  corrected and uncorrected error counters where the
+  hardware exposes them (mostly ECC machines).
+- **Graphics health**: temperature and busy percentage where
+  the driver exposes them.
+
+Every verdict names its reasons and numbers. Sections
+appear only when their readings exist, so desktops show no
+battery section and virtual machines show no temperatures
+section. A part the report calls replace soon also raises a
+look note at the top, and `clinic check` scores the same
+evidence (the drive, battery, heat, and memory-error
+checks read through the same shared health code, so the
+checkup and the report can never disagree about what a
+drive or battery said).
 
 The counting states its edges. Memory type, speed, and slot
 layout live in firmware tables that need administrator
@@ -414,9 +442,15 @@ named from the firmware identity, with the processor's
 hypervisor flag as a fallback, because its hardware is what
 the host chose to present. Serial numbers and UUIDs are
 never read: the firmware files that carry them are not
-opened. Hardware reads /proc and /sys only and changes
-nothing; drive health warnings stay with `clinic check`,
-and live load stays with `clinic vitals`.
+opened, and the drive reading copies no serial field.
+Drive health needs `smartctl` (package smartmontools) and
+usually administrator access; without either, the gap is
+named instead of guessed. Memory error counters exist
+mostly on ECC machines; without them the memory section
+says what it can from availability and swap pressure.
+Hardware reads /proc and /sys, plus smartctl for drive
+health, and changes nothing; the scored warnings stay with
+`clinic check`, and live load stays with `clinic vitals`.
 
 ## `clinic history`
 

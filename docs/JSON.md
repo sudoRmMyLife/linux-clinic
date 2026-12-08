@@ -194,6 +194,7 @@ never deducts points; it means "not examined", not "healthy".
 | `top_cpu` | array | Processes by processor use, descending |
 | `top_memory` | array | Processes by memory use, descending |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -325,6 +326,7 @@ boot, which reset when an interface restarts.
 | `largest_files` | array | Largest single files under `root`, largest first (ties by path), at most the `--top` count |
 | `categories` | array | Category sizes, largest first. Only categories holding bytes appear, and they add up to `scanned_bytes` |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -383,6 +385,7 @@ the checkup report's deleted-open finding.
 | `critical_chain` | array | The chain of units the boot waited on, target first, at most 15 steps |
 | `failed_units` | array of strings | Units in a failed state right now, at most 20 |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -544,6 +547,7 @@ counts, with null size and version.
 | `shadow_readable` | boolean | Whether /etc/shadow could be read |
 | `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -611,6 +615,7 @@ service (LDAP, SSSD) are not in /etc/passwd and are named in
 | `graphics` | array | Display controllers, by PCI slot; at most 8 |
 | `hidden_graphics` | integer | Display controllers beyond the cap |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
+| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -662,16 +667,73 @@ Nested objects:
   in use), `note` (plain-language note on the driver, or
   null when the driver is not one the clinic explains).
 
+- `health`: `drives` (array), `batteries` (array),
+  `thermals` (object), `memory` (object or null), `gpus`
+  (array), `unavailable` (array of strings naming health
+  readings that could not be taken; the same strings ride
+  the top-level `unavailable` list). Verdicts everywhere
+  in the health section are `healthy`, `watch`, or
+  `replace-soon`, and every verdict carries `reasons`
+  (array of prose strings naming the numbers behind it;
+  key on the verdict, never on the prose).
+- `health.drives[]`: `name` (kernel device name), `model`
+  (or null), `verdict`, `reasons`, `percentage_used` (NVMe
+  rated write life used, percent; null for ATA drives),
+  `tbw_written` (total bytes written in plain words such
+  as `120 TB`; null when unreported), `power_on_hours`
+  (or null), `temperature_c` (or null), `reallocated` and
+  `pending` (sector counts; null for NVMe drives),
+  `wear_remaining_percent` (ATA rated write life
+  remaining; null for NVMe drives), `media_errors`,
+  `available_spare` (percent), `power_cycles`, and
+  `unsafe_shutdowns` (NVMe figures; null when unreported).
+  Drive serial numbers are never part of the document.
+- `health.batteries[]`: `name`, `model` (or null),
+  `health_percent` (full-charge capacity as a share of
+  design, percent; null when capacity data is unusable),
+  `full_display` and `design_display` (capacities in plain
+  words such as `42.0 Wh` or `3,900 mAh`; null with
+  `health_percent`), `cycles` (charge cycles, or null),
+  `charge_percent` (current charge, or null), `status`
+  (charge state such as `Discharging`, or null), `failure`
+  (the battery's own failure state, or null), `verdict`,
+  `reasons`.
+- `health.thermals`: `sensors` (array of `label`,
+  `celsius`, `crit_celsius` (the maker's critical limit,
+  or null), `kind` (`cpu`, `drive`, `gpu`, or `other`),
+  `state` (`normal`, `warm`, or `hot`; hot is 5 degrees
+  under the critical limit when one is reported, else 90
+  for processor and graphics, 65 for drives, 80 for other
+  sensors; warm is 20 under the limit, else 75, 55, or
+  70)), `fans` (array of `label` and `rpm`), `verdict`
+  (the worst sensor `state`; `normal` when no sensors
+  read), `reasons`.
+- `health.memory`: `total_bytes`, `available_bytes`,
+  `swap_total_bytes`, `swap_used_bytes`, `ecc_corrected`
+  and `ecc_uncorrected` (memory controller error counters;
+  null when the machine exposes none, which is most
+  consumer hardware), `verdict`, `reasons`. Null as a
+  whole when `/proc/meminfo` could not be read.
+- `health.gpus[]`: `name` (DRM card name such as
+  `card0`), `driver` (or null), `temperature_c` (or null),
+  `busy_percent` (0 to 100, or null), `verdict`,
+  `reasons`. Cards exposing neither temperature nor busy
+  percentage are not listed.
+
 The verdict is `Worth a look` when any note has level
 `look`: a spinning system disk, memory at or below 4 GiB,
-or a graphics device on the basic framebuffer driver
-(`simpledrm`). Watch notes (memory at or below 8 GiB,
-firmware older than five years, two or fewer processor
-threads, a virtual machine, a graphics device with no
-driver) do not change the verdict. `No hardware data`
-means every record was unreadable. Scripts should key on
-`kind`, `holds_system`, the byte counts, and `notes[].level`,
-never on the prose.
+a graphics device on the basic framebuffer driver
+(`simpledrm`), a drive, battery, or memory verdict of
+`replace-soon`, or a sensor running `hot`. Watch notes
+(memory at or below 8 GiB, firmware older than five
+years, two or fewer processor threads, a virtual machine,
+a graphics device with no driver, a `watch` health
+verdict, a sensor running `warm`) do not change the
+verdict. `No hardware data` means every record was
+unreadable. Scripts should key on `kind`, `holds_system`,
+the byte counts, `notes[].level`, and the health
+`verdict`, `state`, and numeric fields, never on the
+prose.
 
 ## The history report (`clinic history --json`)
 
@@ -1068,6 +1130,17 @@ Nested objects:
   hardware report, `holds_system`), `disks_total`,
   `hidden_disks`, `graphics` (at most 4; each `name`,
   `vendor`, `driver`), `hidden_graphics`.
+  Additive in schema version 1, the machine object also
+  carries the hardware health summary: `drive_health`
+  (array of `name`, `verdict` (`healthy`, `watch`, or
+  `replace-soon`), `percentage_used`,
+  `wear_remaining_percent`, `power_on_hours`,
+  `temperature_c`; nulls as in the hardware report),
+  `battery_health` (array of `name`, `health_percent`,
+  `cycles`, `verdict`), `hottest_sensor` (`label` and
+  `celsius`, or null when no sensor read),
+  `ecc_corrected` and `ecc_uncorrected` (memory error
+  counters, or null when the machine exposes none).
 - `now`: `verdict` (the vitals verdict, prose),
   `cpu_busy_percent`, `cpu_cores` (null when the
   processor figures could not be read), `load` (`one`,

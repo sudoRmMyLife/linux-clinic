@@ -70,8 +70,8 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         name: "hardware",
-        blurb: "what this machine is made of",
-        detail: "System model, processor, memory, storage, and graphics with the driver in use. Serial numbers are never read.",
+        blurb: "what this machine is made of, and how its parts are holding up",
+        detail: "System model, processor, memory, storage, and graphics with the driver in use, plus drive wear, battery health, temperatures and fans, memory errors, and graphics load. Serial numbers are never read.",
     },
     ToolEntry {
         name: "history",

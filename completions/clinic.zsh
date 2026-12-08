@@ -346,7 +346,7 @@ _clinic_commands() {
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
-'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
+'hardware:Explain what this machine is made of and how its parts are holding up\: system model, processor, memory, storage, graphics, drive wear, battery health, temperatures, and memory errors. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'env:Explain your shell and search path\: PATH folders in order, shadowed commands, startup files, and the standard environment variables. Read-only' \
@@ -424,7 +424,7 @@ _clinic__subcmd__help_commands() {
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
 'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
-'hardware:Explain what this machine is made of\: system model, processor, memory, storage, and graphics. Read-only' \
+'hardware:Explain what this machine is made of and how its parts are holding up\: system model, processor, memory, storage, graphics, drive wear, battery health, temperatures, and memory errors. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'env:Explain your shell and search path\: PATH folders in order, shadowed commands, startup files, and the standard environment variables. Read-only' \

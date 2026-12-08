@@ -200,6 +200,13 @@ pub struct HardwareReport {
     /// Parts that could not be read on this system, with
     /// the reason.
     pub unavailable: Vec<String>,
+    /// How the parts are holding up: drive wear, battery
+    /// health, temperatures and fans, memory errors, and
+    /// graphics load. Additive in schema version 1: reports
+    /// written before this section existed load with an
+    /// empty health picture.
+    #[serde(default)]
+    pub health: crate::hwhealth::HardwareHealth,
 }
 
 fn default_schema_version() -> u32 {
@@ -262,6 +269,10 @@ pub struct HardwareInput {
     pub pci_display: Vec<PciInput>,
     pub lspci: Option<String>,
     pub now_unix: u64,
+    /// Hardware health readings, collected beside the
+    /// identity records. Tests pass fixture health so the
+    /// report is deterministic.
+    pub health: crate::hwhealth::HardwareHealth,
 }
 
 pub fn collect_hardware() -> HardwareReport {
@@ -412,6 +423,7 @@ pub fn collect_hardware() -> HardwareReport {
     };
 
     collect_from(HardwareInput {
+        health: crate::hwhealth::collect_health(),
         cpuinfo,
         meminfo,
         mounts,
@@ -597,6 +609,10 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         );
     }
 
+    // Health gaps ride the same unavailable list, so the
+    // report names every part it could not read in one place.
+    unavailable.extend(input.health.unavailable.iter().cloned());
+
     let no_data = cpu.is_none()
         && memory.is_none()
         && kernel.is_none()
@@ -614,7 +630,7 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
             }],
         )
     } else {
-        let notes = assess(
+        let mut notes = assess(
             cpu.as_ref(),
             memory.as_ref(),
             system.as_ref(),
@@ -623,6 +639,16 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
             &graphics,
             now,
         );
+        let health_notes = health_notes(&input.health);
+        if !health_notes.is_empty() {
+            notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
+        }
+        notes.extend(health_notes);
+        notes.sort_by_key(|n| match n.level {
+            NoteLevel::Look => 0,
+            NoteLevel::Watch => 1,
+            NoteLevel::Good => 2,
+        });
         let verdict = if notes.iter().any(|n| n.level == NoteLevel::Look) {
             "Worth a look"
         } else {
@@ -646,6 +672,7 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         graphics,
         hidden_graphics,
         unavailable,
+        health: input.health,
     }
 }
 
@@ -778,6 +805,98 @@ fn assess(
             text: "No hardware concerns stand out: no slow system disk, no memory squeeze, and no driver gaps."
                 .to_string(),
         });
+    }
+    notes
+}
+
+/// Notes from the health readings: a part the health module
+/// calls replace soon is a look note, a watched part is a
+/// watch note, and healthy parts stay quiet here because
+/// their sections below say so with numbers. Every note
+/// names the part and its worst reason; the scored version
+/// of the same evidence lives in `clinic check`.
+fn health_notes(health: &crate::hwhealth::HardwareHealth) -> Vec<Note> {
+    use crate::hwhealth::{HealthVerdict, TempState};
+    let mut notes: Vec<Note> = Vec::new();
+    let level_for = |verdict: HealthVerdict| match verdict {
+        HealthVerdict::ReplaceSoon => Some(NoteLevel::Look),
+        HealthVerdict::Watch => Some(NoteLevel::Watch),
+        HealthVerdict::Healthy => None,
+    };
+    for drive in &health.drives {
+        if let Some(level) = level_for(drive.verdict) {
+            let reason = drive.reasons.first().cloned().unwrap_or_default();
+            notes.push(Note {
+                level,
+                text: format!(
+                    "Drive /dev/{} is {}. {} Back up anything important on it and plan the replacement; `clinic check` scores the same evidence.",
+                    drive.name,
+                    match drive.verdict {
+                        HealthVerdict::ReplaceSoon => "ready for replacement",
+                        _ => "showing wear to watch",
+                    },
+                    reason
+                ),
+            });
+        }
+    }
+    for battery in &health.batteries {
+        if let Some(level) = level_for(battery.verdict) {
+            let reason = battery.reasons.first().cloned().unwrap_or_default();
+            notes.push(Note {
+                level,
+                text: format!(
+                    "Battery {} is {}. {} `clinic check` scores the same evidence.",
+                    battery.name,
+                    match battery.verdict {
+                        HealthVerdict::ReplaceSoon => "worn out",
+                        _ => "worn",
+                    },
+                    reason
+                ),
+            });
+        }
+    }
+    match health.thermals.verdict {
+        TempState::Hot => notes.push(Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "A part is running hot: {}. A hot processor or graphics processor slows itself down to stay safe, so the machine feels slower than its hardware should. Check vents, dust, and fans; `clinic check` scores the same evidence.",
+                health.thermals.reasons.first().cloned().unwrap_or_default()
+            ),
+        }),
+        TempState::Warm => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "A part is running warm: {}. Sustained warmth shortens part life over months; check vents, dust, and fans when convenient.",
+                health.thermals.reasons.first().cloned().unwrap_or_default()
+            ),
+        }),
+        TempState::Normal => {}
+    }
+    if let Some(memory) = &health.memory {
+        if let Some(level) = level_for(memory.verdict) {
+            let reason = memory.reasons.first().cloned().unwrap_or_default();
+            notes.push(Note {
+                level,
+                text: format!(
+                    "Memory health needs attention: {}. `clinic check` scores the same evidence.",
+                    reason
+                ),
+            });
+        }
+    }
+    for gpu in &health.gpus {
+        if let Some(level) = level_for(gpu.verdict) {
+            let reason = gpu.reasons.first().cloned().unwrap_or_default();
+            notes.push(Note {
+                level,
+                text: format!(
+                    "Graphics {} is running warm: {}. Heat here means cooling work, not replacement.",
+                    gpu.name, reason
+                ),
+            });
+        }
     }
     notes
 }
@@ -1610,5 +1729,97 @@ mod tests {
         let report = collect_from(input);
         assert_eq!(report.verdict, "Worth a look");
         assert!(report.notes[0].text.contains("simpledrm"));
+    }
+
+    fn health_input() -> HardwareInput {
+        HardwareInput {
+            cpuinfo: Some(
+                "processor\t: 0\nmodel name\t: Fixture CPU\nphysical id\t: 0\ncore id\t: 0\n"
+                    .to_string(),
+            ),
+            meminfo: Some("MemTotal: 16777216 kB\nSwapTotal: 4194304 kB\n".to_string()),
+            now_unix: 1_796_601_600,
+            ..Default::default()
+        }
+    }
+
+    fn health_with_drive(
+        verdict: crate::hwhealth::HealthVerdict,
+    ) -> crate::hwhealth::HardwareHealth {
+        crate::hwhealth::HardwareHealth {
+            drives: vec![crate::hwhealth::DriveHealthReport {
+                name: "sda".to_string(),
+                model: Some("FixtureDisk".to_string()),
+                verdict,
+                reasons: vec!["12 sectors went bad and were replaced by spares".to_string()],
+                percentage_used: None,
+                tbw_written: None,
+                power_on_hours: Some(9000),
+                temperature_c: Some(40),
+                reallocated: Some(12),
+                pending: None,
+                wear_remaining_percent: None,
+                media_errors: None,
+                available_spare: None,
+                power_cycles: None,
+                unsafe_shutdowns: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn replace_soon_drive_raises_a_look_note_and_verdict() {
+        let mut input = health_input();
+        input.health = health_with_drive(crate::hwhealth::HealthVerdict::ReplaceSoon);
+        let report = collect_from(input);
+        assert_eq!(report.verdict, "Worth a look");
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Look && n.text.contains("ready for replacement")));
+        // The all-clear note must not sit next to a look note.
+        assert!(!report
+            .notes
+            .iter()
+            .any(|n| n.text.starts_with("No hardware concerns stand out")));
+    }
+
+    #[test]
+    fn watched_drive_raises_a_watch_note() {
+        let mut input = health_input();
+        input.health = health_with_drive(crate::hwhealth::HealthVerdict::Watch);
+        let report = collect_from(input);
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Watch && n.text.contains("showing wear to watch")));
+    }
+
+    #[test]
+    fn healthy_health_adds_no_notes() {
+        let mut input = health_input();
+        input.health = health_with_drive(crate::hwhealth::HealthVerdict::Healthy);
+        let report = collect_from(input);
+        assert!(!report
+            .notes
+            .iter()
+            .any(|n| n.text.contains("replacement") || n.text.contains("wear to watch")));
+    }
+
+    #[test]
+    fn health_unavailable_rides_the_unavailable_list() {
+        let mut input = health_input();
+        input.health = crate::hwhealth::HardwareHealth {
+            unavailable: vec![
+                "drive health: smartctl is not installed (package smartmontools)".to_string(),
+            ],
+            ..Default::default()
+        };
+        let report = collect_from(input);
+        assert!(report
+            .unavailable
+            .iter()
+            .any(|u| u.contains("smartctl is not installed")));
     }
 }

@@ -36,17 +36,14 @@
 
 use std::path::Path;
 
+use clinic_core::hwhealth::{self, DriveFacts, DriveProbe};
 use clinic_core::sys;
 use clinic_core::{
     Check, CheckContext, CheckOutcome, Deduction, Family, Finding, ScoreCategory, Severity,
 };
-use serde_json::Value;
 
 pub struct SmartHealthCheck;
 
-/// Most drives examined in one checkup. Beyond this the checkup
-/// would spend its time on drive cabinets, not the machine.
-const MAX_DRIVES: usize = 8;
 /// Points cap for one drive, however many signals it shows.
 const MAX_POINTS: f32 = 10.0;
 
@@ -63,28 +60,8 @@ impl Check for SmartHealthCheck {
         if !sys::which("smartctl") {
             return CheckOutcome::skipped("smartctl is not installed (package smartmontools)");
         }
-        evaluate(Path::new("/sys/block"), &run_smartctl)
+        evaluate(Path::new("/sys/block"), &hwhealth::run_smartctl_probe)
     }
-}
-
-fn run_smartctl(name: &str) -> Option<sys::CmdOutput> {
-    let device = format!("/dev/{}", name);
-    // A dying drive can stall reads; five seconds is plenty for a
-    // healthy one and keeps a bad one from hanging the checkup.
-    sys::run_capture_timeout(
-        "smartctl",
-        &["-j", "-H", "-A", "-l", "error", &device],
-        std::time::Duration::from_secs(5),
-    )
-}
-
-/// What probing one drive concluded.
-enum Probe {
-    Reading(Box<DriveReading>),
-    /// smartctl could not open the device for lack of permission.
-    PermissionDenied,
-    /// No usable SMART data: unsupported drive, odd bridge, garbage.
-    Unreadable,
 }
 
 struct DriveReading {
@@ -120,7 +97,10 @@ fn severity_rank(severity: Severity) -> u8 {
 }
 
 fn evaluate(block_root: &Path, runner: &dyn Fn(&str) -> Option<sys::CmdOutput>) -> CheckOutcome {
-    let drives = discover_drives(block_root);
+    // Discovery and probing come from the shared health
+    // module, so this check and the hardware report read
+    // each drive the same way and can never disagree.
+    let drives = hwhealth::discover_smart_drives(block_root);
     if drives.is_empty() {
         return CheckOutcome::skipped("no SMART-capable drives found");
     }
@@ -130,10 +110,15 @@ fn evaluate(block_root: &Path, runner: &dyn Fn(&str) -> Option<sys::CmdOutput>) 
         let Some(out) = runner(name) else {
             continue;
         };
-        match parse_probe(name, &out) {
-            Probe::Reading(reading) => readings.push(*reading),
-            Probe::PermissionDenied => saw_permission = true,
-            Probe::Unreadable => {}
+        match hwhealth::probe_drive_output(&out) {
+            DriveProbe::Reading(facts) => readings.push(DriveReading {
+                name: name.clone(),
+                model: facts.model.clone(),
+                hours: facts.hours,
+                components: assess(&facts),
+            }),
+            DriveProbe::PermissionDenied => saw_permission = true,
+            DriveProbe::Unreadable => {}
         }
     }
     if readings.is_empty() {
@@ -151,187 +136,6 @@ fn evaluate(block_root: &Path, runner: &dyn Fn(&str) -> Option<sys::CmdOutput>) 
     } else {
         CheckOutcome::findings(findings)
     }
-}
-
-/// Whole-disk device names under /sys/block that can carry SMART
-/// data: sd and hd disks, and NVMe namespaces. Partitions,
-/// virtual disks, loops, and device-mapper entries never match.
-fn discover_drives(block_root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(block_root) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| is_candidate(n))
-        .collect();
-    names.sort();
-    names.truncate(MAX_DRIVES);
-    names
-}
-
-fn is_candidate(name: &str) -> bool {
-    if let Some(rest) = name.strip_prefix("nvme") {
-        // nvme0n1 yes; nvme0 (controller) and nvme0n1p1 (partition) no.
-        let mut split = rest.splitn(2, 'n');
-        let controller = split.next().unwrap_or("");
-        let namespace = split.next().unwrap_or("");
-        return !controller.is_empty()
-            && controller.chars().all(|c| c.is_ascii_digit())
-            && !namespace.is_empty()
-            && namespace.chars().all(|c| c.is_ascii_digit());
-    }
-    for prefix in ["sd", "hd"] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase());
-        }
-    }
-    false
-}
-
-fn parse_probe(name: &str, out: &sys::CmdOutput) -> Probe {
-    let stderr_permission = out
-        .stderr
-        .to_ascii_lowercase()
-        .contains("permission denied");
-    let Ok(value) = serde_json::from_str::<Value>(&out.stdout) else {
-        return if stderr_permission {
-            Probe::PermissionDenied
-        } else {
-            Probe::Unreadable
-        };
-    };
-    let exit_status = value["smartctl"]["exit_status"].as_u64().unwrap_or(0);
-    let messages_permission = value["smartctl"]["messages"]
-        .as_array()
-        .map(|messages| {
-            messages.iter().any(|m| {
-                m["string"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .contains("permission denied")
-            })
-        })
-        .unwrap_or(false);
-    // Exit bit 1: the device could not be opened at all.
-    if exit_status & 0x02 != 0 {
-        return if messages_permission || stderr_permission {
-            Probe::PermissionDenied
-        } else {
-            Probe::Unreadable
-        };
-    }
-    // Exit bit 0: our own command line was rejected. Nothing to read.
-    if exit_status & 0x01 != 0 {
-        return Probe::Unreadable;
-    }
-    // A drive that says SMART is unavailable has no diary to read.
-    if value["smart_support"]["available"].as_bool() == Some(false) {
-        return Probe::Unreadable;
-    }
-    let Some(facts) = parse_facts(&value, exit_status) else {
-        return Probe::Unreadable;
-    };
-    let components = assess(&facts);
-    Probe::Reading(Box::new(DriveReading {
-        name: name.to_string(),
-        model: facts.model,
-        hours: facts.hours,
-        components,
-    }))
-}
-
-/// The raw evidence extracted from one smartctl JSON document.
-struct DriveFacts {
-    model: Option<String>,
-    hours: Option<u64>,
-    exit_status: u64,
-    smart_passed: Option<bool>,
-    temperature_c: Option<i64>,
-    ata_attrs: Vec<AtaAttr>,
-    ata_error_count: Option<u64>,
-    nvme: Option<NvmeHealth>,
-    scsi_grown_defects: Option<u64>,
-}
-
-struct AtaAttr {
-    id: u64,
-    name: String,
-    value: u64,
-    worst: u64,
-    thresh: u64,
-    prefail: bool,
-    raw: Option<u64>,
-}
-
-struct NvmeHealth {
-    critical_warning: u64,
-    percentage_used: Option<u64>,
-    available_spare: Option<u64>,
-    spare_threshold: Option<u64>,
-    media_errors: Option<u64>,
-}
-
-fn parse_facts(value: &Value, exit_status: u64) -> Option<DriveFacts> {
-    let model = value["model_name"]
-        .as_str()
-        .or_else(|| value["scsi_model_name"].as_str())
-        .map(|m| sys::sanitize_display(&m.chars().take(60).collect::<String>()))
-        .filter(|m| !m.trim().is_empty() && !m.eq_ignore_ascii_case("unknown"));
-    let hours = value["power_on_time"]["hours"].as_u64();
-    let smart_passed = value["smart_status"]["passed"].as_bool();
-    let temperature_c = value["temperature"]["current"].as_i64();
-
-    let mut ata_attrs = Vec::new();
-    if let Some(table) = value["ata_smart_attributes"]["table"].as_array() {
-        for attr in table {
-            let Some(id) = attr["id"].as_u64() else {
-                continue;
-            };
-            ata_attrs.push(AtaAttr {
-                id,
-                name: attr["name"].as_str().unwrap_or("").to_string(),
-                value: attr["value"].as_u64().unwrap_or(0),
-                worst: attr["worst"].as_u64().unwrap_or(0),
-                thresh: attr["thresh"].as_u64().unwrap_or(0),
-                prefail: attr["flags"]["prefail"].as_bool().unwrap_or(false),
-                raw: attr["raw"]["value"].as_u64(),
-            });
-        }
-    }
-    let ata_error_count = value["ata_smart_error_log"]["summary"]["count"].as_u64();
-    let nvme = value
-        .get("nvme_smart_health_information_log")
-        .map(|log| NvmeHealth {
-            critical_warning: log["critical_warning"].as_u64().unwrap_or(0),
-            percentage_used: log["percentage_used"].as_u64(),
-            available_spare: log["available_spare"].as_u64(),
-            spare_threshold: log["available_spare_threshold"].as_u64(),
-            media_errors: log["media_errors"].as_u64(),
-        });
-    let scsi_grown_defects = value["scsi_grown_defect_list"].as_u64();
-
-    // Without at least one recognized health section there is
-    // nothing honest to report about this drive.
-    if smart_passed.is_none()
-        && ata_attrs.is_empty()
-        && nvme.is_none()
-        && scsi_grown_defects.is_none()
-    {
-        return None;
-    }
-    Some(DriveFacts {
-        model,
-        hours,
-        exit_status,
-        smart_passed,
-        temperature_c,
-        ata_attrs,
-        ata_error_count,
-        nvme,
-        scsi_grown_defects,
-    })
 }
 
 /// Turn raw evidence into scored components, worst first.
@@ -616,7 +420,7 @@ fn assess_ata(facts: &DriveFacts, components: &mut Vec<Component>) {
     let wear_remaining = facts
         .ata_attrs
         .iter()
-        .filter(|attr| is_wear_attr(attr) && attr.value <= 100)
+        .filter(|attr| hwhealth::is_wear_attr(attr) && attr.value <= 100)
         .map(|attr| attr.value)
         .min();
     if let Some(remaining) = wear_remaining {
@@ -685,17 +489,6 @@ fn assess_ata(facts: &DriveFacts, components: &mut Vec<Component>) {
             temperature_only: false,
         });
     }
-}
-
-/// ATA attributes whose normalized value reports remaining write
-/// life as a percentage counting down from 100. The name check
-/// keeps vendor repurposing of these ids from alarming anyone.
-fn is_wear_attr(attr: &AtaAttr) -> bool {
-    if !matches!(attr.id, 173 | 177 | 202 | 231 | 233) {
-        return false;
-    }
-    let name = attr.name.to_ascii_lowercase();
-    name.contains("wear") || name.contains("life") || name.contains("remain")
 }
 
 fn assess_nvme(facts: &DriveFacts, components: &mut Vec<Component>) {
@@ -917,7 +710,7 @@ fn finding_for(reading: &DriveReading) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn out(value: Value) -> sys::CmdOutput {
         sys::CmdOutput {
@@ -967,8 +760,13 @@ mod tests {
     }
 
     fn reading_for(doc: Value) -> DriveReading {
-        match parse_probe("sda", &out(doc)) {
-            Probe::Reading(reading) => *reading,
+        match hwhealth::probe_drive_output(&out(doc)) {
+            DriveProbe::Reading(facts) => DriveReading {
+                name: "sda".to_string(),
+                model: facts.model.clone(),
+                hours: facts.hours,
+                components: assess(&facts),
+            },
             _ => panic!("expected a reading"),
         }
     }
@@ -996,7 +794,10 @@ mod tests {
         ] {
             std::fs::create_dir(dir.path().join(name)).unwrap();
         }
-        assert_eq!(discover_drives(dir.path()), vec!["nvme0n1", "sda", "sdb"]);
+        assert_eq!(
+            hwhealth::discover_smart_drives(dir.path()),
+            vec!["nvme0n1", "sda", "sdb"]
+        );
     }
 
     #[test]
@@ -1237,7 +1038,10 @@ mod tests {
             "smartctl": {"exit_status": 0},
             "smart_support": {"available": false, "enabled": false}
         });
-        assert!(matches!(parse_probe("sda", &out(doc)), Probe::Unreadable));
+        assert!(matches!(
+            hwhealth::probe_drive_output(&out(doc)),
+            DriveProbe::Unreadable
+        ));
     }
 
     #[test]

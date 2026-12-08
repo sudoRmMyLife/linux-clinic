@@ -22,9 +22,11 @@ pub mod failed_units;
 pub mod firewall;
 pub mod giant_files;
 pub mod gnupg_perms;
+pub mod hardware_heat;
 pub mod journal;
 pub(crate) mod kernel_versions;
 pub mod kernels;
+pub mod memory_errors;
 pub mod oom_kills;
 pub mod packages;
 pub mod ports;
@@ -82,6 +84,8 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(oom_kills::OomKillsCheck),
         Box::new(reboot_required::RebootRequiredCheck),
         Box::new(battery::BatteryHealthCheck),
+        Box::new(hardware_heat::HardwareHeatCheck),
+        Box::new(memory_errors::MemoryErrorsCheck),
         Box::new(time_locale::TimeLocaleCheck),
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(gnupg_perms::GnupgPermsCheck),

@@ -1,7 +1,7 @@
 .\" Linux Clinic manual page. Keep in sync with `clinic --help`:
 .\" a test in crates/clinic-cli fails when a command or flag
 .\" is missing here.
-.TH CLINIC 1 "December 2026" "Linux Clinic 0.4.0" "User Commands"
+.TH CLINIC 1 "December 2026" "Linux Clinic 0.5.0" "User Commands"
 .SH NAME
 clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes with undo
 .SH SYNOPSIS
@@ -367,7 +367,8 @@ Print the report as JSON. Carries a
 .B schema_version
 field (currently 1); see docs/JSON.md for the contract.
 .SS hardware
-Explain what this machine is made of. Reports the system
+Explain what this machine is made of and how its parts are
+holding up. Reports the system
 model, board, form factor, and firmware version and date
 from the firmware identity files; the processor model,
 physical cores, threads, and highest reported clock; total
@@ -381,14 +382,30 @@ machine feels: a spinning system disk, a tight memory size,
 firmware older than five years, a graphics device running
 on a basic framebuffer driver or with no driver at all, and
 a virtual machine, whose hardware is what the host chose to
-present. Read-only: hardware reads the kernel's own records
-(/proc/cpuinfo, /proc/meminfo, /proc/mounts, the DMI files
-and the block and PCI trees under /sys, and lspci model
-names when lspci is installed) and changes nothing. Memory
-type, speed, and slot layout need administrator access
-(dmidecode), so the report names that gap instead of
-guessing. Serial numbers and UUIDs are never read. For
-drive health warnings and other fixable findings, run
+present. The health sections report how the parts are
+holding up: each drive's verdict (Healthy, Watch, or
+Replace soon) with rated write life used or remaining,
+total bytes written, powered-on hours, temperature,
+reallocated and pending sectors, spare blocks, and power
+cycles from the drive's SMART diary; battery health
+against design capacity with charge cycles; temperatures
+and fans judged against the maker's critical limit when
+reported; memory availability, swap pressure, and the
+memory controller's corrected and uncorrected error
+counters where the hardware exposes them; and graphics
+temperature and busy percentage where the driver exposes
+them. Every verdict names its reasons and numbers, and a
+section appears only when its readings exist. Read-only:
+hardware reads the kernel's own records (/proc/cpuinfo,
+/proc/meminfo, /proc/mounts, the DMI files and the block,
+PCI, power supply, sensor, and DRM trees under /sys,
+smartctl for drive health, and lspci model names when
+lspci is installed) and changes nothing. Drive health
+needs smartctl and usually administrator access, and
+memory type, speed, and slot layout need administrator
+access (dmidecode), so the report names those gaps instead
+of guessing. Serial numbers and UUIDs are never read. For
+the scored warnings and other fixable findings, run
 .BR "clinic check" ;
 for live load, run
 .BR "clinic vitals" .

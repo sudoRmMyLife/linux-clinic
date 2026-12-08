@@ -183,8 +183,10 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Explain what this machine is made of: system model,
-    /// processor, memory, storage, and graphics. Read-only
+    /// Explain what this machine is made of and how its
+    /// parts are holding up: system model, processor,
+    /// memory, storage, graphics, drive wear, battery
+    /// health, temperatures, and memory errors. Read-only
     Hardware {
         /// Print the report as JSON (for scripts and CI)
         #[arg(long)]

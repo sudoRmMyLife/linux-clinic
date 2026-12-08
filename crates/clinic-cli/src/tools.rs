@@ -16,6 +16,7 @@ use clinic_core::env::{EnvReport, PathEntry, PathEntryKind, PathState};
 use clinic_core::firewall::{FirewallState, FirewallSummary};
 use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::history::HistoryReport;
+use clinic_core::hwhealth::{HealthVerdict, TempState};
 use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::net::NetReport;
@@ -1084,6 +1085,8 @@ pub fn render_hardware(report: &HardwareReport) -> String {
         out.push('\n');
     }
 
+    render_health_sections(report, &mut out);
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -1092,8 +1095,204 @@ pub fn render_hardware(report: &HardwareReport) -> String {
         out.push('\n');
     }
 
-    out.push_str("Hardware only reads the kernel's own records (/proc and /sys) and changes nothing. Serial numbers are never read. For drive health warnings, run `clinic check`; for live load, run `clinic vitals`.\n");
+    out.push_str("Hardware only reads the kernel's own records (/proc and /sys, plus smartctl for drive health) and changes nothing. Serial numbers are never read. The health sections above show how the parts are holding up; `clinic check` scores the serious cases (a failing drive, a worn battery, a hot processor, memory errors). For live load, run `clinic vitals`.\n");
     out
+}
+
+fn verdict_words(verdict: HealthVerdict) -> &'static str {
+    match verdict {
+        HealthVerdict::Healthy => "Healthy",
+        HealthVerdict::Watch => "Watch",
+        HealthVerdict::ReplaceSoon => "Replace soon",
+    }
+}
+
+fn temp_state_words(state: TempState) -> &'static str {
+    match state {
+        TempState::Normal => "normal",
+        TempState::Warm => "warm",
+        TempState::Hot => "hot",
+    }
+}
+
+/// The health sections of the hardware report: how the
+/// parts are holding up, next to what they are. A section
+/// appears only when its readings exist, so desktops show
+/// no battery section and virtual machines show no
+/// temperatures section; the gaps are named in the
+/// unavailable list instead of guessed.
+fn render_health_sections(report: &HardwareReport, out: &mut String) {
+    let health = &report.health;
+
+    if !health.drives.is_empty() {
+        out.push_str("Drive health:\n");
+        for drive in &health.drives {
+            let model = match &drive.model {
+                Some(model) => format!(" ({})", model),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  /dev/{}{}: {}\n",
+                drive.name,
+                model,
+                verdict_words(drive.verdict)
+            ));
+            for reason in &drive.reasons {
+                out.push_str(&format!("      {}\n", reason));
+            }
+            let mut numbers: Vec<String> = Vec::new();
+            if let Some(used) = drive.percentage_used {
+                numbers.push(format!("{}% of rated write life used", used));
+            }
+            if let Some(remaining) = drive.wear_remaining_percent {
+                numbers.push(format!("{}% of rated write life remaining", remaining));
+            }
+            if let Some(tbw) = &drive.tbw_written {
+                numbers.push(format!("{} written", tbw));
+            }
+            if let Some(hours) = drive.power_on_hours {
+                numbers.push(format!(
+                    "{} powered-on hours",
+                    clinic_core::hwhealth::format_grouped(hours)
+                ));
+            }
+            if let Some(temp) = drive.temperature_c {
+                numbers.push(format!("{}°C", temp));
+            }
+            if let Some(reallocated) = drive.reallocated.filter(|n| *n > 0) {
+                numbers.push(format!("{} reallocated sectors", reallocated));
+            }
+            if let Some(pending) = drive.pending.filter(|n| *n > 0) {
+                numbers.push(format!("{} pending sectors", pending));
+            }
+            if let Some(spare) = drive.available_spare {
+                numbers.push(format!("{}% spare blocks", spare));
+            }
+            if let Some(cycles) = drive.power_cycles {
+                numbers.push(format!(
+                    "{} power cycles",
+                    clinic_core::hwhealth::format_grouped(cycles)
+                ));
+            }
+            if !numbers.is_empty() {
+                out.push_str(&format!("      {}\n", numbers.join(" · ")));
+            }
+        }
+        out.push('\n');
+    }
+
+    if !health.batteries.is_empty() {
+        out.push_str("Battery health:\n");
+        for battery in &health.batteries {
+            let model = match &battery.model {
+                Some(model) => format!(" ({})", model),
+                None => String::new(),
+            };
+            let capacity = match (
+                battery.health_percent,
+                &battery.full_display,
+                &battery.design_display,
+            ) {
+                (Some(percent), Some(full), Some(design)) => {
+                    format!(
+                        ", {:.1}% of design capacity ({} of {})",
+                        percent, full, design
+                    )
+                }
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "  {}{}: {}{}\n",
+                battery.name,
+                model,
+                verdict_words(battery.verdict),
+                capacity
+            ));
+            for reason in &battery.reasons {
+                out.push_str(&format!("      {}\n", reason));
+            }
+            let mut numbers: Vec<String> = Vec::new();
+            if let Some(cycles) = battery.cycles {
+                numbers.push(format!(
+                    "{} charge cycles",
+                    clinic_core::hwhealth::format_grouped(cycles)
+                ));
+            }
+            if let Some(charge) = battery.charge_percent {
+                let status = match &battery.status {
+                    Some(status) => format!(" ({})", status.to_lowercase()),
+                    None => String::new(),
+                };
+                numbers.push(format!("currently {}%{}", charge, status));
+            }
+            if !numbers.is_empty() {
+                out.push_str(&format!("      {}\n", numbers.join(" · ")));
+            }
+        }
+        out.push('\n');
+    }
+
+    if !health.thermals.sensors.is_empty() || !health.thermals.fans.is_empty() {
+        out.push_str("Temperatures and fans:\n");
+        for sensor in &health.thermals.sensors {
+            let crit = match sensor.crit_celsius {
+                Some(crit) => format!(", maker limit {:.0}°C", crit),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  {}: {:.0}°C ({}{})\n",
+                sensor.label,
+                sensor.celsius,
+                temp_state_words(sensor.state),
+                crit
+            ));
+        }
+        for fan in &health.thermals.fans {
+            out.push_str(&format!(
+                "  {}: {} rpm\n",
+                fan.label,
+                clinic_core::hwhealth::format_grouped(fan.rpm)
+            ));
+        }
+        out.push('\n');
+    }
+
+    if let Some(memory) = &health.memory {
+        out.push_str("Memory health:\n");
+        out.push_str(&format!("  Verdict: {}\n", verdict_words(memory.verdict)));
+        for reason in &memory.reasons {
+            out.push_str(&format!("      {}\n", reason));
+        }
+        if let (Some(corrected), Some(uncorrected)) = (memory.ecc_corrected, memory.ecc_uncorrected)
+        {
+            out.push_str(&format!(
+                "      Error counters: {} corrected, {} uncorrected\n",
+                clinic_core::hwhealth::format_grouped(corrected),
+                clinic_core::hwhealth::format_grouped(uncorrected)
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !health.gpus.is_empty() {
+        out.push_str("Graphics health:\n");
+        for gpu in &health.gpus {
+            let driver = match &gpu.driver {
+                Some(driver) => format!(" ({})", driver),
+                None => String::new(),
+            };
+            out.push_str(&format!(
+                "  {}{}: {}\n",
+                gpu.name,
+                driver,
+                verdict_words(gpu.verdict)
+            ));
+            for reason in &gpu.reasons {
+                out.push_str(&format!("      {}\n", reason));
+            }
+        }
+        out.push('\n');
+    }
 }
 
 pub fn render_history(report: &HistoryReport) -> String {
@@ -2285,6 +2484,69 @@ pub fn render_bundle(report: &BundleReport) -> String {
             m.hidden_graphics
         ));
     }
+    for drive in &m.drive_health {
+        let mut numbers: Vec<String> = Vec::new();
+        if let Some(used) = drive.percentage_used {
+            numbers.push(format!("{}% of rated write life used", used));
+        }
+        if let Some(remaining) = drive.wear_remaining_percent {
+            numbers.push(format!("{}% of rated write life remaining", remaining));
+        }
+        if let Some(hours) = drive.power_on_hours {
+            numbers.push(format!(
+                "{} powered-on hours",
+                clinic_core::hwhealth::format_grouped(hours)
+            ));
+        }
+        if let Some(temp) = drive.temperature_c {
+            numbers.push(format!("{}°C", temp));
+        }
+        let numbers = if numbers.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", numbers.join(", "))
+        };
+        out.push_str(&format!(
+            "- Drive health {}: {}{}\n",
+            md_text(&drive.name),
+            md_text(&drive.verdict),
+            numbers
+        ));
+    }
+    for battery in &m.battery_health {
+        let percent = match battery.health_percent {
+            Some(percent) => format!(", {:.1}% of design capacity", percent),
+            None => String::new(),
+        };
+        let cycles = match battery.cycles {
+            Some(cycles) => format!(
+                ", {} charge cycles",
+                clinic_core::hwhealth::format_grouped(cycles)
+            ),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "- Battery health {}: {}{}{}\n",
+            md_text(&battery.name),
+            md_text(&battery.verdict),
+            percent,
+            cycles
+        ));
+    }
+    if let Some(hottest) = &m.hottest_sensor {
+        out.push_str(&format!(
+            "- Hottest sensor: {} at {:.0}°C\n",
+            md_text(&hottest.label),
+            hottest.celsius
+        ));
+    }
+    if let (Some(corrected), Some(uncorrected)) = (m.ecc_corrected, m.ecc_uncorrected) {
+        out.push_str(&format!(
+            "- Memory errors recorded: {} corrected, {} uncorrected\n",
+            clinic_core::hwhealth::format_grouped(corrected),
+            clinic_core::hwhealth::format_grouped(uncorrected)
+        ));
+    }
     out.push('\n');
 
     // Right now.
@@ -3119,6 +3381,109 @@ mod tests {
         assert!(text.contains("home /home/bob (missing)"), "{}", text);
         assert!(text.contains("Failed logins: none recorded."), "{}", text);
         assert!(text.contains("never read into the report"), "{}", text);
+    }
+
+    #[test]
+    fn hardware_render_shows_health_sections() {
+        use clinic_core::hardware::{collect_from as hardware_collect_from, HardwareInput};
+        use clinic_core::hwhealth::{
+            BatteryHealth, DriveHealthReport, HealthVerdict, MemoryHealth, SensorKind, TempSensor,
+            TempState, ThermalHealth,
+        };
+        let health = clinic_core::hwhealth::HardwareHealth {
+            drives: vec![DriveHealthReport {
+                name: "nvme0n1".to_string(),
+                model: Some("Samsung SSD 990 PRO".to_string()),
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["the drive has used 85% of its rated write life".to_string()],
+                percentage_used: Some(85),
+                tbw_written: Some("120 TB".to_string()),
+                power_on_hours: Some(9000),
+                temperature_c: Some(44),
+                reallocated: None,
+                pending: None,
+                wear_remaining_percent: None,
+                media_errors: Some(0),
+                available_spare: Some(100),
+                power_cycles: Some(300),
+                unsafe_shutdowns: Some(2),
+            }],
+            batteries: vec![BatteryHealth {
+                name: "BAT0".to_string(),
+                model: Some("FixtureCell".to_string()),
+                health_percent: Some(75.0),
+                full_display: Some("42.0 Wh".to_string()),
+                design_display: Some("56.0 Wh".to_string()),
+                cycles: Some(812),
+                charge_percent: Some(64),
+                status: Some("Discharging".to_string()),
+                failure: None,
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["holds 75.0% of its design capacity".to_string()],
+            }],
+            thermals: ThermalHealth {
+                sensors: vec![TempSensor {
+                    label: "coretemp Core 0".to_string(),
+                    celsius: 62.0,
+                    crit_celsius: Some(100.0),
+                    kind: SensorKind::Cpu,
+                    state: TempState::Normal,
+                }],
+                fans: vec![clinic_core::hwhealth::FanReading {
+                    label: "fan1".to_string(),
+                    rpm: 1200,
+                }],
+                verdict: TempState::Normal,
+                reasons: vec![],
+            },
+            memory: Some(MemoryHealth {
+                total_bytes: 16_000_000_000,
+                available_bytes: 8_000_000_000,
+                swap_total_bytes: 4_000_000_000,
+                swap_used_bytes: 0,
+                ecc_corrected: Some(3),
+                ecc_uncorrected: Some(0),
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["the memory controller has corrected 3 memory errors".to_string()],
+            }),
+            gpus: vec![],
+            unavailable: vec![],
+        };
+        let report = hardware_collect_from(HardwareInput {
+            now_unix: 1_796_601_600,
+            health,
+            ..Default::default()
+        });
+        let text = render_hardware(&report);
+        assert!(text.contains("Drive health:"), "{}", text);
+        assert!(
+            text.contains("/dev/nvme0n1 (Samsung SSD 990 PRO): Watch"),
+            "{}",
+            text
+        );
+        assert!(text.contains("85% of rated write life used"), "{}", text);
+        assert!(text.contains("120 TB written"), "{}", text);
+        assert!(text.contains("Battery health:"), "{}", text);
+        assert!(
+            text.contains("75.0% of design capacity (42.0 Wh of 56.0 Wh)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("812 charge cycles"), "{}", text);
+        assert!(text.contains("Temperatures and fans:"), "{}", text);
+        assert!(
+            text.contains("coretemp Core 0: 62°C (normal, maker limit 100°C)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("fan1: 1,200 rpm"), "{}", text);
+        assert!(text.contains("Memory health:"), "{}", text);
+        assert!(
+            text.contains("Error counters: 3 corrected, 0 uncorrected"),
+            "{}",
+            text
+        );
+        assert!(text.contains("how the parts are holding up"), "{}", text);
     }
 
     #[test]

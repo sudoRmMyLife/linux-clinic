@@ -26,9 +26,9 @@
 //! - No battery, or no usable capacity data, skips the check with a
 //!   plain reason. Desktops and virtual machines land here.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use clinic_core::sys;
+use clinic_core::hwhealth::{self, BatteryFacts};
 use clinic_core::{
     Check, CheckContext, CheckOutcome, Deduction, Family, Finding, ScoreCategory, Severity,
 };
@@ -54,77 +54,26 @@ impl Check for BatteryHealthCheck {
     }
 }
 
-/// What probing one power supply directory concluded.
-enum Probe {
-    /// Not a machine battery: an AC adapter, a peripheral, an empty bay.
-    NotBattery,
-    /// A machine battery is present but its capacity data is unusable.
-    Unreadable,
-    Reading(Box<BatteryReading>),
-}
-
-struct BatteryReading {
-    name: String,
-    /// Full-charge capacity today, in micro units of `kind`.
-    full: u64,
-    /// Design capacity, in the same units.
-    design: u64,
-    kind: CapacityKind,
-    cycles: Option<u64>,
-    model: Option<String>,
-    /// Failure state from the `health` file, when the battery reports one.
-    failure: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum CapacityKind {
-    Energy,
-    Charge,
-}
-
-impl BatteryReading {
-    fn health_percent(&self) -> f64 {
-        self.full as f64 / self.design as f64 * 100.0
-    }
-
-    fn full_text(&self) -> String {
-        format_capacity(self.full, self.kind)
-    }
-
-    fn design_text(&self) -> String {
-        format_capacity(self.design, self.kind)
-    }
-}
-
 fn evaluate(root: &Path) -> CheckOutcome {
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return CheckOutcome::skipped("no battery found on this machine");
-        }
-        Err(_) => return CheckOutcome::skipped("battery information could not be read"),
-    };
-    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    dirs.sort();
-
-    let mut readings: Vec<BatteryReading> = Vec::new();
-    let mut saw_unreadable = false;
-    for dir in &dirs {
-        match probe(dir) {
-            Probe::NotBattery => {}
-            Probe::Unreadable => saw_unreadable = true,
-            Probe::Reading(reading) => readings.push(*reading),
-        }
+    // The facts come from the shared health module, so this
+    // check and the hardware report read the battery the
+    // same way and can never disagree about it.
+    let scan = hwhealth::scan_batteries(root);
+    if scan.root_missing {
+        return CheckOutcome::skipped("no battery found on this machine");
     }
-    if readings.is_empty() {
-        return if saw_unreadable {
+    if scan.root_unreadable {
+        return CheckOutcome::skipped("battery information could not be read");
+    }
+    if scan.batteries.is_empty() {
+        return if scan.saw_unreadable {
             CheckOutcome::skipped("battery health data unavailable")
         } else {
             CheckOutcome::skipped("no battery found on this machine")
         };
     }
 
-    let findings: Vec<Finding> = readings.iter().filter_map(finding_for).collect();
+    let findings: Vec<Finding> = scan.batteries.iter().filter_map(finding_for).collect();
     if findings.is_empty() {
         CheckOutcome::clean()
     } else {
@@ -132,102 +81,7 @@ fn evaluate(root: &Path) -> CheckOutcome {
     }
 }
 
-fn probe(dir: &Path) -> Probe {
-    if !dir.is_dir() {
-        return Probe::NotBattery;
-    }
-    // Peripheral batteries (mice, keyboards) report scope "Device".
-    // They are not the machine battery and never count here.
-    if let Some(scope) = read_trimmed(dir, "scope") {
-        if scope.eq_ignore_ascii_case("device") {
-            return Probe::NotBattery;
-        }
-    }
-    // An empty bay reports present 0. That is no battery, not a bad one.
-    if let Some(present) = read_trimmed(dir, "present") {
-        if present == "0" {
-            return Probe::NotBattery;
-        }
-    }
-    let capacity = capacity_pair(dir);
-    match read_trimmed(dir, "type") {
-        Some(t) if t.eq_ignore_ascii_case("battery") => {}
-        Some(_) => return Probe::NotBattery,
-        // A few embedded drivers skip the type file. A capacity pair is
-        // enough to call the entry a battery; without one it is not.
-        None if capacity.is_some() => {}
-        None => return Probe::NotBattery,
-    }
-    let Some((full, design, kind)) = capacity else {
-        return Probe::Unreadable;
-    };
-    let name = dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "battery".to_string());
-    let cycles = read_trimmed(dir, "cycle_count")
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|c| *c > 0);
-    let model = read_trimmed(dir, "model_name")
-        .map(|m| sys::sanitize_display(&m.chars().take(60).collect::<String>()))
-        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("unknown"));
-    let failure = read_trimmed(dir, "health").filter(|h| is_failure_health(h));
-    Probe::Reading(Box::new(BatteryReading {
-        name,
-        full,
-        design,
-        kind,
-        cycles,
-        model,
-        failure,
-    }))
-}
-
-/// The (full, design, kind) capacity pair for a battery directory.
-/// Energy wins over charge when both exist. Both numbers must be
-/// present and positive, and the ratio must stay plausible: a full
-/// capacity more than double the design means the data is broken,
-/// not that the battery doubled in size.
-fn capacity_pair(dir: &Path) -> Option<(u64, u64, CapacityKind)> {
-    for (full_file, design_file, kind) in [
-        ("energy_full", "energy_full_design", CapacityKind::Energy),
-        ("charge_full", "charge_full_design", CapacityKind::Charge),
-    ] {
-        let full = read_positive(dir, full_file);
-        let design = read_positive(dir, design_file);
-        if let (Some(full), Some(design)) = (full, design) {
-            if full <= design.saturating_mul(2) {
-                return Some((full, design, kind));
-            }
-            return None;
-        }
-    }
-    None
-}
-
-fn read_positive(dir: &Path, file: &str) -> Option<u64> {
-    let value = read_trimmed(dir, file)?.parse::<i64>().ok()?;
-    u64::try_from(value).ok().filter(|v| *v > 0)
-}
-
-fn read_trimmed(dir: &Path, file: &str) -> Option<String> {
-    sys::read_capped(&dir.join(file), 4096).map(|s| s.trim().to_string())
-}
-
-/// Kernel health strings that mean the battery itself is in trouble.
-/// Temporary states (overheat, cold) and "good" do not count.
-fn is_failure_health(health: &str) -> bool {
-    matches!(
-        health.trim().to_ascii_lowercase().as_str(),
-        "dead"
-            | "over voltage"
-            | "unspecified failure"
-            | "watchdog timer expire"
-            | "safety timer expire"
-    )
-}
-
-fn finding_for(reading: &BatteryReading) -> Option<Finding> {
+fn finding_for(reading: &BatteryFacts) -> Option<Finding> {
     let percent = reading.health_percent();
     let shown = display_percent(percent);
     let model_note = match &reading.model {
@@ -337,29 +191,6 @@ fn display_percent(percent: f64) -> String {
     format!("{:.1}", floored.min(100.0))
 }
 
-fn format_capacity(micro: u64, kind: CapacityKind) -> String {
-    match kind {
-        CapacityKind::Energy => format!("{:.1} Wh", micro as f64 / 1_000_000.0),
-        CapacityKind::Charge => format!("{} mAh", grouped(micro / 1000)),
-    }
-}
-
-/// Thousands grouping for plain numbers: 3900 becomes "3,900".
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    let mut run = 0;
-    for c in digits.chars().rev() {
-        if run == 3 {
-            out.push(',');
-            run = 0;
-        }
-        out.push(c);
-        run += 1;
-    }
-    out.chars().rev().collect()
-}
-
 /// Finding id slug from a supply name: "BAT0" becomes "bat0".
 fn slug(name: &str) -> String {
     let slug: String = name
@@ -384,6 +215,7 @@ fn slug(name: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     fn write(dir: &Path, file: &str, value: &str) {
         fs::write(dir.join(file), value).unwrap();
@@ -625,9 +457,6 @@ mod tests {
 
     #[test]
     fn formatting_helpers() {
-        assert_eq!(grouped(3900), "3,900");
-        assert_eq!(grouped(520), "520");
-        assert_eq!(grouped(1_000_000), "1,000,000");
         assert_eq!(display_percent(79.99), "79.9");
         assert_eq!(display_percent(105.0), "100.0");
         assert_eq!(slug("BAT0"), "bat0");

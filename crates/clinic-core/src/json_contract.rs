@@ -1688,6 +1688,76 @@ mod tests {
 
     // ---- hardware ---------------------------------------------------------
 
+    fn fixture_health() -> crate::hwhealth::HardwareHealth {
+        use crate::hwhealth::{
+            BatteryHealth, DriveHealthReport, GpuHealth, HealthVerdict, MemoryHealth, SensorKind,
+            TempSensor, TempState, ThermalHealth,
+        };
+        crate::hwhealth::HardwareHealth {
+            drives: vec![DriveHealthReport {
+                name: "nvme0n1".to_string(),
+                model: Some("Fixture NVMe".to_string()),
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["the drive has used 85% of its rated write life".to_string()],
+                percentage_used: Some(85),
+                tbw_written: Some("120 TB".to_string()),
+                power_on_hours: Some(9000),
+                temperature_c: Some(44),
+                reallocated: None,
+                pending: None,
+                wear_remaining_percent: None,
+                media_errors: Some(0),
+                available_spare: Some(100),
+                power_cycles: Some(300),
+                unsafe_shutdowns: Some(2),
+            }],
+            batteries: vec![BatteryHealth {
+                name: "BAT0".to_string(),
+                model: Some("FixtureCell".to_string()),
+                health_percent: Some(75.0),
+                full_display: Some("42.0 Wh".to_string()),
+                design_display: Some("56.0 Wh".to_string()),
+                cycles: Some(812),
+                charge_percent: Some(64),
+                status: Some("Discharging".to_string()),
+                failure: None,
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["holds 75.0% of its design capacity".to_string()],
+            }],
+            thermals: ThermalHealth {
+                sensors: vec![TempSensor {
+                    label: "coretemp Core 0".to_string(),
+                    celsius: 62.0,
+                    crit_celsius: Some(100.0),
+                    kind: SensorKind::Cpu,
+                    state: TempState::Normal,
+                }],
+                fans: vec![],
+                verdict: TempState::Normal,
+                reasons: vec![],
+            },
+            memory: Some(MemoryHealth {
+                total_bytes: 16_000_000_000,
+                available_bytes: 8_000_000_000,
+                swap_total_bytes: 4_000_000_000,
+                swap_used_bytes: 0,
+                ecc_corrected: Some(3),
+                ecc_uncorrected: Some(0),
+                verdict: HealthVerdict::Watch,
+                reasons: vec!["the memory controller has corrected 3 memory errors".to_string()],
+            }),
+            gpus: vec![GpuHealth {
+                name: "card0".to_string(),
+                driver: Some("amdgpu".to_string()),
+                temperature_c: Some(55.0),
+                busy_percent: Some(12),
+                verdict: HealthVerdict::Healthy,
+                reasons: vec!["the graphics processor is at 55°C".to_string()],
+            }],
+            unavailable: vec![],
+        }
+    }
+
     #[test]
     fn hardware_shape() {
         let report = hardware::collect_from(HardwareInput {
@@ -1737,6 +1807,7 @@ mod tests {
                 "01:00.0 \"VGA compatible controller\" \"NVIDIA Corporation\" \"GA104 [GeForce RTX 3070]\"\n".to_string(),
             ),
             now_unix: 1_796_601_600,
+            health: fixture_health(),
             ..Default::default()
         });
         let v = value(&report);
@@ -1757,6 +1828,7 @@ mod tests {
                 "graphics",
                 "hidden_graphics",
                 "unavailable",
+                "health",
             ],
         );
         assert_eq!(v["schema_version"], 1);
@@ -1839,6 +1911,114 @@ mod tests {
         assert_eq!(graphics[0]["device_id"], "0x2206");
         assert_eq!(graphics[0]["driver"], "nvidia");
 
+        // The health section: verdicts are enum spellings,
+        // missing readings are null, never absent.
+        let health = &v["health"];
+        expect_keys(
+            health,
+            &[
+                "drives",
+                "batteries",
+                "thermals",
+                "memory",
+                "gpus",
+                "unavailable",
+            ],
+        );
+        let drive = &health["drives"][0];
+        expect_keys(
+            drive,
+            &[
+                "name",
+                "model",
+                "verdict",
+                "reasons",
+                "percentage_used",
+                "tbw_written",
+                "power_on_hours",
+                "temperature_c",
+                "reallocated",
+                "pending",
+                "wear_remaining_percent",
+                "media_errors",
+                "available_spare",
+                "power_cycles",
+                "unsafe_shutdowns",
+            ],
+        );
+        assert_eq!(drive["name"], "nvme0n1");
+        assert_eq!(drive["verdict"], "watch");
+        assert_eq!(drive["percentage_used"], 85);
+        assert_eq!(drive["tbw_written"], "120 TB");
+        assert!(drive["reallocated"].is_null());
+        assert!(drive["wear_remaining_percent"].is_null());
+
+        let battery = &health["batteries"][0];
+        expect_keys(
+            battery,
+            &[
+                "name",
+                "model",
+                "health_percent",
+                "full_display",
+                "design_display",
+                "cycles",
+                "charge_percent",
+                "status",
+                "failure",
+                "verdict",
+                "reasons",
+            ],
+        );
+        assert_eq!(battery["name"], "BAT0");
+        assert_eq!(battery["health_percent"], 75.0);
+        assert_eq!(battery["cycles"], 812);
+        assert!(battery["failure"].is_null());
+        assert_eq!(battery["verdict"], "watch");
+
+        let thermals = &health["thermals"];
+        expect_keys(thermals, &["sensors", "fans", "verdict", "reasons"]);
+        expect_keys(
+            &thermals["sensors"][0],
+            &["label", "celsius", "crit_celsius", "kind", "state"],
+        );
+        assert_eq!(thermals["sensors"][0]["kind"], "cpu");
+        assert_eq!(thermals["sensors"][0]["state"], "normal");
+        assert_eq!(thermals["verdict"], "normal");
+
+        let memory_health = &health["memory"];
+        expect_keys(
+            memory_health,
+            &[
+                "total_bytes",
+                "available_bytes",
+                "swap_total_bytes",
+                "swap_used_bytes",
+                "ecc_corrected",
+                "ecc_uncorrected",
+                "verdict",
+                "reasons",
+            ],
+        );
+        assert_eq!(memory_health["ecc_corrected"], 3);
+        assert_eq!(memory_health["ecc_uncorrected"], 0);
+        assert_eq!(memory_health["verdict"], "watch");
+
+        let gpu = &health["gpus"][0];
+        expect_keys(
+            gpu,
+            &[
+                "name",
+                "driver",
+                "temperature_c",
+                "busy_percent",
+                "verdict",
+                "reasons",
+            ],
+        );
+        assert_eq!(gpu["name"], "card0");
+        assert_eq!(gpu["verdict"], "healthy");
+
         assert_round_trip::<HardwareReport>(&v);
 
         // Without records the objects are null, never
@@ -1862,6 +2042,19 @@ mod tests {
         assert_eq!(value(&DiskKind::Flash), "flash");
         assert_eq!(value(&DiskKind::Virtual), "virtual");
         assert_eq!(value(&DiskKind::Unknown), "unknown");
+        assert_eq!(value(&crate::hwhealth::HealthVerdict::Healthy), "healthy");
+        assert_eq!(value(&crate::hwhealth::HealthVerdict::Watch), "watch");
+        assert_eq!(
+            value(&crate::hwhealth::HealthVerdict::ReplaceSoon),
+            "replace-soon"
+        );
+        assert_eq!(value(&crate::hwhealth::TempState::Normal), "normal");
+        assert_eq!(value(&crate::hwhealth::TempState::Warm), "warm");
+        assert_eq!(value(&crate::hwhealth::TempState::Hot), "hot");
+        assert_eq!(value(&crate::hwhealth::SensorKind::Cpu), "cpu");
+        assert_eq!(value(&crate::hwhealth::SensorKind::Drive), "drive");
+        assert_eq!(value(&crate::hwhealth::SensorKind::Gpu), "gpu");
+        assert_eq!(value(&crate::hwhealth::SensorKind::Other), "other");
     }
 
     #[test]
@@ -1873,9 +2066,11 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        obj.remove("health");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert!(back.health.is_empty());
     }
 
     // ---- history ----------------------------------------------------------
@@ -2902,8 +3097,37 @@ mod tests {
                 "hidden_disks",
                 "graphics",
                 "hidden_graphics",
+                "drive_health",
+                "battery_health",
+                "hottest_sensor",
+                "ecc_corrected",
+                "ecc_uncorrected",
             ],
         );
+        expect_keys(
+            &machine["drive_health"][0],
+            &[
+                "name",
+                "verdict",
+                "percentage_used",
+                "wear_remaining_percent",
+                "power_on_hours",
+                "temperature_c",
+            ],
+        );
+        assert_eq!(machine["drive_health"][0]["name"], "nvme0n1");
+        assert_eq!(machine["drive_health"][0]["verdict"], "watch");
+        assert_eq!(machine["drive_health"][0]["percentage_used"], 85);
+        expect_keys(
+            &machine["battery_health"][0],
+            &["name", "health_percent", "cycles", "verdict"],
+        );
+        assert_eq!(machine["battery_health"][0]["health_percent"], 75.0);
+        assert_eq!(machine["battery_health"][0]["cycles"], 812);
+        expect_keys(&machine["hottest_sensor"], &["label", "celsius"]);
+        assert_eq!(machine["hottest_sensor"]["celsius"], 62.0);
+        assert_eq!(machine["ecc_corrected"], 3);
+        assert_eq!(machine["ecc_uncorrected"], 0);
         expect_keys(
             &machine["system"],
             &[
