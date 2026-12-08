@@ -1,17 +1,18 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, bundle, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, env, bundle, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
 the network, where the disk space went, how the last boot went,
 what is running, what is installed, who can log in, what the
-machine is made of, how its health has moved over time, and what
-runs on a schedule. The bundle gathers the checkup and the tools
+machine is made of, how its health has moved over time, what
+runs on a schedule, and why a command is not found or runs the
+wrong copy. The bundle gathers the checkup and the tools
 into one paste-ready support report. All of them are read-only. None of them makes network calls:
 they read local system state (procfs, sysfs, the systemd journal, log
 files, the kernel socket tables, folder sizes, systemd's boot timing and service records,
 the package manager's records, the account files, the hardware
-records, the clinic's own checkup snapshots, and the schedule records) and explain it in plain language.
+records, the clinic's own checkup snapshots, the schedule records, and the starting environment) and explain it in plain language.
 Every command also accepts `--json` for scripts. Each JSON document
 carries a `schema_version` field and follows the contract in
 [JSON.md](JSON.md): field meanings, missing-versus-null rules, and
@@ -535,6 +536,59 @@ report. Jobs reads schedule records only and changes
 nothing; the fixable timer findings and their fixes stay
 with `clinic check`.
 
+## `clinic env`
+
+Your shell and search path, explained: why a command is
+not found, runs the wrong copy, or works in one terminal
+and not another.
+
+```bash
+clinic env             # the full read
+clinic env --json
+clinic env --top 30    # list more shadowed commands
+```
+
+Every command you type is found through PATH, in order,
+first match wins. Env shows that lookup plainly:
+
+- **PATH in search order**: each folder with its command
+  count and state. The risky entries are named: an empty
+  entry (a leading, trailing, or doubled colon) and a
+  relative entry both search the folder you happen to be
+  in, so a planted program can run under a trusted name;
+  a folder writable by everyone lets anyone plant one.
+  Missing folders and repeats are listed as worth
+  knowing, not as risks.
+- **Shadowed commands**: names found in more than one
+  folder, with the copy that wins. Often deliberate (your
+  own build ahead of the system one); the list explains
+  version surprises. Folders that are the same folder
+  through links (the merged /bin and /usr/bin) never
+  shadow themselves.
+- **Shell**: the SHELL variable against the login shell
+  in the account record, including a SHELL program that
+  does not exist.
+- **Startup files**: the files your shell reads
+  (.bashrc, .zshrc, config.fish, and friends, plus the
+  system ones), by size. Contents are never read, and no
+  shell code is ever run: measuring startup time would
+  mean executing your shell configuration.
+- **Standard variables and XDG folders**: HOME, LANG,
+  EDITOR, the XDG folders with their resolved paths and
+  permissions (the runtime folder should be 0700), and
+  the umask new files start with, translated into the
+  permissions files and folders actually get.
+
+Two edges are deliberate. Only a fixed list of standard
+variables is ever shown, by name: the full environment is
+never dumped, because environments routinely carry
+tokens. And the report judges the environment the clinic
+was started from, which is your shell's environment in a
+terminal; sudo and cron use their own PATH, and the
+report says so. Env changes nothing; the scored PATH
+findings (the env-path check) and their fix stay with
+`clinic check`.
+
 ## `clinic bundle`
 
 One paste-ready support report, assembled from the
@@ -673,15 +727,17 @@ Notes on individual settings:
 ## Safety notes for the tools
 
 - Vitals, logs, net, space, boot, services, packages, users,
-  hardware, history, jobs, and bundle never change the
+  hardware, history, jobs, env, and bundle never change the
   system. They read files and, for logs, run `journalctl` or
   `dmesg` in read-only modes with bounded output. Space reads
   folder sizes and runs `df` for the filesystem totals. Boot
   reads `systemd-analyze` and `systemctl` timing records.
   Services reads `systemctl` service records. Packages reads
   the package manager's local records and list commands, and
-  refreshes nothing. Bundle assembles the other reports and
-  writes only where `--out` tells it to.
+  refreshes nothing. Env reads the starting environment and
+  folder records, shows only a fixed list of standard
+  variables, and never runs shell code. Bundle assembles the
+  other reports and writes only where `--out` tells it to.
 - No network calls: no DNS lookups, no telemetry, no downloads.
 - Reads are bounded (file sizes, entry counts, process counts), so the
   tools stay fast and behave in containers with restricted procfs.

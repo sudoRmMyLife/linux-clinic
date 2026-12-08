@@ -57,6 +57,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic jobs
 [\fB\-\-json\fR]
 .br
+.B clinic env
+[\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
+.br
 .B clinic bundle
 [\fB\-\-json\fR] [\fB\-\-out\fR \fIPATH\fR] [\fB\-\-top\fR \fIN\fR]
 .br
@@ -87,7 +90,7 @@ preview a fix, apply it, and rescan. Pressing
 .B t
 opens the tools browser: the read-only tools (vitals, logs, net,
 space, boot, services, packages, users, hardware, history, jobs,
-bundle), each with a one-line explanation; Enter runs the selected
+env, bundle), each with a one-line explanation; Enter runs the selected
 tool on the terminal and returns to the interface. When output is piped or
 redirected, it prints the text report instead, so
 .B clinic | head
@@ -458,6 +461,37 @@ findings and their fixes, run
 Print the report as JSON. Carries a
 .B schema_version
 field (currently 1); see docs/JSON.md for the contract.
+.SS env
+Explain your shell and search path. Reports the PATH
+folders in search order with the risky entries named: an
+empty entry (a leading, trailing, or doubled colon) and a
+relative entry both search the current folder, and a
+folder writable by everyone lets anyone plant a command.
+Commands found in more than one folder are listed with
+the copy that wins. The report also covers your shell
+against the login shell in the account record, the
+startup files your shell reads (by size; contents are
+never read), the standard environment variables, the XDG
+folders, and the umask new files start with. Only a fixed
+list of standard variables is shown, by name: the full
+environment is never dumped, because environments
+routinely carry tokens. No shell code is ever run. The
+report judges the environment the clinic was started
+from, which is your shell's environment in a terminal;
+sudo and cron use their own. Read-only: env reads the
+starting environment and folder records and changes
+nothing. The scored PATH findings (the env-path check)
+and their fix stay with
+.BR "clinic check" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
+.TP
+.B \-\-top \fIN\fR
+How many shadowed commands to list. Default 15. Commands
+beyond the cap are counted, not hidden silently.
 .SS bundle
 Assemble a support bundle: one paste-ready Markdown
 report for a forum post, an issue, or a chat with whoever
@@ -754,6 +788,14 @@ See what runs on a schedule, and whether any of it is quietly broken:
 .B clinic jobs
 .br
 .B clinic jobs \-\-json
+.RE
+.PP
+See why a command is not found, or runs the wrong copy:
+.PP
+.RS
+.B clinic env
+.br
+.B clinic env \-\-json
 .RE
 .PP
 Assemble a support bundle to paste into a help request:

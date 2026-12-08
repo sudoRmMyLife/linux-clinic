@@ -1,6 +1,6 @@
 # JSON output contract
 
-Thirteen commands print JSON for scripts and CI:
+Fourteen commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -16,9 +16,10 @@ Thirteen commands print JSON for scripts and CI:
 | `clinic hardware --json` | The hardware report |
 | `clinic history --json` | The history report |
 | `clinic jobs --json` | The jobs report |
+| `clinic env --json` | The env report |
 | `clinic bundle --json` | The support bundle |
 
-This page is the contract for those thirteen documents. It says what
+This page is the contract for those fourteen documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -75,13 +76,13 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The thirteen documents use two rules, frozen per document:
+The fourteen documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
   without a support end date has no `support_end` key. Test for
   presence, not for null.
-- The vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, and bundle reports always
+- The vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, env, and bundle reports always
   carry their fields and use null for "no value". A vitals report
   on a machine whose memory figures cannot be read has
   `"memory": null`.
@@ -819,6 +820,106 @@ Other users' crontabs need administrator access and are
 not read. Scripts should key on `summary`, `timers[].scope`,
 `cron[].source`, `attention[].kind`, and the unix times,
 never on the prose or the schedule words.
+
+## The env report (`clinic env --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line summary: `All quiet` or `Worth a look`. Display text; use `summary.path_risks` and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `summary` | object | The environment in numbers, see below |
+| `shell` | object | SHELL against the login shell, see below |
+| `path_entries` | array | PATH entries in search order. At most 64 listed; at most 1024 analyzed |
+| `hidden_path_entries` | integer | Entries beyond the listing and analysis caps |
+| `shadowed` | array | Commands found in more than one PATH folder, by name. At most `--top` listed (default 15) |
+| `hidden_shadowed` | integer | Shadowed commands beyond the listing cap |
+| `startup_files` | array | Startup files examined, home files first in the fixed candidate order, then system files. At most 24 listed |
+| `variables` | array | The standard variables, in the fixed allowlist order below |
+| `xdg_dirs` | array | XDG folders in the order config, data, cache, state, runtime |
+| `unavailable` | array of strings | What could not be read, and why (prose) |
+
+`summary`: `path_state` (`unset`, `empty`, or
+`present`), `path_entries` (entries analyzed),
+`path_missing` (absolute entries that are missing or not
+folders), `path_duplicates` (entries repeating an earlier
+entry's folder text, trailing slashes ignored),
+`path_risks` (entries the checkup scores: empty,
+relative, or writable by everyone), `shadowed_commands`
+(commands found in more than one folder, listed plus
+hidden), `startup_files_present`, `umask` (octal string
+such as `0022`; null when unreadable),
+`default_file_mode` and `default_dir_mode` (permissions
+new files and folders start with under the umask, octal
+strings; null like `umask`).
+
+Nested objects:
+
+- `shell`: `shell_env` (the SHELL value; null when
+  unset), `shell_name` (its program name; null when
+  unset or nameless), `shell_exists` (true when the SHELL
+  program exists; null when SHELL is unset or relative),
+  `login_shell` (from the account record; null when
+  unreadable), `login_shell_name`, and `matches` (true
+  when both name the same program; null when either side
+  is unknown).
+- `path_entries[]`: `position` (1-based, in search
+  order), `entry` (as written; empty for an empty entry),
+  `kind` (`absolute`, `empty`, or `relative`), `exists`
+  and `is_directory` (null for empty and relative
+  entries, whose target depends on the current folder and
+  is not judged), `mode` (octal string such as `0755`;
+  null when missing, unreadable, or unjudged),
+  `world_writable` and `group_writable` (null like
+  `mode`), `symlink` (the entry itself is a link; judged
+  for absolute entries only), `duplicate_of` (position of
+  the first entry with the same folder text; null when
+  not a repeat), `canonical` (the folder with links
+  resolved; null when missing, unresolvable, or
+  unjudged), `executable_count` (commands found; null
+  when the folder was not scanned: missing, not a
+  folder, unreadable, or unjudged), and `truncated`
+  (true when the folder listing hit the scan cap, so the
+  count is a floor).
+- `shadowed[]`: `name`, `winner` (the folder whose copy
+  runs), `winner_position`, `shadowed_in` (folders whose
+  copies never run under this name, in PATH order), and
+  `shadowed_positions`. Folders are deduplicated by
+  canonical target before shadowing is computed, so a
+  merged /bin and /usr/bin never shadow themselves.
+- `startup_files[]`: `path` (home files in the ~ form,
+  system files as real paths), `scope` (`home` or
+  `system`), `exists`, `size_bytes` (null when missing
+  or unreadable; contents are never read), and `symlink`.
+- `variables[]`: `name`, `value` (sanitized, capped at
+  512 characters with a trailing `...` when longer; null
+  when unset, empty string when set but empty), and
+  `meaning` (prose). Only these names ever appear, in
+  this order: `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
+  `LC_ALL`, `TERM`, `EDITOR`, `VISUAL`, `TMPDIR`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
+  `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`, `ZDOTDIR`. The
+  full environment is never dumped.
+- `xdg_dirs[]`: `name` (`config`, `data`, `cache`,
+  `state`, or `runtime`), `variable`, `path` (resolved
+  folder, home folders in the ~ form; null when the
+  runtime folder is unset or the home folder is
+  unknown), `source` (`environment` for an absolute
+  variable value, `default` for the standard location
+  including when a relative value is ignored as the XDG
+  specification requires, `unset` for the runtime folder
+  without a session value), `exists`, and `mode` (octal
+  string; null when missing or unreadable).
+
+The verdict is `Worth a look` when any note is a `look`,
+and `All quiet` otherwise. The report judges the
+environment the clinic was started from; sudo and cron
+use their own PATH and variables, and the report says
+so. Non-UTF8 bytes in values are replaced while reading.
+Scripts should key on `summary`, `path_entries[].kind`,
+`path_entries[].world_writable`, `shadowed[].name`, and
+`xdg_dirs[].source`, never on the prose.
 
 ## The support bundle (`clinic bundle --json`)
 

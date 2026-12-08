@@ -84,6 +84,11 @@ pub const TOOLS: &[ToolEntry] = &[
         detail: "Systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words, with the quietly broken jobs named.",
     },
     ToolEntry {
+        name: "env",
+        blurb: "your shell, PATH, and startup files, explained",
+        detail: "PATH folders in search order with the risky entries named, shadowed commands, startup files by size (contents never read), and the standard variables. Only named variables are shown; the full environment is never dumped.",
+    },
+    ToolEntry {
         name: "bundle",
         blurb: "one paste-ready support report",
         detail: "Score, machine, boot, services, packages, accounts as counts only, jobs, recent errors, and trend in one report. Private details stay out; review it before posting.",

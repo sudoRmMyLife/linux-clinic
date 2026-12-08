@@ -1,6 +1,6 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
 //! `services`, `packages`, `users`, `hardware`, `history`, `jobs`,
-//! `bundle`, and `config` commands. The bundle renders as
+//! `env`, `bundle`, and `config` commands. The bundle renders as
 //! Markdown, made to paste into a forum post or an issue.
 //!
 //! Each report explains itself first, then shows numbers. The wording
@@ -12,6 +12,7 @@ use std::path::Path;
 use clinic_core::boot::BootReport;
 use clinic_core::bundle::BundleReport;
 use clinic_core::config::{legacy_config_path, primary_config_path};
+use clinic_core::env::{EnvReport, PathEntry, PathEntryKind, PathState};
 use clinic_core::firewall::{FirewallState, FirewallSummary};
 use clinic_core::hardware::{DiskKind, HardwareReport};
 use clinic_core::history::HistoryReport;
@@ -1692,6 +1693,231 @@ fn attention_words(kind: AttentionKind) -> &'static str {
     }
 }
 
+pub fn render_env(report: &EnvReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic env: your shell and search path, explained.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let shell = &report.shell;
+    out.push_str("Shell:\n");
+    match &shell.shell_env {
+        Some(value) => {
+            let exists = match shell.shell_exists {
+                Some(true) => "",
+                Some(false) => " (does not exist)",
+                None => "",
+            };
+            out.push_str(&format!("  SHELL: {}{}\n", value, exists));
+        }
+        None => out.push_str("  SHELL: not set\n"),
+    }
+    match &shell.login_shell {
+        Some(value) => out.push_str(&format!("  Login shell (account record): {}\n", value)),
+        None => out.push_str("  Login shell (account record): could not be read\n"),
+    }
+    if shell.matches == Some(false) {
+        out.push_str("  The two differ: programs that spawn $SHELL use the SHELL value.\n");
+    }
+    out.push('\n');
+
+    out.push_str("PATH, in search order (first match wins):\n");
+    match report.summary.path_state {
+        PathState::Unset => out.push_str("  PATH is not set.\n"),
+        PathState::Empty => out.push_str("  PATH is set but empty.\n"),
+        PathState::Present => {
+            for entry in &report.path_entries {
+                out.push_str(&path_entry_line(entry, &report.path_entries));
+            }
+            if report.hidden_path_entries > 0 {
+                out.push_str(&format!(
+                    "  ... and {} more entr{} beyond the listing cap.\n",
+                    report.hidden_path_entries,
+                    if report.hidden_path_entries == 1 {
+                        "y"
+                    } else {
+                        "ies"
+                    }
+                ));
+            }
+        }
+    }
+    out.push('\n');
+
+    if report.summary.shadowed_commands > 0 {
+        out.push_str("Commands found in more than one folder (the first copy runs):\n");
+        for s in &report.shadowed {
+            out.push_str(&format!(
+                "  {}: {} (#{}) wins over {}\n",
+                s.name,
+                s.winner,
+                s.winner_position,
+                s.shadowed_in
+                    .iter()
+                    .zip(s.shadowed_positions.iter())
+                    .map(|(dir, pos)| format!("{} (#{})", dir, pos))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if report.hidden_shadowed > 0 {
+            out.push_str(&format!(
+                "  ... and {} more shadowed command{} (raise --top to list more).\n",
+                report.hidden_shadowed,
+                if report.hidden_shadowed == 1 { "" } else { "s" }
+            ));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Startup files (sizes only; contents are never read):\n");
+    for file in &report.startup_files {
+        if file.exists {
+            let size = file
+                .size_bytes
+                .map(sys::human_bytes)
+                .unwrap_or_else(|| "size unreadable".to_string());
+            let link = if file.symlink { ", link" } else { "" };
+            out.push_str(&format!("  {}: {}{}\n", file.path, size, link));
+        } else {
+            out.push_str(&format!("  {}: not present\n", file.path));
+        }
+    }
+    out.push('\n');
+
+    out.push_str("Standard variables (only these are ever shown):\n");
+    for var in &report.variables {
+        let value = match &var.value {
+            Some(v) if v.is_empty() => "(set but empty)".to_string(),
+            Some(v) => truncate_display(v, 100),
+            None => "(not set)".to_string(),
+        };
+        out.push_str(&format!("  {} = {} ({})\n", var.name, value, var.meaning));
+    }
+    out.push('\n');
+
+    out.push_str("XDG folders:\n");
+    for dir in &report.xdg_dirs {
+        let path = dir.path.as_deref().unwrap_or("(not set)");
+        let mut line = format!(
+            "  {} ({}): {}, {}",
+            dir.name, dir.variable, path, dir.source
+        );
+        if dir.path.is_some() {
+            if dir.exists {
+                line.push_str(", present");
+                if let Some(mode) = &dir.mode {
+                    line.push_str(&format!(" ({})", mode));
+                }
+            } else {
+                line.push_str(", not present");
+            }
+        }
+        line.push('\n');
+        out.push_str(&line);
+    }
+    out.push('\n');
+
+    match (
+        &report.summary.umask,
+        &report.summary.default_file_mode,
+        &report.summary.default_dir_mode,
+    ) {
+        (Some(umask), Some(files), Some(dirs)) => {
+            out.push_str(&format!(
+                "New files and folders: umask {} (files start {}, folders {})\n\n",
+                umask, files, dirs
+            ));
+        }
+        _ => out.push_str("New files and folders: umask could not be read\n\n"),
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Could not be read:\n");
+        for item in &report.unavailable {
+            out.push_str(&format!("  {}\n", item));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("PATH risks also appear in `clinic check` (the env-path check), with a fix where one is safe. This report judges the environment the clinic was started from; sudo and cron use their own.\n");
+    out
+}
+
+fn path_entry_line(entry: &PathEntry, all: &[PathEntry]) -> String {
+    let mut tags: Vec<String> = Vec::new();
+    match entry.kind {
+        PathEntryKind::Empty => tags.push("empty entry: searches the current folder".to_string()),
+        PathEntryKind::Relative => {
+            tags.push("relative: searches from the current folder".to_string())
+        }
+        PathEntryKind::Absolute => {
+            if entry.exists == Some(false) {
+                tags.push("missing".to_string());
+            } else if entry.is_directory == Some(false) {
+                tags.push("not a folder".to_string());
+            } else if let Some(count) = entry.executable_count {
+                tags.push(format!(
+                    "{} command{}",
+                    count,
+                    if count == 1 { "" } else { "s" }
+                ));
+                if entry.truncated {
+                    tags.push("listing capped, count is a floor".to_string());
+                }
+            } else {
+                tags.push("could not be listed".to_string());
+            }
+            if entry.world_writable == Some(true) {
+                tags.push(format!(
+                    "writable by everyone ({})",
+                    entry.mode.as_deref().unwrap_or("?")
+                ));
+            } else if entry.group_writable == Some(true) {
+                tags.push("writable by its group".to_string());
+            }
+            if entry.symlink {
+                tags.push("link".to_string());
+            }
+        }
+    }
+    if let Some(first) = entry.duplicate_of {
+        tags.push(format!("repeat of #{}", first));
+    } else if let Some(canonical) = &entry.canonical {
+        if let Some(other) = all
+            .iter()
+            .find(|e| e.position < entry.position && e.canonical.as_ref() == Some(canonical))
+        {
+            tags.push(format!("same folder as #{}", other.position));
+        }
+    }
+    let shown = if entry.kind == PathEntryKind::Empty {
+        "(empty)".to_string()
+    } else {
+        entry.entry.clone()
+    };
+    if tags.is_empty() {
+        format!("  {}. {}\n", entry.position, shown)
+    } else {
+        format!("  {}. {} ({})\n", entry.position, shown, tags.join("; "))
+    }
+}
+
+fn truncate_display(value: &str, max_chars: usize) -> String {
+    if value.chars().count() > max_chars {
+        let capped: String = value.chars().take(max_chars).collect();
+        format!("{}...", capped)
+    } else {
+        value.to_string()
+    }
+}
+
 pub fn render_bundle(report: &BundleReport) -> String {
     let mut out = String::new();
     out.push_str("# Linux Clinic support bundle\n\n");
@@ -2330,7 +2556,7 @@ pub fn render_bundle(report: &BundleReport) -> String {
     }
 
     out.push_str(&format!(
-        "Generated locally by Linux Clinic {}. No telemetry, no network calls, nothing changed. For full detail run `clinic check`, `clinic hardware`, `clinic boot`, `clinic services`, `clinic packages`, `clinic users`, `clinic jobs`, `clinic logs`, and `clinic history`.\n",
+        "Generated locally by Linux Clinic {}. No telemetry, no network calls, nothing changed. For full detail run `clinic check`, `clinic hardware`, `clinic boot`, `clinic services`, `clinic packages`, `clinic users`, `clinic jobs`, `clinic env`, `clinic logs`, and `clinic history`.\n",
         report.clinic_version
     ));
     out
@@ -2977,6 +3203,95 @@ mod tests {
             text
         );
         assert!(text.contains("Other users' crontabs"), "{}", text);
+    }
+
+    #[test]
+    fn env_render_shows_path_risks_and_privacy_edges() {
+        use clinic_core::env::{
+            collect_from as env_collect_from, DirProbe, EnvInput, EnvOptions, EnvProbes,
+            ALLOWED_VARS,
+        };
+        let probes = EnvProbes {
+            probe_dir: &|path: &str, _scan: bool| match path {
+                "/home/mehdi/bin" => DirProbe {
+                    exists: true,
+                    is_directory: true,
+                    mode: Some(0o777),
+                    symlink: false,
+                    canonical: Some("/home/mehdi/bin".to_string()),
+                    executables: vec!["python3".to_string()],
+                    truncated: false,
+                    readable: true,
+                },
+                "/usr/bin" => DirProbe {
+                    exists: true,
+                    is_directory: true,
+                    mode: Some(0o755),
+                    symlink: false,
+                    canonical: Some("/usr/bin".to_string()),
+                    executables: vec!["python3".to_string(), "ls".to_string()],
+                    truncated: false,
+                    readable: true,
+                },
+                _ => DirProbe::default(),
+            },
+            file_exists: &|path: &str| path == "/bin/bash",
+            file_size: &|path: &str| match path {
+                "/home/mehdi/.bashrc" => Some((Some(2048), false)),
+                _ => None,
+            },
+            dir_mode: &|path: &str| match path {
+                "/run/user/1000" => Some(0o700),
+                _ => None,
+            },
+        };
+        let vars: Vec<(String, Option<String>)> = ALLOWED_VARS
+            .iter()
+            .map(|(name, _)| {
+                let value = match *name {
+                    "SHELL" => Some("/bin/bash".to_string()),
+                    "LANG" => Some("en_US.UTF-8".to_string()),
+                    "XDG_RUNTIME_DIR" => Some("/run/user/1000".to_string()),
+                    _ => None,
+                };
+                ((*name).to_string(), value)
+            })
+            .collect();
+        let report = env_collect_from(
+            EnvInput {
+                now_unix: 1_796_601_600,
+                path_var: Some("/home/mehdi/bin:/usr/bin:".to_string()),
+                home: Some("/home/mehdi".to_string()),
+                login_shell: Some("/bin/bash".to_string()),
+                umask: Some(0o022),
+                vars,
+                startup_candidates: vec![
+                    ("/home/mehdi/.bashrc".to_string(), "home"),
+                    ("/home/mehdi/.zshrc".to_string(), "home"),
+                ],
+            },
+            &EnvOptions { top: 15 },
+            &probes,
+        );
+        let text = render_env(&report);
+        assert!(text.contains("your shell and search path"), "{}", text);
+        assert!(text.contains("Overall: Worth a look"), "{}", text);
+        assert!(text.contains("writable by everyone (0777)"), "{}", text);
+        assert!(
+            text.contains("(empty) (empty entry: searches the current folder)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("python3: /home/mehdi/bin (#1) wins over /usr/bin (#2)"),
+            "{}",
+            text
+        );
+        assert!(text.contains("~/.bashrc:"), "{}", text);
+        assert!(text.contains("contents are never read"), "{}", text);
+        assert!(text.contains("only these are ever shown"), "{}", text);
+        assert!(text.contains("umask 0022 (files start 0644"), "{}", text);
+        assert!(text.contains("env-path check"), "{}", text);
     }
 
     fn bundle_fixture() -> BundleReport {

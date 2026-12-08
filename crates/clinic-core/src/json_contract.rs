@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The thirteen `--json` outputs are a promise to scripts and CI, written
+//! The fourteen `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -21,6 +21,7 @@ mod tests {
     use crate::check::{run_checks, Check, CheckContext, CheckOutcome, Report};
     use crate::config::Config;
     use crate::distro::{DistroFamily, DistroInfo};
+    use crate::env::{self, DirProbe, EnvInput, EnvOptions, EnvProbes, EnvReport, ALLOWED_VARS};
     use crate::finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
     use crate::fix::{FixPlan, FixStep, Safety};
     use crate::hardware::{
@@ -2336,6 +2337,244 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: JobsReport = serde_json::from_value(v).expect("old jobs JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- env --------------------------------------------------------------
+
+    fn env_fixture() -> EnvReport {
+        let probes = EnvProbes {
+            probe_dir: &|path: &str, _scan: bool| match path {
+                "/home/mehdi/bin" => DirProbe {
+                    exists: true,
+                    is_directory: true,
+                    mode: Some(0o777),
+                    symlink: false,
+                    canonical: Some("/home/mehdi/bin".to_string()),
+                    executables: vec!["python3".to_string()],
+                    truncated: false,
+                    readable: true,
+                },
+                "/usr/bin" => DirProbe {
+                    exists: true,
+                    is_directory: true,
+                    mode: Some(0o755),
+                    symlink: false,
+                    canonical: Some("/usr/bin".to_string()),
+                    executables: vec!["python3".to_string(), "ls".to_string()],
+                    truncated: false,
+                    readable: true,
+                },
+                _ => DirProbe::default(),
+            },
+            file_exists: &|path: &str| path == "/bin/bash",
+            file_size: &|path: &str| match path {
+                "/home/mehdi/.bashrc" => Some((Some(2048), false)),
+                _ => None,
+            },
+            dir_mode: &|path: &str| match path {
+                "/run/user/1000" => Some(0o700),
+                _ => None,
+            },
+        };
+        let vars: Vec<(String, Option<String>)> = ALLOWED_VARS
+            .iter()
+            .map(|(name, _)| {
+                let value = match *name {
+                    "HOME" => Some("/home/mehdi".to_string()),
+                    "SHELL" => Some("/bin/bash".to_string()),
+                    "LANG" => Some("en_US.UTF-8".to_string()),
+                    "XDG_RUNTIME_DIR" => Some("/run/user/1000".to_string()),
+                    _ => None,
+                };
+                ((*name).to_string(), value)
+            })
+            .collect();
+        env::collect_from(
+            EnvInput {
+                now_unix: 1_796_601_600,
+                path_var: Some("/home/mehdi/bin:/usr/bin:/gone:".to_string()),
+                home: Some("/home/mehdi".to_string()),
+                login_shell: Some("/bin/bash".to_string()),
+                umask: Some(0o022),
+                vars,
+                startup_candidates: vec![
+                    ("/home/mehdi/.bashrc".to_string(), "home"),
+                    ("/home/mehdi/.zshrc".to_string(), "home"),
+                    ("/etc/profile".to_string(), "system"),
+                ],
+            },
+            &EnvOptions { top: 15 },
+            &probes,
+        )
+    }
+
+    #[test]
+    fn env_shape() {
+        let report = env_fixture();
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "summary",
+                "shell",
+                "path_entries",
+                "hidden_path_entries",
+                "shadowed",
+                "hidden_shadowed",
+                "startup_files",
+                "variables",
+                "xdg_dirs",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "path_state",
+                "path_entries",
+                "path_missing",
+                "path_duplicates",
+                "path_risks",
+                "shadowed_commands",
+                "startup_files_present",
+                "umask",
+                "default_file_mode",
+                "default_dir_mode",
+            ],
+        );
+        assert_eq!(summary["path_state"], "present");
+        assert_eq!(summary["path_entries"], 4);
+        assert_eq!(summary["path_missing"], 1);
+        assert_eq!(summary["path_risks"], 2);
+        assert_eq!(summary["shadowed_commands"], 1);
+        assert_eq!(summary["umask"], "0022");
+        assert_eq!(summary["default_file_mode"], "0644");
+
+        let shell = &v["shell"];
+        expect_keys(
+            shell,
+            &[
+                "shell_env",
+                "shell_name",
+                "shell_exists",
+                "login_shell",
+                "login_shell_name",
+                "matches",
+            ],
+        );
+        assert_eq!(shell["shell_name"], "bash");
+        assert_eq!(shell["shell_exists"], true);
+        assert_eq!(shell["matches"], true);
+
+        // PATH entries stay in search order.
+        let entries = v["path_entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        expect_keys(
+            &entries[0],
+            &[
+                "position",
+                "entry",
+                "kind",
+                "exists",
+                "is_directory",
+                "mode",
+                "world_writable",
+                "group_writable",
+                "symlink",
+                "duplicate_of",
+                "canonical",
+                "executable_count",
+                "truncated",
+            ],
+        );
+        assert_eq!(entries[0]["position"], 1);
+        assert_eq!(entries[0]["kind"], "absolute");
+        assert_eq!(entries[0]["mode"], "0777");
+        assert_eq!(entries[0]["world_writable"], true);
+        assert_eq!(entries[0]["executable_count"], 1);
+        assert_eq!(entries[2]["exists"], false);
+        assert!(entries[2]["executable_count"].is_null());
+        // The trailing colon is an empty entry; unjudged
+        // fields are null, never absent.
+        assert_eq!(entries[3]["kind"], "empty");
+        assert_eq!(entries[3]["entry"], "");
+        assert!(entries[3]["exists"].is_null());
+        assert!(entries[3]["mode"].is_null());
+        assert!(entries[3]["canonical"].is_null());
+
+        let shadowed = v["shadowed"].as_array().unwrap();
+        assert_eq!(shadowed.len(), 1);
+        expect_keys(
+            &shadowed[0],
+            &[
+                "name",
+                "winner",
+                "winner_position",
+                "shadowed_in",
+                "shadowed_positions",
+            ],
+        );
+        assert_eq!(shadowed[0]["name"], "python3");
+        assert_eq!(shadowed[0]["winner"], "/home/mehdi/bin");
+        assert_eq!(shadowed[0]["shadowed_positions"][0], 2);
+
+        let startup = v["startup_files"].as_array().unwrap();
+        expect_keys(
+            &startup[0],
+            &["path", "scope", "exists", "size_bytes", "symlink"],
+        );
+        assert_eq!(startup[0]["path"], "~/.bashrc");
+        assert_eq!(startup[0]["size_bytes"], 2048);
+        assert_eq!(startup[1]["exists"], false);
+        assert!(startup[1]["size_bytes"].is_null());
+
+        // Only the allowlisted variables appear, in order.
+        let variables = v["variables"].as_array().unwrap();
+        assert_eq!(variables.len(), ALLOWED_VARS.len());
+        expect_keys(&variables[0], &["name", "value", "meaning"]);
+        assert_eq!(variables[0]["name"], "HOME");
+        assert_eq!(variables[0]["value"], "/home/mehdi");
+        let editor = variables
+            .iter()
+            .find(|x| x["name"] == "EDITOR")
+            .expect("EDITOR row");
+        assert!(editor["value"].is_null());
+
+        let xdg = v["xdg_dirs"].as_array().unwrap();
+        assert_eq!(xdg.len(), 5);
+        expect_keys(
+            &xdg[0],
+            &["name", "variable", "path", "source", "exists", "mode"],
+        );
+        assert_eq!(xdg[0]["name"], "config");
+        assert_eq!(xdg[0]["source"], "default");
+        assert_eq!(xdg[0]["path"], "~/.config");
+        let runtime = xdg.iter().find(|x| x["name"] == "runtime").unwrap();
+        assert_eq!(runtime["source"], "environment");
+        assert_eq!(runtime["mode"], "0700");
+
+        assert_round_trip::<EnvReport>(&v);
+    }
+
+    #[test]
+    fn env_old_json_still_loads() {
+        let report = env_fixture();
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: EnvReport = serde_json::from_value(v).expect("old env JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 

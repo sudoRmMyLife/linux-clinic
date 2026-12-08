@@ -11,16 +11,20 @@
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
 //! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
 //!   `packages`, `users`, `hardware`, `history`, `jobs`,
-//!   `bundle`: read-only system tools behind the `clinic
-//!   vitals`, `clinic logs`, `clinic net`, `clinic space`,
-//!   `clinic boot`, `clinic services`, `clinic packages`,
-//!   `clinic users`, `clinic hardware`, `clinic history`,
-//!   `clinic jobs`, and `clinic bundle` commands. They only
-//!   read local system state (procfs, sysfs, the journal,
-//!   log files, folder sizes, boot timing, service records,
-//!   package records, account files, hardware records, the
-//!   clinic's own checkup snapshots, schedule records) and
-//!   never make network calls. `bundle` summarizes the
+//!   `env`, `bundle`: read-only system tools behind the
+//!   `clinic vitals`, `clinic logs`, `clinic net`, `clinic
+//!   space`, `clinic boot`, `clinic services`, `clinic
+//!   packages`, `clinic users`, `clinic hardware`, `clinic
+//!   history`, `clinic jobs`, `clinic env`, and `clinic
+//!   bundle` commands. They only read local system state
+//!   (procfs, sysfs, the journal, log files, folder sizes,
+//!   boot timing, service records, package records, account
+//!   files, hardware records, the clinic's own checkup
+//!   snapshots, schedule records, the starting environment)
+//!   and never make network calls. `env` also carries the
+//!   PATH analysis the env-path check scores with, and shows
+//!   only a fixed list of standard variables: the full
+//!   environment is never dumped. `bundle` summarizes the
 //!   checkup and the other tools into one paste-ready
 //!   support report with private details left out.
 //!   `boot` also carries the unit knowledge base the boot-blame
@@ -33,6 +37,7 @@ pub mod bundle;
 pub mod check;
 pub mod config;
 pub mod distro;
+pub mod env;
 pub mod executor;
 pub mod finding;
 pub mod firewall;
@@ -60,6 +65,7 @@ pub use bundle::{
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
 pub use distro::{DistroFamily, DistroInfo, PackageManager};
+pub use env::{collect_env, EnvOptions, EnvReport};
 pub use executor::{
     ApplyReport, CommandRunner, ExecError, Executor, SystemRunner, UndoRecord, UndoReport,
 };

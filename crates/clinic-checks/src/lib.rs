@@ -16,6 +16,7 @@ pub mod coredumps;
 pub mod disk_pressure;
 pub mod distro_eol;
 pub mod docker;
+pub mod env_path;
 pub mod failed_units;
 pub mod firewall;
 pub mod giant_files;
@@ -81,6 +82,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
         Box::new(firewall::FirewallCheck),
+        Box::new(env_path::EnvPathCheck),
     ]
 }
 

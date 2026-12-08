@@ -16,11 +16,11 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 
 use clinic_core::{
-    collect_boot, collect_bundle, collect_hardware, collect_history, collect_jobs, collect_logs,
-    collect_net, collect_packages, collect_services, collect_space, collect_users, collect_vitals,
-    run_checks, BootOptions, BundleOptions, CheckContext, Config, Executor, HistoryOptions,
-    JobsOptions, LogOptions, NetOptions, PackagesOptions, Report, Safety, ServicesOptions,
-    SnapshotStore, SpaceOptions, VitalsOptions,
+    collect_boot, collect_bundle, collect_env, collect_hardware, collect_history, collect_jobs,
+    collect_logs, collect_net, collect_packages, collect_services, collect_space, collect_users,
+    collect_vitals, run_checks, BootOptions, BundleOptions, CheckContext, Config, EnvOptions,
+    Executor, HistoryOptions, JobsOptions, LogOptions, NetOptions, PackagesOptions, Report, Safety,
+    ServicesOptions, SnapshotStore, SpaceOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -215,6 +215,20 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Explain your shell and search path: PATH folders in
+    /// order, shadowed commands, startup files, and the
+    /// standard environment variables. Read-only
+    #[command(
+        long_about = "Explain your shell and search path: the PATH folders in search order with the risky entries named (an empty or relative entry searches the current folder; a folder writable by everyone lets anyone plant a command), commands found in more than one folder where the first copy wins, your shell against the login shell in the account record, the startup files your shell reads, the XDG folders, and the umask new files start with.\n\nOnly a fixed list of standard variables is shown, by name: the full environment is never dumped, because environments routinely carry tokens. Startup file contents are never read, only their sizes, and no shell code is ever run. The report judges the environment the clinic was started from, which is your shell's environment in a terminal; sudo and cron use their own. The scored PATH findings and their fix stay with `clinic check`; this command only reads and explains."
+    )]
+    Env {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+        /// How many shadowed commands to list
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+    },
     /// Assemble a support bundle: one paste-ready report
     /// with the health score, machine, boot, services,
     /// packages, accounts, scheduled jobs, recent errors,
@@ -371,6 +385,7 @@ fn run() -> Result<()> {
         Some(Commands::Hardware { json }) => cmd_hardware(json),
         Some(Commands::History { json, flex, top }) => cmd_history(json, flex, top),
         Some(Commands::Jobs { json }) => cmd_jobs(json),
+        Some(Commands::Env { json, top }) => cmd_env(json, top),
         Some(Commands::Bundle { json, out, top }) => {
             require_home()?;
             cmd_bundle(config_path, json, out, top)
@@ -397,6 +412,7 @@ fn run_tool_by_name(name: &str, config_path: Option<&std::path::Path>) -> Result
         "hardware" => cmd_hardware(false),
         "history" => cmd_history(false, false, 8),
         "jobs" => cmd_jobs(false),
+        "env" => cmd_env(false, 15),
         "bundle" => cmd_bundle(config_path, false, None, 8),
         other => bail!("unknown tool: {}", other),
     }
@@ -596,6 +612,16 @@ fn cmd_jobs(json: bool) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_jobs(&report));
+    }
+    Ok(())
+}
+
+fn cmd_env(json: bool, top: usize) -> Result<()> {
+    let report = collect_env(&EnvOptions { top });
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_env(&report));
     }
     Ok(())
 }
@@ -1241,7 +1267,7 @@ mod tools_browser_tests {
     fn tools_catalog_matches_the_command_line() {
         let expected = [
             "vitals", "logs", "net", "space", "boot", "services", "packages", "users", "hardware",
-            "history", "jobs", "bundle",
+            "history", "jobs", "env", "bundle",
         ];
         let catalog: Vec<&str> = clinic_tui::app::TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(catalog, expected, "TUI catalog drifted from the CLI tools");
