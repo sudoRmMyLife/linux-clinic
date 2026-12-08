@@ -1,7 +1,7 @@
 .\" Linux Clinic manual page. Keep in sync with `clinic --help`:
 .\" a test in crates/clinic-cli fails when a command or flag
 .\" is missing here.
-.TH CLINIC 1 "December 2026" "Linux Clinic 0.3.0" "User Commands"
+.TH CLINIC 1 "December 2026" "Linux Clinic 0.4.0" "User Commands"
 .SH NAME
 clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes with undo
 .SH SYNOPSIS
@@ -60,6 +60,9 @@ clinic \- Linux doctor: health check, plain-language diagnosis, and safe fixes w
 .B clinic env
 [\fB\-\-json\fR] [\fB\-\-top\fR \fIN\fR]
 .br
+.B clinic startup
+[\fB\-\-json\fR]
+.br
 .B clinic bundle
 [\fB\-\-json\fR] [\fB\-\-out\fR \fIPATH\fR] [\fB\-\-top\fR \fIN\fR]
 .br
@@ -90,7 +93,7 @@ preview a fix, apply it, and rescan. Pressing
 .B t
 opens the tools browser: the read-only tools (vitals, logs, net,
 space, boot, services, packages, users, hardware, history, jobs,
-env, bundle), each with a one-line explanation; Enter runs the selected
+env, startup, bundle), each with a one-line explanation; Enter runs the selected
 tool on the terminal and returns to the interface. When output is piped or
 redirected, it prints the text report instead, so
 .B clinic | head
@@ -498,6 +501,36 @@ field (currently 1); see docs/JSON.md for the contract.
 .B \-\-top \fIN\fR
 How many shadowed commands to list. Default 15. Commands
 beyond the cap are counted, not hidden silently.
+.SS startup
+Explain what starts when you log in. Reads the autostart
+entries in your own autostart folder
+(~/.config/autostart, or XDG_CONFIG_HOME) and the system
+ones (XDG_CONFIG_DIRS, default /etc/xdg), and says what
+each entry does at login. Your folder wins file by file
+over the system folders: a file with the same name
+replaces the system one, and a copy marked Hidden=true
+is the standard way desktops record switching an entry
+off, so deleting your copy would switch the system entry
+back on. Entries limited to another desktop (OnlyShowIn,
+NotShowIn) do not start here; when the current desktop
+cannot be read, as over a bare SSH connection, limited
+entries are judged as starting and the report says so.
+An entry whose program no longer exists, or whose
+TryExec check program is missing, starts nothing,
+silently, at every login; those dead entries are named
+with the entry file to remove. Login delays an entry
+asks for are reported. Read-only: entry files are read,
+never run, and nothing changes. Switching an entry off
+stays a desktop settings choice. Systemd user services
+also start at login and are listed by
+.BR "clinic services" ;
+work on a schedule is
+.BR "clinic jobs" .
+.TP
+.B \-\-json
+Print the report as JSON. Carries a
+.B schema_version
+field (currently 1); see docs/JSON.md for the contract.
 .SS bundle
 Assemble a support bundle: one paste-ready Markdown
 report for a forum post, an issue, or a chat with whoever
@@ -802,6 +835,14 @@ See why a command is not found, or runs the wrong copy:
 .B clinic env
 .br
 .B clinic env \-\-json
+.RE
+.PP
+See what starts at login, and whether any of it is dead:
+.PP
+.RS
+.B clinic startup
+.br
+.B clinic startup \-\-json
 .RE
 .PP
 Assemble a support bundle to paste into a help request:

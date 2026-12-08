@@ -70,6 +70,9 @@ _clinic() {
             clinic,space)
                 cmd="clinic__subcmd__space"
                 ;;
+            clinic,startup)
+                cmd="clinic__subcmd__startup"
+                ;;
             clinic,undo)
                 cmd="clinic__subcmd__undo"
                 ;;
@@ -133,6 +136,9 @@ _clinic() {
             clinic__subcmd__help,space)
                 cmd="clinic__subcmd__help__subcmd__space"
                 ;;
+            clinic__subcmd__help,startup)
+                cmd="clinic__subcmd__help__subcmd__startup"
+                ;;
             clinic__subcmd__help,undo)
                 cmd="clinic__subcmd__help__subcmd__undo"
                 ;;
@@ -149,7 +155,7 @@ _clinic() {
 
     case "${cmd}" in
         clinic)
-            opts="-h -V --config --help --version check fix undo card demo vitals logs net space boot services packages users hardware history jobs env bundle config completions help"
+            opts="-h -V --config --help --version check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -367,7 +373,7 @@ _clinic() {
             return 0
             ;;
         clinic__subcmd__help)
-            opts="check fix undo card demo vitals logs net space boot services packages users hardware history jobs env bundle config completions help"
+            opts="check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -632,6 +638,20 @@ _clinic() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        clinic__subcmd__help__subcmd__startup)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         clinic__subcmd__help__subcmd__undo)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -825,6 +845,24 @@ _clinic() {
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
+                --config)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        clinic__subcmd__startup)
+            opts="-h --json --config --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
                 --config)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0

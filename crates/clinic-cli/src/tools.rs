@@ -1,6 +1,6 @@
 //! Text rendering for the `vitals`, `logs`, `net`, `space`, `boot`,
 //! `services`, `packages`, `users`, `hardware`, `history`, `jobs`,
-//! `env`, `bundle`, and `config` commands. The bundle renders as
+//! `env`, `startup`, `bundle`, and `config` commands. The bundle renders as
 //! Markdown, made to paste into a forum post or an issue.
 //!
 //! Each report explains itself first, then shows numbers. The wording
@@ -23,6 +23,7 @@ use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::ServiceScope;
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
+use clinic_core::startup::{StartupEntry, StartupReport, StartupStatus};
 use clinic_core::sys;
 use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
@@ -1918,6 +1919,124 @@ fn truncate_display(value: &str, max_chars: usize) -> String {
     }
 }
 
+pub fn render_startup(report: &StartupReport) -> String {
+    let mut out = String::new();
+    out.push_str("Linux Clinic startup: what starts when you log in, explained.\n");
+    out.push_str(&format!("{}\n\n", report.generated_at));
+
+    out.push_str(&format!("Overall: {}\n", report.verdict));
+    out.push_str("The read:\n");
+    for note in &report.notes {
+        out.push_str(&format!("  [{}] {}\n", note.level.label(), note.text));
+    }
+    out.push('\n');
+
+    let summary = &report.summary;
+    out.push_str(&format!(
+        "Autostart: {} file{} in {} folder{} ({} start{} at login, {} broken, {} switched off, {} for another desktop, {} replaced, {} invalid).\n",
+        summary.files,
+        if summary.files == 1 { "" } else { "s" },
+        summary.directories,
+        if summary.directories == 1 { "" } else { "s" },
+        summary.starts,
+        if summary.starts == 1 { "s" } else { "" },
+        summary.broken,
+        summary.disabled,
+        summary.other_desktop,
+        summary.shadowed,
+        summary.invalid,
+    ));
+    if !report.current_desktops.is_empty() {
+        out.push_str(&format!(
+            "Current desktop: {}.\n",
+            report.current_desktops.join(", ")
+        ));
+    }
+    out.push('\n');
+
+    out.push_str("Folders searched, in the order that wins:\n");
+    for dir in &report.directories {
+        out.push_str(&format!(
+            "  {} ({}, {}): {}\n",
+            dir.path,
+            dir.scope,
+            if dir.readable {
+                "read"
+            } else if dir.present {
+                "could not be listed"
+            } else {
+                "not present"
+            },
+            if dir.files == 1 {
+                "1 entry file".to_string()
+            } else {
+                format!("{} entry files", dir.files)
+            },
+        ));
+    }
+    out.push('\n');
+
+    let sections: [(StartupStatus, &str); 6] = [
+        (StartupStatus::Starts, "Starts at login:"),
+        (StartupStatus::Broken, "Worth a look (the program is gone):"),
+        (
+            StartupStatus::Invalid,
+            "Worth a look (cannot start anything):",
+        ),
+        (StartupStatus::Disabled, "Switched off:"),
+        (StartupStatus::OtherDesktop, "For another desktop:"),
+        (StartupStatus::Shadowed, "Replaced by a copy that wins:"),
+    ];
+    for (status, title) in sections {
+        let entries: Vec<&StartupEntry> = report
+            .entries
+            .iter()
+            .filter(|e| e.status == status)
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("{}\n", title));
+        for entry in entries {
+            out.push_str(&startup_entry_line(entry));
+        }
+        out.push('\n');
+    }
+    if report.hidden_entries > 0 {
+        out.push_str(&format!(
+            "  ... and {} more entr{} beyond the listing cap.\n\n",
+            report.hidden_entries,
+            if report.hidden_entries == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        ));
+    }
+
+    if !report.unavailable.is_empty() {
+        out.push_str("Could not be read:\n");
+        for item in &report.unavailable {
+            out.push_str(&format!("  {}\n", item));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("Entry files are read, never run, and nothing here changes your setup. Systemd user services also start at login (`clinic services` lists them); work on a schedule is `clinic jobs`.\n");
+    out
+}
+
+fn startup_entry_line(entry: &StartupEntry) -> String {
+    let mut line = format!("  {} ({}): {}", entry.name, entry.file, entry.reason);
+    if let Some(exec) = &entry.exec {
+        if entry.status == StartupStatus::Starts || entry.status == StartupStatus::Broken {
+            line.push_str(&format!(" Command: {}", truncate_display(exec, 100)));
+        }
+    }
+    line.push('\n');
+    line
+}
+
 pub fn render_bundle(report: &BundleReport) -> String {
     let mut out = String::new();
     out.push_str("# Linux Clinic support bundle\n\n");
@@ -3314,6 +3433,78 @@ mod tests {
         assert!(text.contains("only these are ever shown"), "{}", text);
         assert!(text.contains("umask 0022 (files start 0644"), "{}", text);
         assert!(text.contains("env-path check"), "{}", text);
+    }
+
+    #[test]
+    fn startup_render_groups_entries_and_names_dead_ones() {
+        use std::collections::HashMap;
+
+        use clinic_core::startup::{
+            collect_from as startup_collect_from, StartupInput, StartupOptions, StartupProbes,
+        };
+        let files: HashMap<String, String> = [
+            (
+                "/home/mehdi/.config/autostart/gone.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Gone App\nExec=/opt/gone/gone\n"
+                    .to_string(),
+            ),
+            (
+                "/etc/xdg/autostart/fixture.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture-app\n"
+                    .to_string(),
+            ),
+            (
+                "/etc/xdg/autostart/kde-only.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=KDE App\nExec=fixture-app\nOnlyShowIn=KDE;\n"
+                    .to_string(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let list_dir = |dir: &str| {
+            let prefix = format!("{}/", dir);
+            let mut names: Vec<String> = files
+                .keys()
+                .filter_map(|p| p.strip_prefix(&prefix).map(|s| s.to_string()))
+                .filter(|n| !n.contains('/'))
+                .collect();
+            names.sort();
+            clinic_core::startup::DirListing::Files(names)
+        };
+        let read_file = |path: &str| files.get(path).cloned();
+        let program_found = |program: &str| Some(program == "fixture-app");
+        let probes = StartupProbes {
+            list_dir: &list_dir,
+            read_file: &read_file,
+            program_found: &program_found,
+        };
+        let report = startup_collect_from(
+            StartupInput {
+                now_unix: 1_796_601_600,
+                home: Some("/home/mehdi".to_string()),
+                dirs: vec![
+                    ("/home/mehdi/.config/autostart".to_string(), "user"),
+                    ("/etc/xdg/autostart".to_string(), "system"),
+                ],
+                current_desktops: vec!["GNOME".to_string()],
+            },
+            &StartupOptions,
+            &probes,
+        );
+        let text = render_startup(&report);
+        assert!(text.contains("what starts when you log in"), "{}", text);
+        assert!(text.contains("Overall: Worth a look"), "{}", text);
+        assert!(text.contains("Starts at login:"), "{}", text);
+        assert!(
+            text.contains("Worth a look (the program is gone):"),
+            "{}",
+            text
+        );
+        assert!(text.contains("Gone App"), "{}", text);
+        assert!(text.contains("For another desktop:"), "{}", text);
+        assert!(text.contains("Current desktop: GNOME."), "{}", text);
+        assert!(text.contains("Entry files are read, never run"), "{}", text);
+        assert!(text.contains("clinic services"), "{}", text);
     }
 
     fn bundle_fixture() -> BundleReport {

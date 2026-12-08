@@ -1,6 +1,6 @@
 //! Contract tests for the public JSON documents.
 //!
-//! The fourteen `--json` outputs are a promise to scripts and CI, written
+//! The fifteen `--json` outputs are a promise to scripts and CI, written
 //! down in docs/JSON.md. These tests pin the shape of that promise:
 //! the exact key set of every object, which optional fields are
 //! omitted and which are null, the spelling of every enum value, and
@@ -39,6 +39,7 @@ mod tests {
     use crate::services::{self, ScopeInput, ServicesOptions, ServicesReport};
     use crate::snapshot::{Snapshot, SnapshotCategory};
     use crate::space::{self, SpaceOptions, SpaceReport};
+    use crate::startup::{self, StartupInput, StartupOptions, StartupProbes, StartupReport};
     use crate::sys;
     use crate::users::{self, PasswordStatus, UserProbes, UsersInput, UsersReport};
     use crate::vitals::{self, NoteLevel, VitalsOptions, VitalsReport};
@@ -2575,6 +2576,203 @@ mod tests {
         obj.remove("schema_version");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: EnvReport = serde_json::from_value(v).expect("old env JSON must load");
+        assert_eq!(back.schema_version, 1);
+    }
+
+    // ---- startup ------------------------------------------------------------
+
+    fn startup_fixture() -> StartupReport {
+        use std::collections::HashMap;
+        let files: HashMap<String, String> = [
+            (
+                "/home/mehdi/.config/autostart/gone.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Gone App\nExec=/opt/gone/gone\n"
+                    .to_string(),
+            ),
+            (
+                "/home/mehdi/.config/autostart/off.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Off App\nExec=fixture-app\nHidden=true\n"
+                    .to_string(),
+            ),
+            (
+                "/etc/xdg/autostart/fixture.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture-app --flag\nX-GNOME-Autostart-Delay=5\n"
+                    .to_string(),
+            ),
+            (
+                "/etc/xdg/autostart/off.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=Off App\nExec=fixture-app\n".to_string(),
+            ),
+            (
+                "/etc/xdg/autostart/kde-only.desktop".to_string(),
+                "[Desktop Entry]\nType=Application\nName=KDE App\nExec=fixture-app\nOnlyShowIn=KDE;\n"
+                    .to_string(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let list_dir = |dir: &str| {
+            let prefix = format!("{}/", dir);
+            let mut names: Vec<String> = files
+                .keys()
+                .filter_map(|p| p.strip_prefix(&prefix).map(|s| s.to_string()))
+                .filter(|n| !n.contains('/'))
+                .collect();
+            names.sort();
+            startup::DirListing::Files(names)
+        };
+        let read_file = |path: &str| files.get(path).cloned();
+        let program_found = |program: &str| Some(program == "fixture-app");
+        let probes = StartupProbes {
+            list_dir: &list_dir,
+            read_file: &read_file,
+            program_found: &program_found,
+        };
+        startup::collect_from(
+            StartupInput {
+                now_unix: 1_796_601_600,
+                home: Some("/home/mehdi".to_string()),
+                dirs: vec![
+                    ("/home/mehdi/.config/autostart".to_string(), "user"),
+                    ("/etc/xdg/autostart".to_string(), "system"),
+                ],
+                current_desktops: vec!["GNOME".to_string()],
+            },
+            &StartupOptions,
+            &probes,
+        )
+    }
+
+    #[test]
+    fn startup_shape() {
+        let report = startup_fixture();
+        let v = value(&report);
+        expect_keys(
+            &v,
+            &[
+                "schema_version",
+                "generated_at_unix",
+                "generated_at",
+                "verdict",
+                "notes",
+                "current_desktops",
+                "summary",
+                "directories",
+                "entries",
+                "hidden_entries",
+                "unavailable",
+            ],
+        );
+        assert_eq!(v["schema_version"], 1);
+        assert_timestamp(&v);
+        assert_eq!(v["verdict"], "Worth a look");
+        assert_eq!(v["current_desktops"][0], "GNOME");
+
+        let summary = &v["summary"];
+        expect_keys(
+            summary,
+            &[
+                "directories",
+                "files",
+                "starts",
+                "broken",
+                "disabled",
+                "other_desktop",
+                "shadowed",
+                "invalid",
+            ],
+        );
+        assert_eq!(summary["files"], 5);
+        assert_eq!(summary["starts"], 1);
+        assert_eq!(summary["broken"], 1);
+        assert_eq!(summary["disabled"], 1);
+        assert_eq!(summary["other_desktop"], 1);
+        assert_eq!(summary["shadowed"], 1);
+        assert_eq!(summary["invalid"], 0);
+
+        let directories = v["directories"].as_array().unwrap();
+        assert_eq!(directories.len(), 2);
+        expect_keys(
+            &directories[0],
+            &["path", "scope", "present", "readable", "files"],
+        );
+        assert_eq!(directories[0]["present"], true);
+        assert_eq!(directories[0]["path"], "~/.config/autostart");
+        assert_eq!(directories[0]["scope"], "user");
+        assert_eq!(directories[0]["files"], 2);
+        assert_eq!(directories[1]["scope"], "system");
+
+        // Entries sort by status group, then name: the
+        // starting entry leads.
+        let entries = v["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+        expect_keys(
+            &entries[0],
+            &[
+                "id",
+                "name",
+                "file",
+                "scope",
+                "status",
+                "exec",
+                "program",
+                "program_found",
+                "hidden",
+                "gnome_enabled",
+                "only_show_in",
+                "not_show_in",
+                "delay_seconds",
+                "shadowed_by",
+                "reason",
+            ],
+        );
+        assert_eq!(entries[0]["status"], "starts");
+        assert_eq!(entries[0]["program"], "fixture-app");
+        assert_eq!(entries[0]["program_found"], true);
+        assert_eq!(entries[0]["delay_seconds"], 5);
+        assert!(entries[0]["gnome_enabled"].is_null());
+        assert!(entries[0]["shadowed_by"].is_null());
+
+        let broken = entries
+            .iter()
+            .find(|e| e["status"] == "broken")
+            .expect("broken entry");
+        assert_eq!(broken["program_found"], false);
+        assert_eq!(broken["file"], "~/.config/autostart/gone.desktop");
+
+        // Unjudged fields are null, never absent.
+        let disabled = entries
+            .iter()
+            .find(|e| e["status"] == "disabled")
+            .expect("disabled entry");
+        assert_eq!(disabled["hidden"], true);
+        assert!(disabled["program_found"].is_null());
+        assert!(disabled["delay_seconds"].is_null());
+
+        let other = entries
+            .iter()
+            .find(|e| e["status"] == "other_desktop")
+            .expect("other-desktop entry");
+        assert_eq!(other["only_show_in"][0], "KDE");
+
+        let shadowed = entries
+            .iter()
+            .find(|e| e["status"] == "shadowed")
+            .expect("shadowed entry");
+        assert_eq!(shadowed["shadowed_by"], "~/.config/autostart/off.desktop");
+        assert!(shadowed["exec"].is_null());
+
+        assert_round_trip::<StartupReport>(&v);
+    }
+
+    #[test]
+    fn startup_old_json_still_loads() {
+        let report = startup_fixture();
+        let mut v = value(&report);
+        let obj = v.as_object_mut().unwrap();
+        obj.remove("schema_version");
+        obj.insert("future_field".into(), serde_json::json!(7));
+        let back: StartupReport = serde_json::from_value(v).expect("old startup JSON must load");
         assert_eq!(back.schema_version, 1);
     }
 

@@ -11,17 +11,18 @@
 //! - `config`, `distro`, `sys`: configuration, distro detection, helpers.
 //! - `vitals`, `logdigest`, `net`, `space`, `boot`, `services`,
 //!   `packages`, `users`, `hardware`, `history`, `jobs`,
-//!   `env`, `bundle`: read-only system tools behind the
-//!   `clinic vitals`, `clinic logs`, `clinic net`, `clinic
+//!   `env`, `startup`, `bundle`: read-only system tools behind
+//!   the `clinic vitals`, `clinic logs`, `clinic net`, `clinic
 //!   space`, `clinic boot`, `clinic services`, `clinic
 //!   packages`, `clinic users`, `clinic hardware`, `clinic
-//!   history`, `clinic jobs`, `clinic env`, and `clinic
-//!   bundle` commands. They only read local system state
-//!   (procfs, sysfs, the journal, log files, folder sizes,
-//!   boot timing, service records, package records, account
-//!   files, hardware records, the clinic's own checkup
-//!   snapshots, schedule records, the starting environment)
-//!   and never make network calls. `env` also carries the
+//!   history`, `clinic jobs`, `clinic env`, `clinic startup`,
+//!   and `clinic bundle` commands. They only read local system
+//!   state (procfs, sysfs, the journal, log files, folder
+//!   sizes, boot timing, service records, package records,
+//!   account files, hardware records, the clinic's own checkup
+//!   snapshots, schedule records, the starting environment,
+//!   autostart entry files) and never make network calls.
+//!   `env` also carries the
 //!   PATH analysis the env-path check scores with, and shows
 //!   only a fixed list of standard variables: the full
 //!   environment is never dumped. `bundle` summarizes the
@@ -54,6 +55,7 @@ pub mod scoring;
 pub mod services;
 pub mod snapshot;
 pub mod space;
+pub mod startup;
 pub mod sys;
 pub mod users;
 pub mod vitals;
@@ -82,5 +84,6 @@ pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
+pub use startup::{collect_startup, StartupOptions, StartupReport};
 pub use users::{collect_users, PasswordStatus, UsersReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};

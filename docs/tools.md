@@ -1,4 +1,4 @@
-# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, env, bundle, and config
+# Clinic tools: vitals, logs, net, space, boot, services, packages, users, hardware, history, jobs, env, startup, bundle, and config
 
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
@@ -588,6 +588,50 @@ terminal; sudo and cron use their own PATH, and the
 report says so. Env changes nothing; the scored PATH
 findings (the env-path check) and their fix stay with
 `clinic check`.
+
+## `clinic startup`
+
+What starts when you log in, explained: why login feels
+slow, where a tray program comes from, or why an app
+stopped starting by itself.
+
+```bash
+clinic startup         # the full read
+clinic startup --json
+```
+
+Every desktop runs autostart entries at login: small
+`.desktop` files in your autostart folder
+(~/.config/autostart) and the system ones (/etc/xdg).
+Startup reads them the way the desktop does:
+
+- **Starts at login**: the entries that run, with the
+  command each one starts and any login delay it asks
+  for. Each program adds its startup time to login, so
+  this list is the first place to look when login feels
+  slow.
+- **Worth a look**: entries whose program no longer
+  exists, or whose TryExec check program is missing.
+  They start nothing, silently, at every login. The
+  report names the entry file to remove.
+- **Switched off**: entries marked `Hidden=true` or with
+  the GNOME enabled flag off. A switched-off copy in
+  your folder is how desktops record your choice;
+  deleting your copy would switch the system entry back
+  on.
+- **For another desktop**: entries limited with
+  OnlyShowIn or NotShowIn that do not start here. When
+  the current desktop cannot be read, as over a bare SSH
+  connection, limited entries are judged as starting and
+  the report says so.
+- **Replaced**: system files shadowed by a same-named
+  copy in your folder. Your copy is the one that counts.
+
+Startup reads the entry files only: it never runs the
+programs they name and changes nothing. Switching an
+entry off stays a desktop settings choice. Systemd user
+services also start at login (`clinic services` lists
+them), and work on a schedule is `clinic jobs`.
 
 ## `clinic bundle`
 

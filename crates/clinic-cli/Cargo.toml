@@ -63,9 +63,9 @@ assets = [
 smartmontools = "*"
 
 [dependencies]
-clinic-core = { path = "../clinic-core", version = "0.3.0" }
-clinic-checks = { path = "../clinic-checks", version = "0.3.0" }
-clinic-tui = { path = "../clinic-tui", version = "0.3.0" }
+clinic-core = { path = "../clinic-core", version = "0.4.0" }
+clinic-checks = { path = "../clinic-checks", version = "0.4.0" }
+clinic-tui = { path = "../clinic-tui", version = "0.4.0" }
 clap = { workspace = true }
 clap_complete = { workspace = true }
 anyhow = { workspace = true }

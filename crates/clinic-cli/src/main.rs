@@ -17,10 +17,10 @@ use clap_complete::{generate, Shell};
 
 use clinic_core::{
     collect_boot, collect_bundle, collect_env, collect_hardware, collect_history, collect_jobs,
-    collect_logs, collect_net, collect_packages, collect_services, collect_space, collect_users,
-    collect_vitals, run_checks, BootOptions, BundleOptions, CheckContext, Config, EnvOptions,
-    Executor, HistoryOptions, JobsOptions, LogOptions, NetOptions, PackagesOptions, Report, Safety,
-    ServicesOptions, SnapshotStore, SpaceOptions, VitalsOptions,
+    collect_logs, collect_net, collect_packages, collect_services, collect_space, collect_startup,
+    collect_users, collect_vitals, run_checks, BootOptions, BundleOptions, CheckContext, Config,
+    EnvOptions, Executor, HistoryOptions, JobsOptions, LogOptions, NetOptions, PackagesOptions,
+    Report, Safety, ServicesOptions, SnapshotStore, SpaceOptions, StartupOptions, VitalsOptions,
 };
 
 #[derive(Parser)]
@@ -229,6 +229,17 @@ enum Commands {
         #[arg(long, default_value_t = 15)]
         top: usize,
     },
+    /// Explain what starts when you log in: autostart
+    /// entries, what each one runs, and the entries whose
+    /// program is gone. Read-only
+    #[command(
+        long_about = "Explain what starts when you log in: the autostart entries in your own autostart folder and the system ones, what each entry runs, and what actually happens at login. Your folder wins file by file over the system folders, a copy marked Hidden=true is how desktops record switching an entry off, entries limited to another desktop do not start here, and an entry whose program no longer exists starts nothing, silently, at every login; those dead entries are named.\n\nThe report only reads the entry files: it never runs the programs they name and changes nothing. Switching an entry off stays a desktop settings choice, and the report explains how that choice is recorded. Systemd user services also start at login and are listed by `clinic services`; work on a schedule is `clinic jobs`."
+    )]
+    Startup {
+        /// Print the report as JSON (for scripts and CI)
+        #[arg(long)]
+        json: bool,
+    },
     /// Assemble a support bundle: one paste-ready report
     /// with the health score, machine, boot, services,
     /// packages, accounts, scheduled jobs, recent errors,
@@ -386,6 +397,7 @@ fn run() -> Result<()> {
         Some(Commands::History { json, flex, top }) => cmd_history(json, flex, top),
         Some(Commands::Jobs { json }) => cmd_jobs(json),
         Some(Commands::Env { json, top }) => cmd_env(json, top),
+        Some(Commands::Startup { json }) => cmd_startup(json),
         Some(Commands::Bundle { json, out, top }) => {
             require_home()?;
             cmd_bundle(config_path, json, out, top)
@@ -413,6 +425,7 @@ fn run_tool_by_name(name: &str, config_path: Option<&std::path::Path>) -> Result
         "history" => cmd_history(false, false, 8),
         "jobs" => cmd_jobs(false),
         "env" => cmd_env(false, 15),
+        "startup" => cmd_startup(false),
         "bundle" => cmd_bundle(config_path, false, None, 8),
         other => bail!("unknown tool: {}", other),
     }
@@ -622,6 +635,16 @@ fn cmd_env(json: bool, top: usize) -> Result<()> {
         emitln(&serde_json::to_string_pretty(&report)?);
     } else {
         emit(&tools::render_env(&report));
+    }
+    Ok(())
+}
+
+fn cmd_startup(json: bool) -> Result<()> {
+    let report = collect_startup(&StartupOptions);
+    if json {
+        emitln(&serde_json::to_string_pretty(&report)?);
+    } else {
+        emit(&tools::render_startup(&report));
     }
     Ok(())
 }
@@ -1272,7 +1295,7 @@ mod tools_browser_tests {
     fn tools_catalog_matches_the_command_line() {
         let expected = [
             "vitals", "logs", "net", "space", "boot", "services", "packages", "users", "hardware",
-            "history", "jobs", "env", "bundle",
+            "history", "jobs", "env", "startup", "bundle",
         ];
         let catalog: Vec<&str> = clinic_tui::app::TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(catalog, expected, "TUI catalog drifted from the CLI tools");

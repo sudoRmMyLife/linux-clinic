@@ -1,6 +1,6 @@
 # JSON output contract
 
-Fourteen commands print JSON for scripts and CI:
+Fifteen commands print JSON for scripts and CI:
 
 | Command | Document |
 |---|---|
@@ -17,9 +17,10 @@ Fourteen commands print JSON for scripts and CI:
 | `clinic history --json` | The history report |
 | `clinic jobs --json` | The jobs report |
 | `clinic env --json` | The env report |
+| `clinic startup --json` | The startup report |
 | `clinic bundle --json` | The support bundle |
 
-This page is the contract for those fourteen documents. It says what
+This page is the contract for those fifteen documents. It says what
 each field means, which fields may be missing or null, and what
 kind of change counts as breaking. Contract tests in
 `crates/clinic-core/src/json_contract.rs` pin the shapes described
@@ -76,7 +77,7 @@ clinic still loads in a newer one.
 
 ### Missing fields and null
 
-The fourteen documents use two rules, frozen per document:
+The fifteen documents use two rules, frozen per document:
 
 - The checkup report omits optional fields when they have no
   value. A finding without a fix has no `fix` key; a distro
@@ -929,6 +930,77 @@ so. Non-UTF8 bytes in values are replaced while reading.
 Scripts should key on `summary`, `path_entries[].kind`,
 `path_entries[].world_writable`, `shadowed[].name`, and
 `xdg_dirs[].source`, never on the prose.
+
+## The startup report (`clinic startup --json`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Currently 1 |
+| `generated_at_unix`, `generated_at` | integer, string | As above |
+| `verdict` | string | One-line summary: `All quiet` or `Worth a look`. Display text; use `summary.broken`, `summary.invalid`, and `notes[].level` for logic |
+| `notes` | array | Plain-language read. Each note: `level` (`good`, `watch`, or `look`) and prose `text` |
+| `current_desktops` | array of strings | Desktop names from `XDG_CURRENT_DESKTOP`, in order. Empty when the session names no desktop |
+| `summary` | object | The autostart read in numbers, see below |
+| `directories` | array | Folders searched, in precedence order (your folder first) |
+| `entries` | array | Autostart entries by status group (starting, broken, invalid, switched off, other desktop, replaced), then by name. At most 200 listed; at most 500 files examined per folder |
+| `hidden_entries` | integer | Entries beyond the listing and per-folder caps |
+| `unavailable` | array of strings | What could not be read, and why (prose) |
+
+`summary`: `directories` (folders searched), `files`
+(autostart files found across all folders), `starts`
+(entries that start a program at login), `broken`
+(entries whose program is missing), `disabled` (entries
+switched off), `other_desktop` (entries limited to
+another desktop), `shadowed` (files replaced by a
+same-named file that wins), and `invalid` (files that
+cannot be autostart entries).
+
+Nested objects:
+
+- `directories[]`: `path` (home folders in the ~ form),
+  `scope` (`user` or `system`), `present` (true when the
+  folder exists; a missing autostart folder is a normal
+  state and holds no entries), `readable` (true when the
+  folder exists and could be listed), and `files`
+  (autostart files found there).
+- `entries[]`: `id` (file name without the `.desktop`
+  ending; same-id files are one entry and the first
+  folder in precedence order wins), `name` (display name,
+  sanitized; the id when the entry names nothing),
+  `file` (home folders in the ~ form), `scope` (`user`
+  or `system`), `status` (`starts`, `broken`, `disabled`,
+  `other_desktop`, `shadowed`, or `invalid`), `exec` (the
+  command the entry runs, sanitized, capped at 512
+  characters with a trailing `...` when longer; null when
+  the entry carries no Exec line or is a replaced copy),
+  `program` (the program the command starts, after the
+  `env` wrapper and field codes are set aside; null when
+  no program could be read), `program_found` (true when
+  the program exists and can run; null when the entry
+  does not reach the program question: switched off, for
+  another desktop, replaced, or invalid, and when a
+  relative program path cannot be judged without a home
+  folder), `hidden` (the `Hidden=true` switch-off
+  marker), `gnome_enabled` (the GNOME enabled flag; null
+  when absent), `only_show_in` and `not_show_in` (desktop
+  name lists from the entry), `delay_seconds` (login
+  delay from `X-GNOME-Autostart-Delay`; null when the
+  entry starts right away), `shadowed_by` (the winning
+  file; set only for shadowed entries), and `reason`
+  (what the entry does at login, in plain words; prose).
+
+The verdict is `Worth a look` when any note is a `look`,
+and `All quiet` otherwise. Broken and invalid entries
+raise `look` notes. Program existence is judged the way
+a login desktop would find the program: an absolute path
+as itself, a bare name through the absolute folders of
+the starting PATH, a relative path against the home
+folder. An entry whose `TryExec` program is missing is
+`broken`, because desktops skip it silently. When
+`current_desktops` is empty, desktop-limited entries are
+judged as starting and the report says so. Scripts
+should key on `summary`, `entries[].status`, and
+`entries[].program_found`, never on the prose.
 
 ## The support bundle (`clinic bundle --json`)
 

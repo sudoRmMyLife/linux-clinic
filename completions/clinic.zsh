@@ -187,6 +187,14 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(startup)
+_arguments "${_arguments_options[@]}" : \
+'--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
+'--json[Print the report as JSON (for scripts and CI)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (bundle)
 _arguments "${_arguments_options[@]}" : \
 '--out=[Write the bundle to this file instead of printing it]:PATH:_files' \
@@ -293,6 +301,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(startup)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (bundle)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -338,6 +350,7 @@ _clinic_commands() {
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'env:Explain your shell and search path\: PATH folders in order, shadowed commands, startup files, and the standard environment variables. Read-only' \
+'startup:Explain what starts when you log in\: autostart entries, what each one runs, and the entries whose program is gone. Read-only' \
 'bundle:Assemble a support bundle\: one paste-ready report with the health score, machine, boot, services, packages, accounts, scheduled jobs, recent errors, and trend, with private details left out. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
@@ -415,6 +428,7 @@ _clinic__subcmd__help_commands() {
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
 'jobs:Explain what runs on a schedule\: systemd timers, cron entries, anacron jobs, and the at queue, each schedule in plain words. Read-only' \
 'env:Explain your shell and search path\: PATH folders in order, shadowed commands, startup files, and the standard environment variables. Read-only' \
+'startup:Explain what starts when you log in\: autostart entries, what each one runs, and the entries whose program is gone. Read-only' \
 'bundle:Assemble a support bundle\: one paste-ready report with the health score, machine, boot, services, packages, accounts, scheduled jobs, recent errors, and trend, with private details left out. Read-only' \
 'config:Show the effective configuration, or create a starter config file' \
 'completions:Print a shell completion script for bash, zsh, or fish' \
@@ -512,6 +526,11 @@ _clinic__subcmd__help__subcmd__space_commands() {
     local commands; commands=()
     _describe -t commands 'clinic help space commands' commands "$@"
 }
+(( $+functions[_clinic__subcmd__help__subcmd__startup_commands] )) ||
+_clinic__subcmd__help__subcmd__startup_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic help startup commands' commands "$@"
+}
 (( $+functions[_clinic__subcmd__help__subcmd__undo_commands] )) ||
 _clinic__subcmd__help__subcmd__undo_commands() {
     local commands; commands=()
@@ -561,6 +580,11 @@ _clinic__subcmd__services_commands() {
 _clinic__subcmd__space_commands() {
     local commands; commands=()
     _describe -t commands 'clinic space commands' commands "$@"
+}
+(( $+functions[_clinic__subcmd__startup_commands] )) ||
+_clinic__subcmd__startup_commands() {
+    local commands; commands=()
+    _describe -t commands 'clinic startup commands' commands "$@"
 }
 (( $+functions[_clinic__subcmd__undo_commands] )) ||
 _clinic__subcmd__undo_commands() {
