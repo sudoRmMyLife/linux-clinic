@@ -612,7 +612,7 @@ fn detail_text(app: &App, pal: &Palette) -> Text<'static> {
                     pal.dim,
                 ),
             ]));
-            for cmd in fix.preview() {
+            for cmd in fix.preview_with_trash(&app.preview_trash_dir()) {
                 lines.push(Line::from(Span::styled(format!("  $ {}", cmd), pal.accent)));
             }
             if let Some(w) = &fix.warning {
@@ -789,7 +789,7 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
     lines.push(Line::from(""));
     for step in &fix.steps {
         lines.push(Line::from(format!("• {}", step.description())));
-        for cmd in step.preview() {
+        for cmd in step.preview_with_trash(&app.preview_trash_dir()) {
             lines.push(Line::from(Span::styled(format!("  $ {}", cmd), pal.accent)));
         }
     }

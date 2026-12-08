@@ -252,6 +252,17 @@ impl App {
         matches!(self.kind, AppKind::Demo { .. })
     }
 
+    /// Trash directory fix previews should name. The demo previews its
+    /// own fabricated trash, so demo screens never show the real
+    /// machine's home path.
+    pub fn preview_trash_dir(&self) -> std::path::PathBuf {
+        if self.is_demo() {
+            crate::demo::demo_trash_dir()
+        } else {
+            clinic_core::sys::trash_dir()
+        }
+    }
+
     pub fn set_status(&mut self, kind: StatusKind, msg: impl Into<String>) {
         self.status_kind = kind;
         self.status = msg.into();
@@ -725,6 +736,35 @@ mod tests {
         assert!(app.selected_finding().is_some());
         assert!(app.report.score.total < 100);
         assert!(app.report.score.total >= 40);
+    }
+
+    #[test]
+    fn demo_previews_name_the_demo_trash_not_the_real_home() {
+        let app = App::new_demo();
+        assert_eq!(app.preview_trash_dir(), crate::demo::demo_trash_dir());
+        let trash_fix = app
+            .report
+            .findings
+            .iter()
+            .filter_map(|f| f.fix.as_ref())
+            .find(|fix| {
+                fix.steps
+                    .iter()
+                    .any(|s| matches!(s, clinic_core::FixStep::Trash { .. }))
+            })
+            .expect("demo has a trash fix");
+        let lines = trash_fix.preview_with_trash(&app.preview_trash_dir());
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.contains("/home/me/.local/share/Trash/files")),
+            "demo preview lines: {lines:?}"
+        );
+        let real = clinic_core::sys::trash_dir()
+            .join("files")
+            .display()
+            .to_string();
+        assert!(lines.iter().all(|l| !l.contains(&real)));
     }
 
     #[test]

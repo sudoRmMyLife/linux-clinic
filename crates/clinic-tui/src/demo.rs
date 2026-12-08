@@ -10,6 +10,13 @@ use clinic_core::{
 const GB: u64 = 1024 * 1024 * 1024;
 const MB: u64 = 1024 * 1024;
 
+/// The demo machine's trash directory. Demo fix previews name this
+/// destination, never the real machine's home: demo data is fabricated
+/// end to end, so a screenshot or GIF shows only the demo user.
+pub fn demo_trash_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from("/home/me/.local/share/Trash")
+}
+
 pub fn demo_report() -> Report {
     let findings = vec![
         Finding::new(

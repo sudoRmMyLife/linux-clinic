@@ -920,6 +920,11 @@ fn cmd_check(
         emitln(&serde_json::to_string_pretty(&report)?);
     } else if flex {
         emitln(&card::render_flex(&report));
+    } else if demo {
+        emit(&report::render_text_with_trash(
+            &report,
+            &clinic_tui::demo::demo_trash_dir(),
+        ));
     } else {
         emit(&report::render_text(&report));
     }

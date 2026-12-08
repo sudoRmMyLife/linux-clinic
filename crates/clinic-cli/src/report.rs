@@ -4,6 +4,13 @@ use clinic_core::sys;
 use clinic_core::{Family, Report, Safety};
 
 pub fn render_text(report: &Report) -> String {
+    render_text_with_trash(report, &sys::trash_dir())
+}
+
+/// Like `render_text`, with fix previews naming the given trash
+/// directory. The demo report passes its fabricated trash so sample
+/// output never shows the real machine's home path.
+pub fn render_text_with_trash(report: &Report, trash_dir: &std::path::Path) -> String {
     let mut out = String::new();
     let score = &report.score;
 
@@ -122,7 +129,7 @@ pub fn render_text(report: &Report) -> String {
                         },
                         f.id
                     ));
-                    for cmd in fix.preview() {
+                    for cmd in fix.preview_with_trash(trash_dir) {
                         out.push_str(&format!("    $ {}\n", cmd));
                     }
                 }
@@ -159,5 +166,17 @@ mod tests {
         assert!(text.contains("Journal is 4.2 GB (cap 500 MB)"));
         assert!(text.contains("clinic fix journal-size"));
         assert!(text.contains("Since your last checkup"));
+    }
+
+    #[test]
+    fn demo_text_report_names_only_the_demo_trash() {
+        let report = demo_report();
+        let text = render_text_with_trash(&report, &clinic_tui::demo::demo_trash_dir());
+        assert!(text.contains("/home/me/.local/share/Trash/files"));
+        let real = sys::trash_dir().join("files").display().to_string();
+        assert!(
+            !text.contains(&real),
+            "demo report leaked the real trash path {real}"
+        );
     }
 }
