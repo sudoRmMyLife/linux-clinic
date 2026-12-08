@@ -21,6 +21,7 @@ pub mod env_path;
 pub mod failed_units;
 pub mod firewall;
 pub mod giant_files;
+pub mod gnupg_perms;
 pub mod journal;
 pub(crate) mod kernel_versions;
 pub mod kernels;
@@ -83,6 +84,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(battery::BatteryHealthCheck),
         Box::new(time_locale::TimeLocaleCheck),
         Box::new(ssh_perms::SshPermsCheck),
+        Box::new(gnupg_perms::GnupgPermsCheck),
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
         Box::new(firewall::FirewallCheck),

@@ -1161,6 +1161,61 @@ mod tests {
     }
 
     #[test]
+    fn home_chmod_round_trip() {
+        // The ssh-home-perms fix chmods the home directory itself
+        // (775 to 755, so sshd StrictModes accepts key login
+        // again). The home directory is its own ancestor check
+        // boundary, so this proves the step validates, applies,
+        // and undo restores the exact old mode.
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+        let ex = test_executor(home);
+        let plan = FixPlan::new(
+            "Remove group and other write access from the home directory",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: home.to_path_buf(),
+                mode: 0o755,
+                description: "chmod 755 home".into(),
+            }],
+        );
+        ex.apply(&plan, "ssh-home-perms", 1_700_000_000).unwrap();
+        assert_eq!(current_mode(home).unwrap(), 0o755);
+        ex.undo_last().unwrap();
+        assert_eq!(current_mode(home).unwrap(), 0o775);
+    }
+
+    #[test]
+    fn home_chmod_refused_when_a_protected_path_sits_inside() {
+        // A protected path under the home directory makes the home
+        // directory an ancestor of a protected path, and chmod
+        // validation refuses ancestors. The ssh-perms check reads
+        // the same rule and offers no fix in that case; this test
+        // pins the executor side of the contract.
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+        let ex = Executor::for_home(home.to_path_buf(), vec![home.join("keep")])
+            .with_runner(Box::new(FakeRunner::new()));
+        let plan = FixPlan::new(
+            "Remove group and other write access from the home directory",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: home.to_path_buf(),
+                mode: 0o755,
+                description: "chmod 755 home".into(),
+            }],
+        );
+        assert!(ex.apply(&plan, "ssh-home-perms", 1_700_000_000).is_err());
+        assert_eq!(current_mode(home).unwrap(), 0o775);
+    }
+
+    #[test]
     fn command_step_records_and_undoes() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
