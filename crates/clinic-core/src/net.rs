@@ -21,6 +21,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::firewall::{FirewallState, FirewallSummary};
+use crate::name_lookups::{LookupState, NameLookupSummary};
 use crate::sys;
 
 const MAX_SOCKETS: usize = 20_000;
@@ -143,6 +144,11 @@ pub struct NetReport {
     /// unknown default.
     #[serde(default)]
     pub firewall: FirewallSummary,
+    /// Whether name lookups (DNS) are configured to work.
+    /// Added after the first contract release; older JSON
+    /// loads with the unknown default.
+    #[serde(default)]
+    pub name_lookups: NameLookupSummary,
     pub connections: Vec<ConnectionInfo>,
     pub hidden_connections: usize,
     /// Counts of TCP states other than listening and established.
@@ -162,6 +168,7 @@ pub fn collect_net(options: &NetOptions) -> NetReport {
         Path::new("/proc"),
         options,
         crate::firewall::collect_firewall(),
+        crate::name_lookups::collect_name_lookups(),
     )
 }
 
@@ -170,13 +177,19 @@ pub fn collect_net(options: &NetOptions) -> NetReport {
 /// default so fixture reports do not depend on the machine
 /// running the test.
 pub fn collect_from(proc_root: &Path, options: &NetOptions) -> NetReport {
-    collect_from_with(proc_root, options, FirewallSummary::default())
+    collect_from_with(
+        proc_root,
+        options,
+        FirewallSummary::default(),
+        NameLookupSummary::default(),
+    )
 }
 
 fn collect_from_with(
     proc_root: &Path,
     options: &NetOptions,
     firewall: FirewallSummary,
+    name_lookups: NameLookupSummary,
 ) -> NetReport {
     let mut unavailable: Vec<String> = Vec::new();
     let mut sockets: Vec<RawSocket> = Vec::new();
@@ -206,7 +219,15 @@ fn collect_from_with(
         .map(|t| parse_net_dev(&t))
         .unwrap_or_default();
 
-    build_report(sockets, &owners, interfaces, unavailable, options, firewall)
+    build_report(
+        sockets,
+        &owners,
+        interfaces,
+        unavailable,
+        options,
+        firewall,
+        name_lookups,
+    )
 }
 
 fn build_report(
@@ -216,6 +237,7 @@ fn build_report(
     mut unavailable: Vec<String>,
     options: &NetOptions,
     firewall: FirewallSummary,
+    name_lookups: NameLookupSummary,
 ) -> NetReport {
     let mut listener_sockets: Vec<&RawSocket> = Vec::new();
     let mut established: Vec<&RawSocket> = Vec::new();
@@ -290,8 +312,14 @@ fn build_report(
         &other_states,
         total_connections,
         &firewall,
+        &name_lookups,
     );
 
+    if name_lookups.state == LookupState::Unknown
+        && name_lookups.detail != crate::name_lookups::NOT_COLLECTED
+    {
+        unavailable.push(format!("Name lookups: {}", name_lookups.detail));
+    }
     if firewall.state == FirewallState::Unknown && firewall.detail != crate::firewall::NOT_COLLECTED
     {
         unavailable.push(format!("Firewall state: {}", firewall.detail));
@@ -314,6 +342,7 @@ fn build_report(
         generated_at: sys::format_datetime_z(now),
         listeners,
         firewall,
+        name_lookups,
         connections,
         hidden_connections,
         other_states,
@@ -329,6 +358,7 @@ fn net_notes(
     other_states: &[StateCount],
     _total_connections: usize,
     firewall: &FirewallSummary,
+    name_lookups: &NameLookupSummary,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let loopback = listeners
@@ -359,6 +389,7 @@ fn net_notes(
         ));
     }
     notes.extend(firewall_notes(listeners, firewall));
+    notes.extend(name_lookup_notes(name_lookups));
     if !established.is_empty() {
         let mut this_machine = 0;
         let mut local = 0;
@@ -396,6 +427,25 @@ fn net_notes(
         "This list comes from the kernel's local socket tables. No network traffic was sent to build it, and addresses are shown as numbers because looking up names would need network queries.".to_string(),
     );
     notes
+}
+/// What the name lookup settings mean next to the ports: a
+/// broken resolver makes a healthy network look dead, so the
+/// net report says which one it is looking at.
+fn name_lookup_notes(name_lookups: &NameLookupSummary) -> Vec<String> {
+    match name_lookups.state {
+        LookupState::Broken => vec![format!(
+            "Worth a look: name lookups (DNS) are broken. {} Programs will fail to reach servers by name even though the network itself may be fine. `clinic check` reports this as a finding with the exact fix.",
+            name_lookups.detail
+        )],
+        LookupState::Degraded => vec![
+            "Name lookups (DNS) mostly work, but part of the configuration is off. `clinic check` names each fault with its fix.".to_string(),
+        ],
+        LookupState::Configured => vec![format!(
+            "Name lookups (DNS) are configured: {} That says the configuration is complete, not that a lookup was witnessed.",
+            name_lookups.detail
+        )],
+        LookupState::Unknown => Vec::new(),
+    }
 }
 
 /// Firewall-aware notes: whether anything guards the reachable

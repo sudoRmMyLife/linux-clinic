@@ -261,6 +261,7 @@ descending, then by recency. Each group:
 | `generated_at_unix`, `generated_at` | integer, string | As above |
 | `listeners` | array | Listening ports, sorted by port, then protocol |
 | `firewall` | object | Host firewall state (below). Absent in JSON written before the firewall object existed; consumers must treat a missing `firewall` as state `unknown` |
+| `name_lookups` | object | Name lookup (DNS) configuration state (below). Absent in JSON written before the name lookup object existed; consumers must treat a missing `name_lookups` as state `unknown` |
 | `connections` | array | Active connections, sorted by process name, then remote address |
 | `hidden_connections` | integer | Connections beyond the `--limit` cap (clamped to 1-200) |
 | `other_states` | array | Counts of transitional TCP states, by count descending |
@@ -291,6 +292,30 @@ The `firewall` object:
 | `open_ports` | array of strings | Ports the firewall lists as open, as `22/tcp`, sorted by port then protocol, at most 50. Empty when no rules could be read |
 | `open_services` | array of strings | Named services the firewall lists as open (firewalld service names, ufw app profiles), sorted, at most 50 |
 | `rules_known` | boolean | True when the open lists reflect rules the clinic actually read. False when they are empty because the rules need administrator access; an empty list with `rules_known` false means "not read", never "nothing open" |
+| `detail` | string | Plain-language read of the state and its limits (prose) |
+
+The `name_lookups` object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `state` | string | `configured` (the settings are complete; no test query was sent, so this never claims a lookup was witnessed), `degraded` (lookups mostly work but part of the configuration is off), `broken` (lookups fail or fall back to nothing), or `unknown` (settings could not be read, or a container runtime manages them) |
+| `resolv_conf` | string | `present`, `missing`, `dangling-symlink`, or `unreadable` |
+| `resolv_conf_target` | string or null | The link target when `resolv_conf` is `dangling-symlink`; null otherwise |
+| `nameservers` | array of strings | Valid nameserver addresses from resolv.conf, in file order, at most 10 |
+| `invalid_nameservers` | array of strings | Nameserver values that are not addresses; programs ignore these lines |
+| `search_domains` | array of strings | Search domains from resolv.conf, at most 10 |
+| `stub_resolver` | boolean | The systemd-resolved stub address 127.0.0.53 is among the nameservers |
+| `stub_listening` | boolean | A socket listens on the stub address, so it answers even when the unit state reads stopped |
+| `resolved_active` | boolean or null | systemd-resolved is active; null when systemd did not answer |
+| `resolved_startable` | boolean or null | The resolved unit can be started (enabled, enabled at runtime, static, or indirect); null when systemd did not answer |
+| `upstream_dns` | array of strings | DNS servers systemd-resolved reports globally and per link, deduplicated, at most 10. Only read when resolved is active |
+| `upstream_known` | boolean | True when resolvectl output parsed with recognizable sections, so an empty `upstream_dns` means none configured, never not read |
+| `local_resolver_listening` | boolean | A resolver listens on port 53 at a loopback or wildcard address |
+| `nss_files` | boolean or null | The nsswitch hosts line consults the hosts file; null when no hosts line could be read |
+| `nss_network_source` | boolean or null | The nsswitch hosts line consults a network name source (dns, resolve, or an mdns variant); null when no hosts line could be read |
+| `nss_resolve` | boolean | The nsswitch hosts line uses nss-resolve, so lookups go to systemd-resolved directly |
+| `localhost` | string | `loopback` (localhost maps to this machine), `missing` (the hosts file never names it), `wrong-address` (named only at non-loopback addresses), `hosts-missing` (no hosts file), or `unknown` |
+| `container` | boolean | True when a container runtime manages these settings; the state is then `unknown` |
 | `detail` | string | Plain-language read of the state and its limits (prose) |
 
 Each connection: `proto`, `local` and `remote` (display

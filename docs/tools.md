@@ -3,7 +3,7 @@
 The checkup (`clinic check`) diagnoses problems and offers safe fixes. The
 tools on this page answer different questions: how is the machine doing
 right now, what has been going wrong in the logs, what is talking on
-the network, where the disk space went, how the last boot went,
+the network and whether name lookups are set up to work, where the disk space went, how the last boot went,
 what is running, what is installed, who can log in, what the
 machine is made of, how its health has moved over time, what
 runs on a schedule, and why a command is not found or runs the
@@ -129,9 +129,25 @@ nftables and iptables rules needs administrator access; without it the
 state reports as unverified instead of guessed, and `sudo clinic net`
 verifies it. Net never changes firewall rules.
 
-Net reads the kernel socket tables (`/proc/net/tcp*`, `udp*`) and maps
-sockets to processes through `/proc/<pid>/fd`. It sends no traffic and
-does no name lookups, so addresses stay numeric. Sockets owned by other
+The report also carries the name lookup (DNS) settings, because a
+broken resolver makes a healthy network look dead: the nameservers
+programs ask, the search domains, whether the systemd-resolved stub
+at 127.0.0.53 is in use and actually running, the upstream servers
+resolved reports, and whether localhost maps to this machine. The
+read comes from the configuration files and the resolver's own
+records only; net sends no test queries, so a configured state means
+the settings are complete, not that a lookup was witnessed. When the
+settings are broken (a dangling resolv.conf, no usable nameserver,
+the stub configured while resolved is stopped), net names it and
+points at `clinic check`, where the `name-lookups` check weighs each
+fault in the health score with the exact fix. Net never edits DNS
+settings.
+
+Net reads the kernel socket tables (`/proc/net/tcp*`, `udp*`), maps
+sockets to processes through `/proc/<pid>/fd`, and reads the name
+lookup settings (`/etc/resolv.conf`, `/etc/hosts`,
+`/etc/nsswitch.conf`, and systemd-resolved's own records). It sends
+no traffic and performs no name lookups, so addresses stay numeric. Sockets owned by other
 users' programs cannot be named without sudo; the report says when that
 happens, and `sudo clinic net` names them too. Interface traffic totals
 come from `/proc/net/dev`.

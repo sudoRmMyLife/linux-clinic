@@ -797,6 +797,7 @@ mod tests {
                 "generated_at",
                 "listeners",
                 "firewall",
+                "name_lookups",
                 "connections",
                 "hidden_connections",
                 "other_states",
@@ -828,6 +829,41 @@ mod tests {
         assert_eq!(fw["open_ports"].as_array().unwrap().len(), 0);
         assert_eq!(fw["open_services"].as_array().unwrap().len(), 0);
         assert_eq!(fw["rules_known"], false);
+
+        // Fixture reports carry the not-collected name lookup default.
+        let nl = &v["name_lookups"];
+        expect_keys(
+            nl,
+            &[
+                "state",
+                "resolv_conf",
+                "resolv_conf_target",
+                "nameservers",
+                "invalid_nameservers",
+                "search_domains",
+                "stub_resolver",
+                "stub_listening",
+                "resolved_active",
+                "resolved_startable",
+                "upstream_dns",
+                "upstream_known",
+                "local_resolver_listening",
+                "nss_files",
+                "nss_network_source",
+                "nss_resolve",
+                "localhost",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(nl["state"], "unknown");
+        assert_eq!(nl["resolv_conf"], "unreadable");
+        assert!(nl["resolv_conf_target"].is_null());
+        assert_eq!(nl["nameservers"].as_array().unwrap().len(), 0);
+        assert!(nl["resolved_active"].is_null());
+        assert!(nl["nss_files"].is_null());
+        assert_eq!(nl["localhost"], "unknown");
+        assert_eq!(nl["container"], false);
 
         let listeners = v["listeners"].as_array().unwrap();
         assert_eq!(listeners.len(), 1);
@@ -891,6 +927,65 @@ mod tests {
             "not-installed"
         );
         assert_eq!(value(&crate::firewall::FirewallState::Unknown), "unknown");
+        assert_eq!(
+            value(&crate::name_lookups::LookupState::Configured),
+            "configured"
+        );
+        assert_eq!(
+            value(&crate::name_lookups::LookupState::Degraded),
+            "degraded"
+        );
+        assert_eq!(value(&crate::name_lookups::LookupState::Broken), "broken");
+        assert_eq!(value(&crate::name_lookups::LookupState::Unknown), "unknown");
+        assert_eq!(
+            value(&crate::name_lookups::ResolvConfState::DanglingSymlink),
+            "dangling-symlink"
+        );
+        assert_eq!(
+            value(&crate::name_lookups::LocalhostState::WrongAddress),
+            "wrong-address"
+        );
+        assert_eq!(
+            value(&crate::name_lookups::LocalhostState::HostsMissing),
+            "hosts-missing"
+        );
+    }
+
+    #[test]
+    fn net_name_lookups_broken_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = net::collect_from(&dir.path().join("nope"), &NetOptions::default());
+        report.name_lookups = crate::name_lookups::NameLookupSummary {
+            state: crate::name_lookups::LookupState::Broken,
+            resolv_conf: crate::name_lookups::ResolvConfState::Present,
+            resolv_conf_target: None,
+            nameservers: vec!["127.0.0.53".to_string()],
+            invalid_nameservers: Vec::new(),
+            search_domains: vec!["home.lan".to_string()],
+            stub_resolver: true,
+            stub_listening: false,
+            resolved_active: Some(false),
+            resolved_startable: Some(true),
+            upstream_dns: Vec::new(),
+            upstream_known: false,
+            local_resolver_listening: false,
+            nss_files: Some(true),
+            nss_network_source: Some(true),
+            nss_resolve: false,
+            localhost: crate::name_lookups::LocalhostState::Loopback,
+            container: false,
+            detail: "stub is dead".to_string(),
+        };
+        let v = value(&report);
+        let nl = &v["name_lookups"];
+        assert_eq!(nl["state"], "broken");
+        assert_eq!(nl["nameservers"][0], "127.0.0.53");
+        assert_eq!(nl["stub_resolver"], true);
+        assert_eq!(nl["resolved_active"], false);
+        assert_eq!(nl["resolved_startable"], true);
+        assert_eq!(nl["nss_files"], true);
+        assert_eq!(nl["localhost"], "loopback");
+        assert_round_trip::<NetReport>(&v);
     }
 
     #[test]
@@ -926,10 +1021,16 @@ mod tests {
         obj.remove("schema_version");
         // JSON written before the firewall object existed.
         obj.remove("firewall");
+        // JSON written before the name lookup object existed.
+        obj.remove("name_lookups");
         obj.insert("future_field".into(), serde_json::json!(null));
         let back: NetReport = serde_json::from_value(v).expect("old net JSON must load");
         assert_eq!(back.schema_version, 1);
         assert_eq!(back.firewall.state, crate::firewall::FirewallState::Unknown);
+        assert_eq!(
+            back.name_lookups.state,
+            crate::name_lookups::LookupState::Unknown
+        );
     }
 
     // ---- space ------------------------------------------------------------

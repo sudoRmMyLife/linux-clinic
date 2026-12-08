@@ -19,6 +19,7 @@ use clinic_core::history::HistoryReport;
 use clinic_core::hwhealth::{HealthVerdict, TempState};
 use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
+use clinic_core::name_lookups::{LocalhostState, LookupState, NameLookupSummary};
 use clinic_core::net::NetReport;
 use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::ServiceScope;
@@ -256,6 +257,67 @@ fn render_firewall(firewall: &FirewallSummary) -> String {
     out
 }
 
+fn render_name_lookups(name_lookups: &NameLookupSummary) -> String {
+    let mut out = String::new();
+    out.push_str("Name lookups (DNS):\n");
+    let headline = match name_lookups.state {
+        LookupState::Configured => "configured".to_string(),
+        LookupState::Degraded => "partly broken".to_string(),
+        LookupState::Broken => "broken".to_string(),
+        LookupState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    if !name_lookups.nameservers.is_empty() {
+        out.push_str(&format!(
+            "  Nameservers: {}.\n",
+            name_lookups.nameservers.join(", ")
+        ));
+    }
+    if !name_lookups.invalid_nameservers.is_empty() {
+        out.push_str(&format!(
+            "  Ignored nameserver lines (not addresses): {}.\n",
+            name_lookups.invalid_nameservers.join(", ")
+        ));
+    }
+    if !name_lookups.search_domains.is_empty() {
+        out.push_str(&format!(
+            "  Search domains: {}.\n",
+            name_lookups.search_domains.join(", ")
+        ));
+    }
+    if name_lookups.stub_resolver {
+        let resolved = match name_lookups.resolved_active {
+            Some(true) => "systemd-resolved is running",
+            Some(false) => "systemd-resolved is not running",
+            None => "systemd-resolved state could not be read",
+        };
+        out.push_str(&format!(
+            "  Stub resolver 127.0.0.53 is in use; {}.\n",
+            resolved
+        ));
+        if name_lookups.upstream_known {
+            if name_lookups.upstream_dns.is_empty() {
+                out.push_str("  Upstream DNS servers: none configured.\n");
+            } else {
+                out.push_str(&format!(
+                    "  Upstream DNS servers: {}.\n",
+                    name_lookups.upstream_dns.join(", ")
+                ));
+            }
+        }
+    }
+    let localhost = match name_lookups.localhost {
+        LocalhostState::Loopback => "localhost maps to this machine",
+        LocalhostState::Missing => "localhost is missing from /etc/hosts",
+        LocalhostState::WrongAddress => "localhost points away from this machine",
+        LocalhostState::HostsMissing => "there is no /etc/hosts file",
+        LocalhostState::Unknown => "the hosts file could not be read",
+    };
+    out.push_str(&format!("  Local names: {}.\n", localhost));
+    out.push_str(&format!("  {}\n\n", name_lookups.detail));
+    out
+}
+
 pub fn render_net(report: &NetReport) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic net: what is listening, what is connected, and whether that looks expected.\n");
@@ -285,6 +347,8 @@ pub fn render_net(report: &NetReport) -> String {
     out.push('\n');
 
     out.push_str(&render_firewall(&report.firewall));
+
+    out.push_str(&render_name_lookups(&report.name_lookups));
 
     out.push_str(&format!(
         "Active connections ({}):\n",
@@ -354,7 +418,7 @@ pub fn render_net(report: &NetReport) -> String {
     }
 
     out.push_str(
-        "Net only reads the kernel's socket tables and the firewall's own records; it sends no traffic and changes nothing.\n",
+        "Net only reads the kernel's socket tables, the firewall's own records, and the name lookup settings; it sends no traffic, runs no test queries, and changes nothing.\n",
     );
     out
 }
@@ -3189,6 +3253,50 @@ mod tests {
         let text = render_net(&report);
         assert!(text.contains("firewalld is active, default incoming policy reject"));
         assert!(text.contains("Open services: ssh"));
+    }
+
+    #[test]
+    fn net_render_shows_broken_name_lookups() {
+        use clinic_core::name_lookups::{LocalhostState, LookupState, ResolvConfState};
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        std::fs::write(
+            proc_root.join("net").join("tcp"),
+            "  sl  local_address rem_address   st\n",
+        )
+        .unwrap();
+        let mut report = net_collect_from(&proc_root, &NetOptions::default());
+        report.name_lookups = clinic_core::name_lookups::NameLookupSummary {
+            state: LookupState::Broken,
+            resolv_conf: ResolvConfState::Present,
+            resolv_conf_target: None,
+            nameservers: vec!["127.0.0.53".to_string()],
+            invalid_nameservers: Vec::new(),
+            search_domains: vec!["home.lan".to_string()],
+            stub_resolver: true,
+            stub_listening: false,
+            resolved_active: Some(false),
+            resolved_startable: Some(true),
+            upstream_dns: Vec::new(),
+            upstream_known: false,
+            local_resolver_listening: false,
+            nss_files: Some(true),
+            nss_network_source: Some(true),
+            nss_resolve: false,
+            localhost: LocalhostState::Loopback,
+            container: false,
+            detail: "Programs are told to ask the stub resolver at 127.0.0.53, but systemd-resolved is not running, so nothing answers there.".to_string(),
+        };
+        let text = render_net(&report);
+        assert!(text.contains("Name lookups (DNS):"));
+        assert!(text.contains("  broken."));
+        assert!(text.contains("Nameservers: 127.0.0.53"));
+        assert!(
+            text.contains("Stub resolver 127.0.0.53 is in use; systemd-resolved is not running")
+        );
+        assert!(text.contains("Search domains: home.lan"));
+        assert!(text.contains("runs no test queries"));
     }
 
     #[test]

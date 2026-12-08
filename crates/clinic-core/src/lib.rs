@@ -22,7 +22,9 @@
 //!   account files, hardware records, the clinic's own checkup
 //!   snapshots, schedule records, the starting environment,
 //!   autostart entry files) and never make network calls.
-//!   `env` also carries the
+//!   `name_lookups` reads the name lookup
+//!   settings the name-lookups check scores and the net tool
+//!   carries, without sending test queries. `env` also carries the
 //!   PATH analysis the env-path check scores with, and shows
 //!   only a fixed list of standard variables: the full
 //!   environment is never dumped. `bundle` summarizes the
@@ -54,6 +56,7 @@ pub mod jobs;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
+pub mod name_lookups;
 pub mod net;
 pub mod packages;
 pub mod scoring;
@@ -87,6 +90,7 @@ pub use hwhealth::{
 };
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
+pub use name_lookups::{collect_name_lookups, LookupState, NameLookupSummary};
 pub use net::{collect_net, NetOptions, NetReport};
 pub use packages::{collect_packages, PackagesOptions, PackagesReport};
 pub use scoring::{Mood, ScoreReport};

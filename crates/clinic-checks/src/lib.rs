@@ -27,6 +27,7 @@ pub mod journal;
 pub(crate) mod kernel_versions;
 pub mod kernels;
 pub mod memory_errors;
+pub mod name_lookups;
 pub mod oom_kills;
 pub mod packages;
 pub mod ports;
@@ -93,6 +94,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(ports::PortsCheck),
         Box::new(firewall::FirewallCheck),
         Box::new(env_path::EnvPathCheck),
+        Box::new(name_lookups::NameLookupsCheck),
     ]
 }
 

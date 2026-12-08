@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- New `name-lookups` check: when DNS configuration breaks, the whole machine looks offline while the network is fine, and nothing in the clinic read those settings. The check reads them without sending a single test query: a `/etc/resolv.conf` link whose target is gone, a missing resolv.conf or one with no usable nameserver while no resolver listens locally to fall back to, nameserver lines that are not addresses (silently ignored by programs), the systemd-resolved stub address 127.0.0.53 configured while resolved is stopped (the classic half-finished switch; starting an enabled-but-stopped resolved is offered as a fix with a stop undo, while a disabled unit stays report only because that reads as a deliberate choice), resolved running with no upstream DNS server on any link, localhost missing from `/etc/hosts` or mapped away from this machine, a missing hosts file, an nsswitch hosts line that skips the hosts file or never asks the network, and nameservers past the first three, which the C library never queries. File edits stay report only with the exact commands, because the right DNS servers come from your network, not from a guess; containers skip with that reason, since the runtime manages these settings. `clinic net` now carries the same summary next to the listening ports (nameservers, search domains, stub and upstream state, localhost), with a `name_lookups` object added to its JSON document under the written contract (additive: `schema_version` stays 1, and net JSON written before the object existed still loads).
+
 ### Changed
 - The README demo recording now shows the tools browser as it stands today: all fourteen read-only tools, ending on `clinic startup`. The recording predated the startup tool, so the browser it showed stopped at thirteen.
 

@@ -227,7 +227,12 @@ iptables): whether it guards the ports, its default incoming
 policy, and the ports and services it lists as open when its rules
 can be read. Reading nftables and iptables rules needs
 administrator access; without it the state reports as unverified.
-Sends no network traffic and does no name lookups.
+The report also carries the name lookup (DNS) settings: the
+nameservers programs ask, whether the systemd-resolved stub is in
+use and running, and whether localhost maps to this machine. The
+name-lookups check scores the provable faults in that
+configuration. Sends no network traffic, performs no name lookups,
+and sends no test queries.
 .TP
 .B \-\-json
 Print the report as JSON. Carries a
