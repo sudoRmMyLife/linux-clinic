@@ -13,6 +13,7 @@ pub mod battery;
 pub mod boot_blame;
 pub mod cache_hogs;
 pub mod coredumps;
+pub mod deleted_open;
 pub mod disk_pressure;
 pub mod distro_eol;
 pub mod docker;
@@ -61,6 +62,7 @@ pub(crate) fn unit_arg_safe(unit: &str) -> bool {
 pub fn all_checks() -> Vec<Box<dyn Check>> {
     vec![
         Box::new(disk_pressure::DiskPressureCheck),
+        Box::new(deleted_open::DeletedOpenCheck),
         Box::new(journal::JournalCheck),
         Box::new(docker::DockerCheck),
         Box::new(artifacts::ArtifactsCheck),

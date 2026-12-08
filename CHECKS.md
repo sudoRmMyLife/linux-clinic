@@ -114,6 +114,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | Check id | Family | Examines |
 |---|---|---|
 | `disk-pressure` | Disk | Filesystem % full, inode pressure |
+| `deleted-open` | Disk | Deleted files that running programs still hold open: space no folder walk can find, with the holding programs, the largest deleted files, and the exact restart command for services (report only; other users' programs need administrator access to inspect, stated plainly) |
 | `journal-size` | Disk | systemd journal size → vacuum |
 | `docker-space` | Disk | Docker dangling images, build cache, volumes |
 | `dev-artifacts` | Disk | Idle `node_modules`/`target`/`.venv` graveyards |
