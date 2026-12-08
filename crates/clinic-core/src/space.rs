@@ -291,8 +291,13 @@ pub fn collect_from(
             .then_with(|| a.category.order().cmp(&b.category.order()))
     });
 
+    let covers_mount = filesystem
+        .as_ref()
+        .map(|fs| fs.mount_point == root.display().to_string())
+        .unwrap_or(false);
     let (verdict, notes) = assess(
         filesystem.as_ref(),
+        covers_mount,
         scanned,
         &breakdown,
         &largest_files,
@@ -333,6 +338,7 @@ pub fn collect_from(
 #[allow(clippy::too_many_arguments)]
 pub fn assess(
     filesystem: Option<&FilesystemInfo>,
+    covers_mount: bool,
     scanned_bytes: u64,
     breakdown: &[BreakdownEntry],
     largest_files: &[LargeFile],
@@ -377,6 +383,39 @@ pub fn assess(
             level: NoteLevel::Watch,
             text: "Filesystem totals could not be read, so this report covers only the scanned folder. The folder numbers below are still exact for what was read.".to_string(),
         }),
+    }
+
+    // When the scan covered the whole filesystem and the disk
+    // still reports far more used than the walk counted, part of
+    // the space sits where no folder walk can see it. The best
+    // known resident of that blind spot is a deleted file a
+    // running program still holds open. Only a whole-filesystem
+    // scan may say this: a scan of one folder always counts less
+    // than the filesystem holds, and that gap means nothing.
+    if let Some(fs) = filesystem {
+        if covers_mount && !truncated && fs.used_bytes > scanned_bytes {
+            let unaccounted = fs.used_bytes - scanned_bytes;
+            if unaccounted >= gib && percent(unaccounted, fs.used_bytes) >= 10.0 {
+                let unreadable_part = if unreadable > 0 {
+                    format!(
+                        " The {} unreadable entr{} counted below also sit{} outside the walk.",
+                        unreadable,
+                        if unreadable == 1 { "y" } else { "ies" },
+                        if unreadable == 1 { "s" } else { "" }
+                    )
+                } else {
+                    String::new()
+                };
+                notes.push(Note {
+                    level: NoteLevel::Watch,
+                    text: format!(
+                        "About {} of the space this filesystem reports as used is not in the files counted here. A folder walk cannot see all of it: a file deleted while a program still has it open keeps its space until the program closes it or exits, and filesystem bookkeeping holds a little too.{} The two totals also measure differently (file lengths against disk blocks), so treat the gap as a signpost, not an exact figure. Run `clinic check`: its deleted-open finding names the programs holding deleted files and the exact restart command that frees their space.",
+                        sys::human_bytes(unaccounted),
+                        unreadable_part
+                    ),
+                });
+            }
+        }
     }
 
     // A scan of one file always shows that file at 100 percent;
@@ -1459,6 +1498,59 @@ mod tests {
         assert!(file_note(Path::new("/x/setup.deb")).contains("installer"));
         assert!(file_note(Path::new("/x/data.sqlite")).contains("database"));
         assert!(file_note(Path::new("/x/vm.qcow2")).contains("virtual machine"));
+    }
+
+    #[test]
+    fn whole_filesystem_gap_points_at_deleted_open_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_file(&root.join("f.bin"), 100);
+        // The fixture filesystem mounts at the scanned root and
+        // reports 50 GB used, so almost all of it sits outside
+        // the walk: the deleted-open signpost must appear.
+        let mut info = fs(50.0);
+        info.mount_point = std::fs::canonicalize(root).unwrap().display().to_string();
+        let report = collect_from(root, &SpaceOptions::default(), Some(info));
+        let note = report
+            .notes
+            .iter()
+            .find(|n| n.text.contains("deleted-open"))
+            .expect("unaccounted-space note");
+        assert!(note.text.contains("clinic check"));
+        assert!(note.text.contains("signpost"));
+        assert_eq!(note.level, NoteLevel::Watch);
+    }
+
+    #[test]
+    fn folder_scan_gap_stays_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_file(&root.join("f.bin"), 100);
+        // Same wide gap, but the mount point is not the scanned
+        // root: a folder scan always counts less than the
+        // filesystem holds, and that alone means nothing.
+        let report = collect_from(root, &SpaceOptions::default(), Some(fs(50.0)));
+        assert!(
+            !report.notes.iter().any(|n| n.text.contains("deleted-open")),
+            "a subfolder scan must not claim missing space"
+        );
+    }
+
+    #[test]
+    fn narrow_whole_filesystem_gap_stays_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_file(&root.join("f.bin"), 100);
+        let mut info = fs(50.0);
+        info.mount_point = std::fs::canonicalize(root).unwrap().display().to_string();
+        // Used barely above the scanned bytes: under both the
+        // 1 GiB floor and the 10 percent share.
+        info.used_bytes = 100 + 500 * 1024 * 1024;
+        let report = collect_from(root, &SpaceOptions::default(), Some(info));
+        assert!(
+            !report.notes.iter().any(|n| n.text.contains("deleted-open")),
+            "a narrow gap is bookkeeping noise, not a signpost"
+        );
     }
 
     #[test]

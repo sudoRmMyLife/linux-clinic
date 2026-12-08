@@ -2834,6 +2834,28 @@ mod tests {
     }
 
     #[test]
+    fn space_render_shows_unaccounted_space_note() {
+        use clinic_core::space::{
+            collect_from as space_collect_from, FilesystemInfo, SpaceOptions,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("f.bin"), vec![1u8; 100]).unwrap();
+        let info = FilesystemInfo {
+            source: "/dev/test".into(),
+            mount_point: std::fs::canonicalize(root).unwrap().display().to_string(),
+            total_bytes: 100_000_000_000,
+            used_bytes: 50_000_000_000,
+            available_bytes: 50_000_000_000,
+            use_percent: 50.0,
+        };
+        let report = space_collect_from(root, &SpaceOptions::default(), Some(info));
+        let text = render_space(&report);
+        assert!(text.contains("deleted-open"), "{}", text);
+        assert!(text.contains("clinic check"), "{}", text);
+    }
+
+    #[test]
     fn boot_render_shows_phases_units_and_chain() {
         use clinic_core::boot::{collect_from as boot_collect_from, BootOptions};
         let report = boot_collect_from(

@@ -245,7 +245,13 @@ grouped by kind: caches, trash, build output and dependencies,
 downloads, media, and everything else. Hard links are counted once,
 the way the disk sees them. Sizes are apparent file sizes; a sparse
 file can occupy less on disk, and the filesystem totals are the disk
-truth. The scan stays on one filesystem unless
+truth. When a scan covers a whole filesystem and the counted bytes
+fall far short of the space the filesystem reports as used, the
+report says so and points at the blind spot no folder walk can see:
+files deleted while a program still holds them open, which
+.B clinic check
+names with the restart command that frees their space. The scan
+stays on one filesystem unless
 .B \-\-cross\-filesystems
 is given, and stops at a fixed entry limit, saying so when it does.
 Read-only: space never deletes anything. For safe fixes with

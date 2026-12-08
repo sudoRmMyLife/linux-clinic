@@ -354,6 +354,15 @@ Sizes are apparent sizes (file byte lengths). A sparse file can
 occupy less on disk than its length; `filesystem` carries the
 authoritative disk figures.
 
+When `root` is the filesystem's mount point, the scan completed,
+and `used_bytes` exceeds `scanned_bytes` by at least 1 GiB and at
+least a tenth of `used_bytes`, `notes` gains a `watch` note about
+the unaccounted space pointing at deleted files held open by
+running programs. The gap is a signpost, not a measured figure:
+file lengths and disk blocks differ, and unreadable entries sit
+outside the walk. Scripts that need the measured held space use
+the checkup report's deleted-open finding.
+
 ## The boot report (`clinic boot --json`)
 
 | Field | Type | Meaning |
