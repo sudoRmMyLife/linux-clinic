@@ -13,7 +13,7 @@ curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 clinic
 ```
 
-One command gives you a full checkup: 24 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
+One command gives you a full checkup: 25 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
 
 The handbook lives at [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/docs): install, first checkup, every command, the safety model, the health score, all checks, configuration, and the JSON contract.
 
@@ -29,7 +29,7 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 |---|---|
 | **Disk** | systemd journal size, Docker images/build cache/volumes, dev artifact graveyards (`node_modules`, `target/`, `.venv` in idle projects), `~/.cache` hogs, old kernels, package caches, trash, core dumps, giant forgotten files, filesystem and inode pressure, drive health from SMART data (failing verdicts, bad sectors, SSD wear; new on main, next release) |
 | **Boot** | `systemd-analyze blame` translated into verdicts: "cups.service adds 6.1s to boot, safe to disable if you have no printer" |
-| **Services** | Failed systemd units with their last error line and a plain-language likely fix; timers that will never fire (broken unit files, enabled but not running, missing or masked target services); reboot-required detection after kernel updates |
+| **Services** | Failed systemd units with their last error line and a plain-language likely fix; timers that will never fire (broken unit files, enabled but not running, missing or masked target services); programs closed because memory ran out in the last 7 days, with the most-closed programs named (new on main, next release); reboot-required detection after kernel updates |
 | **Hygiene & packages** | SSH key permissions, world-writable files, listening ports inventory (with risky-port warnings), host firewall state checked against the exposed ports (installed but off, or no firewall tool found; new on main, next release), PATH folders that search the current folder or are writable by everyone (new on main, next release), worn laptop batteries, broken timezone and locale settings, an unsynchronized clock with NTP off (new on main, next release), orphan packages, pending updates, old snap revisions, unused flatpak runtimes and leftover app data, distro releases past (or near) their support end date |
 
 ## The health score, explained

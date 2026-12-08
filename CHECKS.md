@@ -102,7 +102,7 @@ and reasons still show. See [docs/tools.md](docs/tools.md#configuration).
 |---|---|---|
 | `DiskPressure` | 25 | Filesystem/inode fullness, drive health |
 | `Boot` | 20 | Boot time and slow units |
-| `FailedServices` | 20 | Failed units |
+| `FailedServices` | 20 | Failed units, programs closed for memory |
 | `ReclaimableJunk` | 15 | Space that safe fixes can reclaim |
 | `Hygiene` | 10 | Permissions, exposed ports, risky state |
 | `PackageFreshness` | 10 | Pending updates, orphans, reboot pending |
@@ -129,6 +129,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 | `boot-blame` | Boot | Slow boot units with safe-to-disable verdicts |
 | `failed-units` | Services | Failed units + likely fixes |
 | `timers` | Services | Timers that will never fire: broken unit files, enabled but not running, no next run scheduled, or firing a missing or masked service. Starting a stopped timer is offered with a stop undo; the rest are report only |
+| `oom-kills` | Services | Programs closed because memory ran out in the last 7 days, from the journal's kernel records and systemd-oomd records: how often, which programs, and when last. One kill is a Low heads-up, repeated kills score higher. Report only, with swap, zram, and workload guidance; no journal or no kernel-log access skips with that reason, and programs closed by other tools are not counted |
 | `reboot-required` | Packages | Kernel updated, reboot pending. Flavor and custom-kernel aware: it stays quiet when the running kernel is already the newest of its flavor, so a SUSE build number or a Debian flavor name never reads as a pending reboot |
 | `battery-health` | Hygiene | Battery full-charge capacity against design capacity; worn batteries below 80% and battery-reported failures (report only) |
 | `time-locale` | Hygiene | Timezone pointing at a missing zone file, `/etc/timezone` disagreeing with `/etc/localtime`, clock not synchronized with NTP off (fix turns NTP on, undo turns it off), hardware clock kept in local time, configured locale never generated (report only) |

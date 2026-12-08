@@ -23,6 +23,7 @@ pub mod giant_files;
 pub mod journal;
 pub(crate) mod kernel_versions;
 pub mod kernels;
+pub mod oom_kills;
 pub mod packages;
 pub mod ports;
 pub mod reboot_required;
@@ -75,6 +76,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(boot_blame::BootBlameCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
+        Box::new(oom_kills::OomKillsCheck),
         Box::new(reboot_required::RebootRequiredCheck),
         Box::new(battery::BatteryHealthCheck),
         Box::new(time_locale::TimeLocaleCheck),
