@@ -518,9 +518,15 @@ pub fn fs_usage(path: &Path) -> Option<(u64, u64, f64)> {
 
 /// Inode usage via `df -i -P`: use_percent.
 pub fn inode_usage(path: &Path) -> Option<f64> {
+    inode_counts(path).map(|(_, _, pct)| pct)
+}
+
+/// Inode totals for the filesystem holding `path`: (total, used,
+/// percent used). Filesystems with dynamic inodes (btrfs) report a
+/// total of 0, which callers treat as "no inode limit to exhaust".
+pub fn inode_counts(path: &Path) -> Option<(u64, u64, f64)> {
     let out = run_capture("df", &["-i", "-P", &path.display().to_string()])?;
-    let (_, _, pct) = parse_df(&out.stdout)?;
-    Some(pct)
+    parse_df(&out.stdout)
 }
 
 fn parse_df(stdout: &str) -> Option<(u64, u64, f64)> {

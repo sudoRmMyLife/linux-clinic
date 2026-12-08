@@ -113,7 +113,7 @@ Users can override weights in `~/.config/linux-clinic/config.toml` under `[score
 
 | Check id | Family | Examines |
 |---|---|---|
-| `disk-pressure` | Disk | Filesystem % full, inode pressure |
+| `disk-pressure` | Disk | Space and inode pressure on every writable local filesystem: root and home by name, the rest by mount point (a full /var, a data drive out of inodes, a memory-backed /tmp at the brim), inode findings carrying the file-slot counts. Read-only mounts (snap images sit at 100% by design), network mounts, container layers, and tiny memory filesystems stay out; stacked mounts report the filesystem on top, and one filesystem mounted several ways reports once |
 | `deleted-open` | Disk | Deleted files that running programs still hold open: space no folder walk can find, with the holding programs, the largest deleted files, and the exact restart command for services (report only; other users' programs need administrator access to inspect, stated plainly) |
 | `journal-size` | Disk | systemd journal size → vacuum |
 | `docker-space` | Disk | Docker dangling images, build cache, volumes |
