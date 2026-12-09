@@ -451,7 +451,10 @@ first on an unfamiliar machine: what is in here? It reports:
   driver at all, a virtual machine).
 - **Machine**: system maker and model, board, form factor
   (laptop, desktop, rack mount), firmware version and date,
-  and the kernel version and architecture.
+  the kernel version and architecture, and whether Secure
+  Boot verifies the boot chain (on, off, setup mode with no
+  keys enrolled, or not applicable on a machine without
+  UEFI firmware), read from the firmware variables.
 - **Processor**: model, physical cores, threads, and the
   highest clock the kernel reports.
 - **Memory**: total memory and swap, from the kernel's own

@@ -693,6 +693,7 @@ service (LDAP, SSSD) are not in /etc/passwd and are named in
 | `hidden_graphics` | integer | Display controllers beyond the cap |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 | `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
+| `secure_boot` | object | Whether the firmware verifies the boot chain. Additive in schema version 1: reports written before this section existed load with the not-collected summary (`state` `unknown`) |
 
 Nested objects:
 
@@ -797,11 +798,26 @@ Nested objects:
   `reasons`. Cards exposing neither temperature nor busy
   percentage are not listed.
 
+- `secure_boot`: `state` (`enforcing`, `off`,
+  `setup-mode`, `not-uefi`, or `unknown`),
+  `secure_boot_enabled` (the SecureBoot firmware variable
+  as read, or null when it was not read or did not parse),
+  `setup_mode` (the SetupMode variable as read, or null
+  when the variable is absent or did not parse),
+  `container` (true when a container runtime owns the
+  firmware, which forces `unknown`), `detail` (prose
+  naming the state or the reason it cannot be proven).
+  `setup-mode` means no keys are enrolled, so signatures
+  are not enforced whatever `secure_boot_enabled` says.
+  `not-uefi` means the machine does not boot with UEFI
+  firmware. Key on `state`, never on the prose.
+
 The verdict is `Worth a look` when any note has level
 `look`: a spinning system disk, memory at or below 4 GiB,
 a graphics device on the basic framebuffer driver
 (`simpledrm`), a drive, battery, or memory verdict of
-`replace-soon`, or a sensor running `hot`. Watch notes
+`replace-soon`, a sensor running `hot`, or a Secure Boot
+state of `off` or `setup-mode`. Watch notes
 (memory at or below 8 GiB, firmware older than five
 years, two or fewer processor threads, a virtual machine,
 a graphics device with no driver, a `watch` health
@@ -1217,7 +1233,11 @@ Nested objects:
   `cycles`, `verdict`), `hottest_sensor` (`label` and
   `celsius`, or null when no sensor read),
   `ecc_corrected` and `ecc_uncorrected` (memory error
-  counters, or null when the machine exposes none).
+  counters, or null when the machine exposes none), and
+  `secure_boot` (the Secure Boot state in plain words:
+  `on`, `off`, `setup mode (not enforcing)`,
+  `not a UEFI machine`, or `could not be verified`; null
+  when the state was not collected).
 - `now`: `verdict` (the vitals verdict, prose),
   `cpu_busy_percent`, `cpu_cores` (null when the
   processor figures could not be read), `load` (`one`,

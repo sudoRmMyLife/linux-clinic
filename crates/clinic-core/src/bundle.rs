@@ -428,6 +428,13 @@ pub struct BundleMachine {
     pub ecc_corrected: Option<u64>,
     #[serde(default)]
     pub ecc_uncorrected: Option<u64>,
+    /// Secure Boot state in plain words ("on", "off",
+    /// "setup mode (not enforcing)", "not a UEFI
+    /// machine", "could not be verified"). Null when
+    /// the state was not collected. Additive in schema
+    /// version 1.
+    #[serde(default)]
+    pub secure_boot: Option<String>,
 }
 
 /// One drive's health verdict for the bundle: the verdict
@@ -972,6 +979,11 @@ pub fn build_bundle(
         }),
         ecc_corrected: hw.health.memory.as_ref().and_then(|m| m.ecc_corrected),
         ecc_uncorrected: hw.health.memory.as_ref().and_then(|m| m.ecc_uncorrected),
+        secure_boot: if hw.secure_boot.detail == crate::secure_boot::NOT_COLLECTED {
+            None
+        } else {
+            Some(hw.secure_boot.state.label().to_string())
+        },
     };
 
     // Right now.
@@ -1678,6 +1690,13 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         hidden_graphics: 1,
         unavailable: vec!["memory slots: needs administrator access".to_string()],
         health: fixture_health(),
+        secure_boot: crate::secure_boot::SecureBootSummary {
+            state: crate::secure_boot::SecureBootState::Enforcing,
+            secure_boot_enabled: Some(true),
+            setup_mode: Some(false),
+            container: false,
+            detail: "Secure Boot is on".to_string(),
+        },
     };
 
     let boot = BootReport {
@@ -2322,6 +2341,7 @@ mod tests {
         assert_eq!(b.machine.disks_total, 12);
         assert_eq!(b.machine.hidden_disks, 4);
         assert!(b.machine.disks[0].holds_system);
+        assert_eq!(b.machine.secure_boot.as_deref(), Some("on"));
         assert_eq!(b.machine.graphics.len(), 4);
         assert_eq!(b.machine.hidden_graphics, 2);
         assert_eq!(b.machine.threads, Some(8));

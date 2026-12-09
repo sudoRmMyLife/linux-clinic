@@ -64,6 +64,7 @@ pub mod name_lookups;
 pub mod net;
 pub mod packages;
 pub mod scoring;
+pub mod secure_boot;
 pub mod services;
 pub mod snapshot;
 pub mod space;

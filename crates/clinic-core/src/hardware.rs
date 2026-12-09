@@ -207,6 +207,13 @@ pub struct HardwareReport {
     /// empty health picture.
     #[serde(default)]
     pub health: crate::hwhealth::HardwareHealth,
+    /// Whether the firmware verifies the boot chain
+    /// (Secure Boot), from the firmware variables.
+    /// Additive in schema version 1: reports written
+    /// before this section existed load with the
+    /// not-collected summary.
+    #[serde(default)]
+    pub secure_boot: crate::secure_boot::SecureBootSummary,
 }
 
 fn default_schema_version() -> u32 {
@@ -273,6 +280,9 @@ pub struct HardwareInput {
     /// identity records. Tests pass fixture health so the
     /// report is deterministic.
     pub health: crate::hwhealth::HardwareHealth,
+    /// Secure Boot state, collected beside the firmware
+    /// identity records. Tests pass a fixture summary.
+    pub secure_boot: crate::secure_boot::SecureBootSummary,
 }
 
 pub fn collect_hardware() -> HardwareReport {
@@ -424,6 +434,7 @@ pub fn collect_hardware() -> HardwareReport {
 
     collect_from(HardwareInput {
         health: crate::hwhealth::collect_health(),
+        secure_boot: crate::secure_boot::collect_secure_boot(),
         cpuinfo,
         meminfo,
         mounts,
@@ -613,6 +624,12 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
     // report names every part it could not read in one place.
     unavailable.extend(input.health.unavailable.iter().cloned());
 
+    if input.secure_boot.state == crate::secure_boot::SecureBootState::Unknown
+        && input.secure_boot.detail != crate::secure_boot::NOT_COLLECTED
+    {
+        unavailable.push(format!("Secure Boot state: {}", input.secure_boot.detail));
+    }
+
     let no_data = cpu.is_none()
         && memory.is_none()
         && kernel.is_none()
@@ -644,6 +661,11 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
             notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
         }
         notes.extend(health_notes);
+        let secure_boot_notes = secure_boot_notes(&input.secure_boot);
+        if !secure_boot_notes.is_empty() {
+            notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
+        }
+        notes.extend(secure_boot_notes);
         notes.sort_by_key(|n| match n.level {
             NoteLevel::Look => 0,
             NoteLevel::Watch => 1,
@@ -673,6 +695,7 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         hidden_graphics,
         unavailable,
         health: input.health,
+        secure_boot: input.secure_boot,
     }
 }
 
@@ -807,6 +830,32 @@ fn assess(
         });
     }
     notes
+}
+
+/// Notes from the Secure Boot state: an enforced boot
+/// chain is a good note with the fact named, an
+/// unenforced one is a look note, and a machine without
+/// UEFI firmware or an unreadable variable store stays
+/// quiet here (the JSON object and the unavailable list
+/// carry those states). The scored version of the same
+/// evidence lives in `clinic check`.
+fn secure_boot_notes(secure_boot: &crate::secure_boot::SecureBootSummary) -> Vec<Note> {
+    use crate::secure_boot::SecureBootState;
+    match secure_boot.state {
+        SecureBootState::Enforcing => vec![Note {
+            level: NoteLevel::Good,
+            text: "Secure Boot is on: the firmware verifies the boot chain (boot loader and kernel signatures) before it runs.".to_string(),
+        }],
+        SecureBootState::Off => vec![Note {
+            level: NoteLevel::Look,
+            text: "Secure Boot is switched off, so the firmware runs boot code without checking its signature. `clinic check` scores the same evidence and names the route to turn it on.".to_string(),
+        }],
+        SecureBootState::SetupMode => vec![Note {
+            level: NoteLevel::Look,
+            text: "Secure Boot is in setup mode with no keys enrolled, so boot signatures are not enforced. `clinic check` scores the same evidence and names the route to enroll keys.".to_string(),
+        }],
+        SecureBootState::NotUefi | SecureBootState::Unknown => Vec::new(),
+    }
 }
 
 /// Notes from the health readings: a part the health module
@@ -1681,6 +1730,57 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.level == NoteLevel::Watch && n.text.contains("2019")));
+    }
+
+    #[test]
+    fn report_secure_boot_states_become_notes() {
+        use crate::secure_boot::{SecureBootState, SecureBootSummary};
+        let summary = |state: SecureBootState, detail: &str| SecureBootSummary {
+            state,
+            secure_boot_enabled: None,
+            setup_mode: None,
+            container: false,
+            detail: detail.to_string(),
+        };
+
+        // Off: a look note, and the verdict follows it.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.secure_boot = summary(SecureBootState::Off, "off");
+        let report = collect_from(input);
+        assert_eq!(report.verdict, "Worth a look");
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Look && n.text.contains("Secure Boot is switched off")));
+
+        // Enforcing: a good note naming the fact.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.secure_boot = summary(SecureBootState::Enforcing, "on");
+        let report = collect_from(input);
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Good && n.text.contains("Secure Boot is on")));
+
+        // Unknown with a real reason rides the unavailable
+        // list; the not-collected default stays silent.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.secure_boot = summary(SecureBootState::Unknown, "the store is not mounted");
+        let report = collect_from(input);
+        assert!(report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Secure Boot state:")));
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        let report = collect_from(input);
+        assert!(!report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Secure Boot state:")));
     }
 
     #[test]

@@ -1096,7 +1096,10 @@ pub fn render_hardware(report: &HardwareReport) -> String {
     }
     out.push('\n');
 
-    if report.system.is_some() || report.kernel.is_some() {
+    if report.system.is_some()
+        || report.kernel.is_some()
+        || report.secure_boot.state != clinic_core::secure_boot::SecureBootState::Unknown
+    {
         out.push_str("Machine:\n");
         if let Some(system) = &report.system {
             let name = match (&system.vendor, &system.product) {
@@ -1145,6 +1148,20 @@ pub fn render_hardware(report: &HardwareReport) -> String {
                 None => String::new(),
             };
             out.push_str(&format!("  Kernel: {}{}\n", kernel.version, arch));
+        }
+        use clinic_core::secure_boot::SecureBootState;
+        match report.secure_boot.state {
+            SecureBootState::Enforcing => {
+                out.push_str("  Secure Boot: on (the firmware verifies the boot chain)\n")
+            }
+            SecureBootState::Off => out.push_str("  Secure Boot: off\n"),
+            SecureBootState::SetupMode => {
+                out.push_str("  Secure Boot: setup mode (not enforcing)\n")
+            }
+            SecureBootState::NotUefi => {
+                out.push_str("  Secure Boot: does not apply (no UEFI firmware)\n")
+            }
+            SecureBootState::Unknown => {}
         }
         out.push('\n');
     }
@@ -2525,7 +2542,8 @@ pub fn render_bundle(report: &BundleReport) -> String {
         && m.cpu_model.is_none()
         && m.kernel_version.is_none()
         && m.disks.is_empty()
-        && m.graphics.is_empty();
+        && m.graphics.is_empty()
+        && m.secure_boot.is_none();
     if machine_empty {
         out.push_str("- No hardware data could be read on this system.\n");
     }
@@ -2599,6 +2617,9 @@ pub fn render_bundle(report: &BundleReport) -> String {
             None => String::new(),
         };
         out.push_str(&format!("- Kernel: {}{}\n", md_text(kernel), arch));
+    }
+    if let Some(secure_boot) = &m.secure_boot {
+        out.push_str(&format!("- Secure Boot: {}\n", md_text(secure_boot)));
     }
     for disk in &m.disks {
         let model = match &disk.model {
@@ -3795,10 +3816,22 @@ mod tests {
                 "01:00.0 \"VGA compatible controller\" \"NVIDIA Corporation\" \"GA104 [GeForce RTX 3070]\"\n".to_string(),
             ),
             now_unix: 1_796_601_600,
+            secure_boot: clinic_core::secure_boot::SecureBootSummary {
+                state: clinic_core::secure_boot::SecureBootState::Enforcing,
+                secure_boot_enabled: Some(true),
+                setup_mode: Some(false),
+                container: false,
+                detail: "Secure Boot is on".to_string(),
+            },
             ..Default::default()
         });
         let text = render_hardware(&report);
         assert!(text.contains("what this machine is made of"), "{}", text);
+        assert!(
+            text.contains("Secure Boot: on (the firmware verifies the boot chain)"),
+            "{}",
+            text
+        );
         assert!(text.contains("Overall: All quiet"), "{}", text);
         assert!(
             text.contains("LENOVO ThinkPad X1 Carbon Gen 11 (notebook)"),
@@ -4225,7 +4258,8 @@ mod tests {
                 "graphics": [
                     {"name": "Fixture GPU", "vendor": "NVIDIA", "driver": "nvidia"}
                 ],
-                "hidden_graphics": 0
+                "hidden_graphics": 0,
+                "secure_boot": "on"
             },
             "now": {
                 "verdict": "Worth a look",
@@ -4389,6 +4423,7 @@ mod tests {
         assert!(text.contains("| Disk pressure | 10 | 25 |"), "{}", text);
         assert!(text.contains("## Machine"), "{}", text);
         assert!(text.contains("NVMe drive, holds the system"), "{}", text);
+        assert!(text.contains("- Secure Boot: on"), "{}", text);
         assert!(text.contains("## Right now"), "{}", text);
         assert!(text.contains("fixture (80% of one core)"), "{}", text);
         assert!(text.contains("## Boot"), "{}", text);

@@ -393,7 +393,10 @@ field (currently 1); see docs/JSON.md for the contract.
 Explain what this machine is made of and how its parts are
 holding up. Reports the system
 model, board, form factor, and firmware version and date
-from the firmware identity files; the processor model,
+from the firmware identity files; whether Secure Boot
+verifies the boot chain (on, off, setup mode with no keys
+enrolled, or not applicable without UEFI firmware), from
+the firmware variables; the processor model,
 physical cores, threads, and highest reported clock; total
 memory and swap; every storage device with its model, size,
 and kind (NVMe, SSD, spinning hard drive, flash, or virtual

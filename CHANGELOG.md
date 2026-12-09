@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- New `secure-boot` check: the security checks guarded the files, accounts, and kernel switches of a running system, but nothing read the one guard that runs before all of them, so a machine whose firmware runs any boot code it finds scored clean. On a UEFI machine, Secure Boot makes the firmware verify a signature chain before boot code runs (firmware checks the shim, the shim checks the boot manager, the boot manager checks the kernel); a boot loader replaced by malware with disk access fails that check. The new check reads the SecureBoot and SetupMode firmware variables and scores the two unenforced states Medium in Hygiene: switched off, and setup mode, where no keys are enrolled so nothing is enforced whatever the switch says (the state a firmware reset or a key clearing leaves behind). Only provable states score: a machine without UEFI firmware skips because Secure Boot does not apply, an unmounted or unreadable variable store and values outside the 0 or 1 the specification allows skip as unprovable, setup mode is judged before the switch because it overrides it, and containers skip because the host owns the firmware. Report only: the switch lives in the firmware setup, which only the person at the machine can operate, so the finding names the route (enable Secure Boot in firmware setup, restore factory keys or enroll a signing key with `mokutil --import` for self-built kernels and out-of-tree modules, verify with `mokutil --sb-state`) and states the honest limits (Secure Boot checks boot signatures; it does not encrypt the disk or protect a running system). `clinic hardware` carries the same summary next to the firmware identity, as a `secure_boot` object in its JSON document (additive in schema version 1), and the support bundle carries the state in its machine section.
+
 ## 0.6.0 - 2026-12-09
 
 ### Added

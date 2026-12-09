@@ -36,6 +36,7 @@ pub mod packages;
 pub mod ports;
 pub mod reboot_required;
 pub mod root_jobs;
+pub mod secure_boot;
 pub mod smart;
 pub mod ssh_perms;
 pub mod ssh_server;
@@ -109,6 +110,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(system_files::SystemFilesCheck),
         Box::new(root_jobs::RootJobsCheck),
         Box::new(kernel_settings::KernelSettingsCheck),
+        Box::new(secure_boot::SecureBootCheck),
     ]
 }
 

@@ -2107,6 +2107,14 @@ mod tests {
             ),
             now_unix: 1_796_601_600,
             health: fixture_health(),
+            secure_boot: crate::secure_boot::SecureBootSummary {
+                state: crate::secure_boot::SecureBootState::Enforcing,
+                secure_boot_enabled: Some(true),
+                setup_mode: Some(false),
+                container: false,
+                detail: "Secure Boot is on: the firmware verifies the boot chain before it runs"
+                    .to_string(),
+            },
             ..Default::default()
         });
         let v = value(&report);
@@ -2128,6 +2136,7 @@ mod tests {
                 "hidden_graphics",
                 "unavailable",
                 "health",
+                "secure_boot",
             ],
         );
         assert_eq!(v["schema_version"], 1);
@@ -2318,6 +2327,24 @@ mod tests {
         assert_eq!(gpu["name"], "card0");
         assert_eq!(gpu["verdict"], "healthy");
 
+        // The Secure Boot section: state is an enum
+        // spelling, unread variables are null.
+        let secure_boot = &v["secure_boot"];
+        expect_keys(
+            secure_boot,
+            &[
+                "state",
+                "secure_boot_enabled",
+                "setup_mode",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(secure_boot["state"], "enforcing");
+        assert_eq!(secure_boot["secure_boot_enabled"], true);
+        assert_eq!(secure_boot["setup_mode"], false);
+        assert_eq!(secure_boot["container"], false);
+
         assert_round_trip::<HardwareReport>(&v);
 
         // Without records the objects are null, never
@@ -2354,6 +2381,23 @@ mod tests {
         assert_eq!(value(&crate::hwhealth::SensorKind::Drive), "drive");
         assert_eq!(value(&crate::hwhealth::SensorKind::Gpu), "gpu");
         assert_eq!(value(&crate::hwhealth::SensorKind::Other), "other");
+        assert_eq!(
+            value(&crate::secure_boot::SecureBootState::Enforcing),
+            "enforcing"
+        );
+        assert_eq!(value(&crate::secure_boot::SecureBootState::Off), "off");
+        assert_eq!(
+            value(&crate::secure_boot::SecureBootState::SetupMode),
+            "setup-mode"
+        );
+        assert_eq!(
+            value(&crate::secure_boot::SecureBootState::NotUefi),
+            "not-uefi"
+        );
+        assert_eq!(
+            value(&crate::secure_boot::SecureBootState::Unknown),
+            "unknown"
+        );
     }
 
     #[test]
@@ -2366,10 +2410,16 @@ mod tests {
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
         obj.remove("health");
+        obj.remove("secure_boot");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
         assert_eq!(back.schema_version, 1);
         assert!(back.health.is_empty());
+        assert_eq!(
+            back.secure_boot.state,
+            crate::secure_boot::SecureBootState::Unknown
+        );
+        assert_eq!(back.secure_boot.detail, crate::secure_boot::NOT_COLLECTED);
     }
 
     // ---- history ----------------------------------------------------------
@@ -3401,6 +3451,7 @@ mod tests {
                 "hottest_sensor",
                 "ecc_corrected",
                 "ecc_uncorrected",
+                "secure_boot",
             ],
         );
         expect_keys(
@@ -3427,6 +3478,7 @@ mod tests {
         assert_eq!(machine["hottest_sensor"]["celsius"], 62.0);
         assert_eq!(machine["ecc_corrected"], 3);
         assert_eq!(machine["ecc_uncorrected"], 0);
+        assert_eq!(machine["secure_boot"], "on");
         expect_keys(
             &machine["system"],
             &[
@@ -3694,8 +3746,13 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        obj["machine"]
+            .as_object_mut()
+            .unwrap()
+            .remove("secure_boot");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert!(back.machine.secure_boot.is_none());
     }
 }
