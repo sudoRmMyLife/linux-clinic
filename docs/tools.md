@@ -454,7 +454,14 @@ first on an unfamiliar machine: what is in here? It reports:
   the kernel version and architecture, and whether Secure
   Boot verifies the boot chain (on, off, setup mode with no
   keys enrolled, or not applicable on a machine without
-  UEFI firmware), read from the firmware variables.
+  UEFI firmware), read from the firmware variables, and
+  whether the disk is encrypted: the storage chain under
+  the system and home filesystems traced device by device
+  (an encryption layer anywhere in the chain reads
+  encrypted; a chain ending at a physical disk with no
+  layer reads not encrypted; a virtual disk, a virtual
+  machine host layer, or ZFS reads could not be verified),
+  with swap judged the same way.
 - **Processor**: model, physical cores, threads, and the
   highest clock the kernel reports.
 - **Memory**: total memory and swap, from the kernel's own

@@ -2115,6 +2115,16 @@ mod tests {
                 detail: "Secure Boot is on: the firmware verifies the boot chain before it runs"
                     .to_string(),
             },
+            disk_encryption: crate::disk_encryption::DiskEncryptionSummary {
+                state: crate::disk_encryption::EncryptionVerdict::Encrypted,
+                system: crate::disk_encryption::EncryptionVerdict::Encrypted,
+                home: None,
+                swap: crate::disk_encryption::SwapEncryption::Encrypted,
+                virtual_machine: false,
+                container: false,
+                detail: "the system filesystem is encrypted (storage chain: dm-0 over sda2)"
+                    .to_string(),
+            },
             ..Default::default()
         });
         let v = value(&report);
@@ -2137,6 +2147,7 @@ mod tests {
                 "unavailable",
                 "health",
                 "secure_boot",
+                "disk_encryption",
             ],
         );
         assert_eq!(v["schema_version"], 1);
@@ -2345,6 +2356,29 @@ mod tests {
         assert_eq!(secure_boot["setup_mode"], false);
         assert_eq!(secure_boot["container"], false);
 
+        // The disk encryption section: verdicts are enum
+        // spellings, home is null when it shares the
+        // system filesystem.
+        let disk_encryption = &v["disk_encryption"];
+        expect_keys(
+            disk_encryption,
+            &[
+                "state",
+                "system",
+                "home",
+                "swap",
+                "virtual_machine",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(disk_encryption["state"], "encrypted");
+        assert_eq!(disk_encryption["system"], "encrypted");
+        assert!(disk_encryption["home"].is_null());
+        assert_eq!(disk_encryption["swap"], "encrypted");
+        assert_eq!(disk_encryption["virtual_machine"], false);
+        assert_eq!(disk_encryption["container"], false);
+
         assert_round_trip::<HardwareReport>(&v);
 
         // Without records the objects are null, never
@@ -2398,6 +2432,38 @@ mod tests {
             value(&crate::secure_boot::SecureBootState::Unknown),
             "unknown"
         );
+        assert_eq!(
+            value(&crate::disk_encryption::EncryptionVerdict::Encrypted),
+            "encrypted"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::EncryptionVerdict::NotEncrypted),
+            "not-encrypted"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::EncryptionVerdict::PartiallyEncrypted),
+            "partially-encrypted"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::EncryptionVerdict::Unknown),
+            "unknown"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::SwapEncryption::Encrypted),
+            "encrypted"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::SwapEncryption::NotEncrypted),
+            "not-encrypted"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::SwapEncryption::NoSwap),
+            "no-swap"
+        );
+        assert_eq!(
+            value(&crate::disk_encryption::SwapEncryption::Unknown),
+            "unknown"
+        );
     }
 
     #[test]
@@ -2411,6 +2477,7 @@ mod tests {
         obj.remove("schema_version");
         obj.remove("health");
         obj.remove("secure_boot");
+        obj.remove("disk_encryption");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -2420,6 +2487,14 @@ mod tests {
             crate::secure_boot::SecureBootState::Unknown
         );
         assert_eq!(back.secure_boot.detail, crate::secure_boot::NOT_COLLECTED);
+        assert_eq!(
+            back.disk_encryption.state,
+            crate::disk_encryption::EncryptionVerdict::Unknown
+        );
+        assert_eq!(
+            back.disk_encryption.detail,
+            crate::disk_encryption::NOT_COLLECTED
+        );
     }
 
     // ---- history ----------------------------------------------------------
@@ -3452,6 +3527,7 @@ mod tests {
                 "ecc_corrected",
                 "ecc_uncorrected",
                 "secure_boot",
+                "disk_encryption",
             ],
         );
         expect_keys(
@@ -3479,6 +3555,7 @@ mod tests {
         assert_eq!(machine["ecc_corrected"], 3);
         assert_eq!(machine["ecc_uncorrected"], 0);
         assert_eq!(machine["secure_boot"], "on");
+        assert_eq!(machine["disk_encryption"], "encrypted");
         expect_keys(
             &machine["system"],
             &[
@@ -3750,9 +3827,14 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("secure_boot");
+        obj["machine"]
+            .as_object_mut()
+            .unwrap()
+            .remove("disk_encryption");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
         assert!(back.machine.secure_boot.is_none());
+        assert!(back.machine.disk_encryption.is_none());
     }
 }

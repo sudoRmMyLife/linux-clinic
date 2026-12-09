@@ -15,6 +15,7 @@ pub mod boot_blame;
 pub mod cache_hogs;
 pub mod coredumps;
 pub mod deleted_open;
+pub mod disk_encryption;
 pub mod disk_pressure;
 pub mod distro_eol;
 pub mod docker;
@@ -111,6 +112,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(root_jobs::RootJobsCheck),
         Box::new(kernel_settings::KernelSettingsCheck),
         Box::new(secure_boot::SecureBootCheck),
+        Box::new(disk_encryption::DiskEncryptionCheck),
     ]
 }
 

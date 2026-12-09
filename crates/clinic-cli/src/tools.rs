@@ -1099,6 +1099,7 @@ pub fn render_hardware(report: &HardwareReport) -> String {
     if report.system.is_some()
         || report.kernel.is_some()
         || report.secure_boot.state != clinic_core::secure_boot::SecureBootState::Unknown
+        || report.disk_encryption.state != clinic_core::disk_encryption::EncryptionVerdict::Unknown
     {
         out.push_str("Machine:\n");
         if let Some(system) = &report.system {
@@ -1162,6 +1163,22 @@ pub fn render_hardware(report: &HardwareReport) -> String {
                 out.push_str("  Secure Boot: does not apply (no UEFI firmware)\n")
             }
             SecureBootState::Unknown => {}
+        }
+        use clinic_core::disk_encryption::{EncryptionVerdict, SwapEncryption};
+        match report.disk_encryption.state {
+            EncryptionVerdict::Encrypted => out.push_str(
+                "  Disk encryption: on (a removed drive holds noise without the passphrase)\n",
+            ),
+            EncryptionVerdict::NotEncrypted => {
+                out.push_str("  Disk encryption: off (the system disk can be read off the drive)\n")
+            }
+            EncryptionVerdict::PartiallyEncrypted => {
+                out.push_str("  Disk encryption: partial (part of the storage is unencrypted)\n")
+            }
+            EncryptionVerdict::Unknown => {}
+        }
+        if report.disk_encryption.swap == SwapEncryption::NotEncrypted {
+            out.push_str("  Swap encryption: off (copies of memory can be read off the disk)\n");
         }
         out.push('\n');
     }
@@ -2543,7 +2560,8 @@ pub fn render_bundle(report: &BundleReport) -> String {
         && m.kernel_version.is_none()
         && m.disks.is_empty()
         && m.graphics.is_empty()
-        && m.secure_boot.is_none();
+        && m.secure_boot.is_none()
+        && m.disk_encryption.is_none();
     if machine_empty {
         out.push_str("- No hardware data could be read on this system.\n");
     }
@@ -2620,6 +2638,12 @@ pub fn render_bundle(report: &BundleReport) -> String {
     }
     if let Some(secure_boot) = &m.secure_boot {
         out.push_str(&format!("- Secure Boot: {}\n", md_text(secure_boot)));
+    }
+    if let Some(disk_encryption) = &m.disk_encryption {
+        out.push_str(&format!(
+            "- Disk encryption: {}\n",
+            md_text(disk_encryption)
+        ));
     }
     for disk in &m.disks {
         let model = match &disk.model {
@@ -3823,12 +3847,26 @@ mod tests {
                 container: false,
                 detail: "Secure Boot is on".to_string(),
             },
+            disk_encryption: clinic_core::disk_encryption::DiskEncryptionSummary {
+                state: clinic_core::disk_encryption::EncryptionVerdict::Encrypted,
+                system: clinic_core::disk_encryption::EncryptionVerdict::Encrypted,
+                home: None,
+                swap: clinic_core::disk_encryption::SwapEncryption::Encrypted,
+                virtual_machine: false,
+                container: false,
+                detail: "the system filesystem is encrypted".to_string(),
+            },
             ..Default::default()
         });
         let text = render_hardware(&report);
         assert!(text.contains("what this machine is made of"), "{}", text);
         assert!(
             text.contains("Secure Boot: on (the firmware verifies the boot chain)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Disk encryption: on (a removed drive holds noise"),
             "{}",
             text
         );
@@ -4259,7 +4297,8 @@ mod tests {
                     {"name": "Fixture GPU", "vendor": "NVIDIA", "driver": "nvidia"}
                 ],
                 "hidden_graphics": 0,
-                "secure_boot": "on"
+                "secure_boot": "on",
+                "disk_encryption": "encrypted"
             },
             "now": {
                 "verdict": "Worth a look",
@@ -4424,6 +4463,7 @@ mod tests {
         assert!(text.contains("## Machine"), "{}", text);
         assert!(text.contains("NVMe drive, holds the system"), "{}", text);
         assert!(text.contains("- Secure Boot: on"), "{}", text);
+        assert!(text.contains("- Disk encryption: encrypted"), "{}", text);
         assert!(text.contains("## Right now"), "{}", text);
         assert!(text.contains("fixture (80% of one core)"), "{}", text);
         assert!(text.contains("## Boot"), "{}", text);

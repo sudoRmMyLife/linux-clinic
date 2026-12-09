@@ -214,6 +214,14 @@ pub struct HardwareReport {
     /// not-collected summary.
     #[serde(default)]
     pub secure_boot: crate::secure_boot::SecureBootSummary,
+    /// Whether the storage chains under the system and
+    /// home filesystems pass through an encryption
+    /// layer, and whether swap is encrypted. Additive
+    /// in schema version 1: reports written before this
+    /// section existed load with the not-collected
+    /// summary.
+    #[serde(default)]
+    pub disk_encryption: crate::disk_encryption::DiskEncryptionSummary,
 }
 
 fn default_schema_version() -> u32 {
@@ -283,6 +291,9 @@ pub struct HardwareInput {
     /// Secure Boot state, collected beside the firmware
     /// identity records. Tests pass a fixture summary.
     pub secure_boot: crate::secure_boot::SecureBootSummary,
+    /// Disk encryption state, collected beside the
+    /// storage records. Tests pass a fixture summary.
+    pub disk_encryption: crate::disk_encryption::DiskEncryptionSummary,
 }
 
 pub fn collect_hardware() -> HardwareReport {
@@ -435,6 +446,7 @@ pub fn collect_hardware() -> HardwareReport {
     collect_from(HardwareInput {
         health: crate::hwhealth::collect_health(),
         secure_boot: crate::secure_boot::collect_secure_boot(),
+        disk_encryption: crate::disk_encryption::collect_disk_encryption(),
         cpuinfo,
         meminfo,
         mounts,
@@ -630,6 +642,15 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         unavailable.push(format!("Secure Boot state: {}", input.secure_boot.detail));
     }
 
+    if input.disk_encryption.state == crate::disk_encryption::EncryptionVerdict::Unknown
+        && input.disk_encryption.detail != crate::disk_encryption::NOT_COLLECTED
+    {
+        unavailable.push(format!(
+            "Disk encryption state: {}",
+            input.disk_encryption.detail
+        ));
+    }
+
     let no_data = cpu.is_none()
         && memory.is_none()
         && kernel.is_none()
@@ -666,6 +687,11 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
             notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
         }
         notes.extend(secure_boot_notes);
+        let disk_encryption_notes = disk_encryption_notes(&input.disk_encryption);
+        if !disk_encryption_notes.is_empty() {
+            notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
+        }
+        notes.extend(disk_encryption_notes);
         notes.sort_by_key(|n| match n.level {
             NoteLevel::Look => 0,
             NoteLevel::Watch => 1,
@@ -696,6 +722,7 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         unavailable,
         health: input.health,
         secure_boot: input.secure_boot,
+        disk_encryption: input.disk_encryption,
     }
 }
 
@@ -856,6 +883,44 @@ fn secure_boot_notes(secure_boot: &crate::secure_boot::SecureBootSummary) -> Vec
         }],
         SecureBootState::NotUefi | SecureBootState::Unknown => Vec::new(),
     }
+}
+
+/// Notes from the disk encryption state: an encrypted
+/// storage chain is a good note with the fact named, a
+/// provably readable disk is a look note, and an
+/// untraceable chain stays quiet here (the JSON object
+/// and the unavailable list carry it). Plain swap is
+/// a look note of its own, because it leaks memory
+/// copies even on an encrypted system. The scored
+/// version of the same evidence lives in
+/// `clinic check`.
+fn disk_encryption_notes(
+    disk_encryption: &crate::disk_encryption::DiskEncryptionSummary,
+) -> Vec<Note> {
+    use crate::disk_encryption::{EncryptionVerdict, SwapEncryption};
+    let mut notes = Vec::new();
+    match disk_encryption.state {
+        EncryptionVerdict::Encrypted => notes.push(Note {
+            level: NoteLevel::Good,
+            text: "Disk encryption is on: the storage chain under the system filesystem passes through an encryption layer, so a removed drive holds noise without the passphrase.".to_string(),
+        }),
+        EncryptionVerdict::NotEncrypted => notes.push(Note {
+            level: NoteLevel::Look,
+            text: "The disk holding the system is not encrypted, so anyone who takes the drive can read its files without signing in. `clinic check` scores the same evidence and names the routes to encrypt it.".to_string(),
+        }),
+        EncryptionVerdict::PartiallyEncrypted => notes.push(Note {
+            level: NoteLevel::Look,
+            text: "Part of the storage under the system or home filesystem is not encrypted, so part of the data can be read off the drive. `clinic check` scores the same evidence and names the routes to encrypt it.".to_string(),
+        }),
+        EncryptionVerdict::Unknown => {}
+    }
+    if disk_encryption.swap == SwapEncryption::NotEncrypted {
+        notes.push(Note {
+            level: NoteLevel::Look,
+            text: "Swap sits on an unencrypted disk, so copies of memory can be read off it. `clinic check` scores the same evidence and names the fixes.".to_string(),
+        });
+    }
+    notes
 }
 
 /// Notes from the health readings: a part the health module
@@ -1781,6 +1846,78 @@ mod tests {
             .unavailable
             .iter()
             .any(|u| u.starts_with("Secure Boot state:")));
+    }
+
+    #[test]
+    fn report_disk_encryption_states_become_notes() {
+        use crate::disk_encryption::{DiskEncryptionSummary, EncryptionVerdict, SwapEncryption};
+        let summary =
+            |state: EncryptionVerdict, swap: SwapEncryption, detail: &str| DiskEncryptionSummary {
+                state,
+                system: state,
+                home: None,
+                swap,
+                virtual_machine: false,
+                container: false,
+                detail: detail.to_string(),
+            };
+
+        // Not encrypted: a look note, and the verdict
+        // follows it.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.disk_encryption = summary(
+            EncryptionVerdict::NotEncrypted,
+            SwapEncryption::NoSwap,
+            "plain",
+        );
+        let report = collect_from(input);
+        assert_eq!(report.verdict, "Worth a look");
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| { n.level == NoteLevel::Look && n.text.contains("not encrypted") }));
+
+        // Encrypted: a good note naming the fact. Plain
+        // swap beside it is its own look note.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.disk_encryption = summary(
+            EncryptionVerdict::Encrypted,
+            SwapEncryption::NotEncrypted,
+            "encrypted",
+        );
+        let report = collect_from(input);
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| { n.level == NoteLevel::Good && n.text.contains("Disk encryption is on") }));
+        assert!(report.notes.iter().any(|n| {
+            n.level == NoteLevel::Look && n.text.contains("Swap sits on an unencrypted disk")
+        }));
+
+        // Unknown with a real reason rides the
+        // unavailable list; the not-collected default
+        // stays silent.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.disk_encryption = summary(
+            EncryptionVerdict::Unknown,
+            SwapEncryption::Unknown,
+            "virtual disk",
+        );
+        let report = collect_from(input);
+        assert!(report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Disk encryption state:")));
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        let report = collect_from(input);
+        assert!(!report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Disk encryption state:")));
     }
 
     #[test]

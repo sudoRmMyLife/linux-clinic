@@ -435,6 +435,13 @@ pub struct BundleMachine {
     /// version 1.
     #[serde(default)]
     pub secure_boot: Option<String>,
+    /// Disk encryption state in plain words
+    /// ("encrypted", "not encrypted", "partially
+    /// encrypted", "could not be verified"). Null when
+    /// the state was not collected. Additive in schema
+    /// version 1.
+    #[serde(default)]
+    pub disk_encryption: Option<String>,
 }
 
 /// One drive's health verdict for the bundle: the verdict
@@ -983,6 +990,11 @@ pub fn build_bundle(
             None
         } else {
             Some(hw.secure_boot.state.label().to_string())
+        },
+        disk_encryption: if hw.disk_encryption.detail == crate::disk_encryption::NOT_COLLECTED {
+            None
+        } else {
+            Some(hw.disk_encryption.state.label().to_string())
         },
     };
 
@@ -1697,6 +1709,15 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             container: false,
             detail: "Secure Boot is on".to_string(),
         },
+        disk_encryption: crate::disk_encryption::DiskEncryptionSummary {
+            state: crate::disk_encryption::EncryptionVerdict::Encrypted,
+            system: crate::disk_encryption::EncryptionVerdict::Encrypted,
+            home: None,
+            swap: crate::disk_encryption::SwapEncryption::Encrypted,
+            virtual_machine: false,
+            container: false,
+            detail: "the system filesystem is encrypted".to_string(),
+        },
     };
 
     let boot = BootReport {
@@ -2342,6 +2363,7 @@ mod tests {
         assert_eq!(b.machine.hidden_disks, 4);
         assert!(b.machine.disks[0].holds_system);
         assert_eq!(b.machine.secure_boot.as_deref(), Some("on"));
+        assert_eq!(b.machine.disk_encryption.as_deref(), Some("encrypted"));
         assert_eq!(b.machine.graphics.len(), 4);
         assert_eq!(b.machine.hidden_graphics, 2);
         assert_eq!(b.machine.threads, Some(8));

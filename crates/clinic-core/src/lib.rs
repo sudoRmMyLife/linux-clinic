@@ -46,6 +46,7 @@ pub mod boot;
 pub mod bundle;
 pub mod check;
 pub mod config;
+pub mod disk_encryption;
 pub mod distro;
 pub mod env;
 pub mod executor;

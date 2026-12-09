@@ -396,7 +396,10 @@ model, board, form factor, and firmware version and date
 from the firmware identity files; whether Secure Boot
 verifies the boot chain (on, off, setup mode with no keys
 enrolled, or not applicable without UEFI firmware), from
-the firmware variables; the processor model,
+the firmware variables; whether the storage chain under
+the system and home filesystems passes through an
+encryption layer, and whether swap is encrypted, traced
+device by device through sysfs; the processor model,
 physical cores, threads, and highest reported clock; total
 memory and swap; every storage device with its model, size,
 and kind (NVMe, SSD, spinning hard drive, flash, or virtual

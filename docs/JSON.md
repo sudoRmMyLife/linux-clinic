@@ -811,13 +811,32 @@ Nested objects:
   are not enforced whatever `secure_boot_enabled` says.
   `not-uefi` means the machine does not boot with UEFI
   firmware. Key on `state`, never on the prose.
+- `disk_encryption`: `state`, `system`, and `home` (each
+  `encrypted`, `not-encrypted`, `partially-encrypted`, or
+  `unknown`; `home` is null when home shares the system
+  filesystem, so the system verdict already covers it),
+  `swap` (`encrypted`, `not-encrypted`, `no-swap`, or
+  `unknown`), `virtual_machine` and `container` (booleans;
+  a container forces `unknown`, and a virtual machine
+  downgrades a plain chain to `unknown` because the host
+  may encrypt below the guest), `detail` (prose naming the
+  traced chain or the reason it cannot be proven). The
+  verdicts come from tracing the storage chain under each
+  filesystem: `encrypted` means every branch passes
+  through an encryption target, `not-encrypted` means a
+  branch provably ends at a physical disk with no
+  encryption layer, and `partially-encrypted` means the
+  proof splits across branches or filesystems. Key on the
+  verdict fields, never on the prose.
 
 The verdict is `Worth a look` when any note has level
 `look`: a spinning system disk, memory at or below 4 GiB,
 a graphics device on the basic framebuffer driver
 (`simpledrm`), a drive, battery, or memory verdict of
 `replace-soon`, a sensor running `hot`, or a Secure Boot
-state of `off` or `setup-mode`. Watch notes
+state of `off` or `setup-mode`, a disk encryption state
+of `not-encrypted` or `partially-encrypted`, or swap
+judged `not-encrypted`. Watch notes
 (memory at or below 8 GiB, firmware older than five
 years, two or fewer processor threads, a virtual machine,
 a graphics device with no driver, a `watch` health
@@ -1237,7 +1256,11 @@ Nested objects:
   `secure_boot` (the Secure Boot state in plain words:
   `on`, `off`, `setup mode (not enforcing)`,
   `not a UEFI machine`, or `could not be verified`; null
-  when the state was not collected).
+  when the state was not collected), and
+  `disk_encryption` (the disk encryption state in plain
+  words: `encrypted`, `not encrypted`,
+  `partially encrypted`, or `could not be verified`;
+  null when the state was not collected).
 - `now`: `verdict` (the vitals verdict, prose),
   `cpu_busy_percent`, `cpu_cores` (null when the
   processor figures could not be read), `load` (`one`,
