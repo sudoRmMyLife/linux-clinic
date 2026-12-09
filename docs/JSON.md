@@ -194,7 +194,6 @@ never deducts points; it means "not examined", not "healthy".
 | `top_cpu` | array | Processes by processor use, descending |
 | `top_memory` | array | Processes by memory use, descending |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
-| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -351,7 +350,6 @@ boot, which reset when an interface restarts.
 | `largest_files` | array | Largest single files under `root`, largest first (ties by path), at most the `--top` count |
 | `categories` | array | Category sizes, largest first. Only categories holding bytes appear, and they add up to `scanned_bytes` |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
-| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -409,8 +407,8 @@ the checkup report's deleted-open finding.
 | `units_measured` | integer | Units with timing data in total |
 | `critical_chain` | array | The chain of units the boot waited on, target first, at most 15 steps |
 | `failed_units` | array of strings | Units in a failed state right now, at most 20 |
+| `mount_table` | object | The startup mount list (/etc/fstab) judged against the devices and folders that exist. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
-| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -429,6 +427,22 @@ Nested objects:
   the unit became active, seconds after userspace start),
   `start_seconds` (number, or null when systemd did not report
   how long the unit took to start).
+- `mount_table`: `state` (`sound`, `degraded`, `broken`, or
+  `unknown`; broken means a drive the boot mounts is missing
+  without a `nofail`, so the next boot can stall or drop to
+  emergency mode), `entries_total` (integer; list entries,
+  comments and blanks aside), `entries_checked` (integer;
+  entries whose device and folder could be judged),
+  `entries_may_be_absent` (integer; entries with `nofail` or
+  `noauto`, allowed to name an absent drive), `problems`
+  (array, at most 10, in line order), `problems_hidden`
+  (integer), `container` (boolean), `detail` (prose).
+- `mount_table.problems[]`: `kind` (`missing-device`,
+  `missing-swap`, `missing-mount-point`, `missing-bind-source`,
+  `duplicate-mount-point`, or `unreadable-line`), `line`
+  (integer; 1-based line in /etc/fstab), `device` (string, as
+  written; empty for an unreadable line), `mount_point`
+  (string), `fs_type` (string), `detail` (prose).
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -572,7 +586,6 @@ counts, with null size and version.
 | `shadow_readable` | boolean | Whether /etc/shadow could be read |
 | `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
-| `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 
 Nested objects:
 
@@ -1185,7 +1198,10 @@ Nested objects:
   `phase`, `seconds`, `percent_of_total` as in the boot
   report), `slowest` (at most 3; each `unit`,
   `seconds`), `failed_units` (at most 10),
-  `failed_total`, `system_state` (null when unreadable).
+  `failed_total`, `system_state` (null when unreadable),
+  `mount_problems` (integer; startup mount list problems,
+  counted only, device identifiers stay out), `mount_broken`
+  (boolean; a drive the boot mounts is missing).
 - `services`: `verdict` (prose), `installed`,
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,

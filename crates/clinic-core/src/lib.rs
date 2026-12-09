@@ -32,6 +32,9 @@
 //!   support report with private details left out.
 //!   `boot` also carries the unit knowledge base the boot-blame
 //!   check judges with and the services tool explains with.
+//!   `mount_table` reads the startup mount list (/etc/fstab)
+//!   the fstab check scores and the boot tool carries, judging
+//!   every line against the devices and folders that exist.
 //!   `packages` carries the orphan and update parsers the
 //!   packages check counts with. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
@@ -56,6 +59,7 @@ pub mod jobs;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
+pub mod mount_table;
 pub mod name_lookups;
 pub mod net;
 pub mod packages;

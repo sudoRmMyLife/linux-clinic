@@ -1175,6 +1175,18 @@ mod tests {
             Some("graphical.target @14.213s\n\u{2514}\u{2500}NetworkManager-wait-online.service @12.000s +11.900s\n"),
             Some("running"),
             Some(""),
+            crate::mount_table::classify(&crate::mount_table::MountTableEvidence {
+                container: false,
+                fstab: crate::mount_table::FstabEvidence::Present(
+                    "UUID=2222-bbbb /mnt/data ext4 defaults 0 2\n".to_string(),
+                ),
+                by_uuid: Default::default(),
+                by_partuuid: Default::default(),
+                by_label: Default::default(),
+                by_partlabel: Default::default(),
+                existing_paths: ["/mnt/data".to_string()].into_iter().collect(),
+                mounted_points: Default::default(),
+            }),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1196,9 +1208,32 @@ mod tests {
                 "units_measured",
                 "critical_chain",
                 "failed_units",
+                "mount_table",
                 "unavailable",
             ],
         );
+        expect_keys(
+            &v["mount_table"],
+            &[
+                "state",
+                "entries_total",
+                "entries_checked",
+                "entries_may_be_absent",
+                "problems",
+                "problems_hidden",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(v["mount_table"]["state"], "broken");
+        let problems = v["mount_table"]["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1);
+        expect_keys(
+            &problems[0],
+            &["kind", "line", "device", "mount_point", "fs_type", "detail"],
+        );
+        assert_eq!(problems[0]["kind"], "missing-device");
+        assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
         assert_timestamp(&v);
         assert!((v["total_seconds"].as_f64().unwrap() - 24.513).abs() < 0.001);
@@ -1246,7 +1281,15 @@ mod tests {
 
         // Without timing data the optional fields are null, never
         // absent (the tools rule for optional fields).
-        let bare = boot::collect_from(None, None, None, None, None, &BootOptions::default());
+        let bare = boot::collect_from(
+            None,
+            None,
+            None,
+            None,
+            None,
+            crate::mount_table::MountTableSummary::default(),
+            &BootOptions::default(),
+        );
         let v = value(&bare);
         assert!(v["total_seconds"].is_null());
         assert!(v["target"].is_null());
@@ -1257,17 +1300,35 @@ mod tests {
         // Enum spellings.
         assert_eq!(value(&boot::BootPhaseKind::Initrd), "initrd");
         assert_eq!(value(&boot::BootPhaseKind::Userspace), "userspace");
+        assert_eq!(value(&crate::mount_table::MountTableState::Sound), "sound");
+        assert_eq!(
+            value(&crate::mount_table::MountProblemKind::MissingMountPoint),
+            "missing-mount-point"
+        );
     }
 
     #[test]
     fn boot_old_json_still_loads() {
-        let report = boot::collect_from(None, None, None, None, None, &BootOptions::default());
+        let report = boot::collect_from(
+            None,
+            None,
+            None,
+            None,
+            None,
+            crate::mount_table::MountTableSummary::default(),
+            &BootOptions::default(),
+        );
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        obj.remove("mount_table");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert_eq!(
+            back.mount_table.state,
+            crate::mount_table::MountTableState::Unknown
+        );
     }
     // ---- services ---------------------------------------------------------
 
@@ -3299,8 +3360,12 @@ mod tests {
                 "failed_units",
                 "failed_total",
                 "system_state",
+                "mount_problems",
+                "mount_broken",
             ],
         );
+        assert_eq!(boot["mount_problems"], 0);
+        assert_eq!(boot["mount_broken"], false);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(

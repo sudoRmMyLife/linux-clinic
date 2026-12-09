@@ -647,6 +647,34 @@ pub fn render_boot(report: &BootReport) -> String {
         ));
     }
 
+    let mounts = &report.mount_table;
+    if mounts.detail != clinic_core::mount_table::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Startup mounts (/etc/fstab): {} ({} entries, {} judged{}).\n",
+            mounts.state.label(),
+            mounts.entries_total,
+            mounts.entries_checked,
+            if mounts.entries_may_be_absent > 0 {
+                format!(
+                    ", {} allowed to be absent at boot",
+                    mounts.entries_may_be_absent
+                )
+            } else {
+                String::new()
+            }
+        ));
+        for p in &mounts.problems {
+            out.push_str(&format!("  - {}\n", p.detail));
+        }
+        if mounts.problems_hidden > 0 {
+            out.push_str(&format!(
+                "  ... and {} more problem(s). Run `clinic check` for the full findings.\n",
+                mounts.problems_hidden
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -2706,6 +2734,19 @@ pub fn render_bundle(report: &BundleReport) -> String {
             .collect();
         out.push_str(&format!("- Slowest units: {}\n", parts.join(", ")));
     }
+    if boot.mount_problems == 0 {
+        out.push_str("- Startup mount list: no problems found\n");
+    } else if boot.mount_broken {
+        out.push_str(&format!(
+            "- Startup mount list: {} problem(s), including a missing drive the boot mounts; the next boot can stall or drop to emergency mode\n",
+            boot.mount_problems
+        ));
+    } else {
+        out.push_str(&format!(
+            "- Startup mount list: {} problem(s); a mount or swap the list promises will not happen\n",
+            boot.mount_problems
+        ));
+    }
     if boot.failed_total == 0 {
         out.push_str("- Failed units: none\n");
     } else {
@@ -3353,9 +3394,27 @@ mod tests {
             Some("graphical.target @14.213s\n\u{2514}\u{2500}NetworkManager-wait-online.service @12.000s +11.900s\n"),
             Some("running"),
             Some(""),
+            clinic_core::mount_table::classify(&clinic_core::mount_table::MountTableEvidence {
+                container: false,
+                fstab: clinic_core::mount_table::FstabEvidence::Present(
+                    "UUID=2222-bbbb /mnt/data ext4 defaults 0 2\n".to_string(),
+                ),
+                by_uuid: Default::default(),
+                by_partuuid: Default::default(),
+                by_label: Default::default(),
+                by_partlabel: Default::default(),
+                existing_paths: ["/mnt/data".to_string()].into_iter().collect(),
+                mounted_points: Default::default(),
+            }),
             &BootOptions::default(),
         );
         let text = render_boot(&report);
+        assert!(
+            text.contains("Startup mounts (/etc/fstab): broken"),
+            "{}",
+            text
+        );
+        assert!(text.contains("not present"), "{}", text);
         assert!(text.contains("how this boot went"));
         assert!(text.contains("Boot phases (total 24.5s)"));
         assert!(text.contains("Firmware"));

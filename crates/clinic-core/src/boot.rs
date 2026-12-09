@@ -16,6 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
 
@@ -164,6 +165,12 @@ pub struct BootReport {
     pub critical_chain: Vec<ChainStep>,
     /// Units in a failed state right now.
     pub failed_units: Vec<String>,
+    /// The startup mount list (/etc/fstab) judged against the
+    /// devices and folders that exist: the next boot is where
+    /// a stale line lands. Additive in schema version 1;
+    /// older boot JSON loads with the not-collected summary.
+    #[serde(default)]
+    pub mount_table: MountTableSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -641,6 +648,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         chain_out.as_deref(),
         state_out.as_deref(),
         failed_out.as_deref(),
+        crate::mount_table::collect_mount_table(),
         options,
     )
 }
@@ -660,6 +668,7 @@ pub fn collect_from(
     chain_out: Option<&str>,
     system_state: Option<&str>,
     failed_out: Option<&str>,
+    mount_table: MountTableSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -729,7 +738,7 @@ pub fn collect_from(
     let failed_units = failed_out.map(parse_failed_units).unwrap_or_default();
     let system_state = system_state.map(|s| sys::sanitize_display(s.trim()));
 
-    let (verdict, notes) = assess(
+    let (verdict, mut notes) = assess(
         total_seconds,
         userspace_seconds,
         &phases,
@@ -737,6 +746,32 @@ pub fn collect_from(
         &failed_units,
         system_state.as_deref(),
     );
+
+    match mount_table.state {
+        MountTableState::Broken => notes.push(Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "The startup mount list (/etc/fstab) names a drive that is not on this machine, so the next boot can stall waiting for it or drop to emergency mode. {}",
+                mount_table.detail
+            ),
+        }),
+        MountTableState::Degraded => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "The startup mount list (/etc/fstab) has {} problem(s) worth fixing before they surprise a boot: a mount or swap the list promises will not happen.",
+                mount_table.problems.len() + mount_table.problems_hidden
+            ),
+        }),
+        MountTableState::Sound => notes.push(Note {
+            level: NoteLevel::Good,
+            text: "Every judged line in the startup mount list (/etc/fstab) names a device and a folder that exist, so the mounts the next boot promises are mounts it can keep.".to_string(),
+        }),
+        MountTableState::Unknown => {
+            if mount_table.detail != crate::mount_table::NOT_COLLECTED {
+                unavailable.push(format!("Startup mount list: {}", mount_table.detail));
+            }
+        }
+    }
 
     let now = sys::now_unix();
     BootReport {
@@ -755,6 +790,7 @@ pub fn collect_from(
         units_measured,
         critical_chain,
         failed_units,
+        mount_table,
         unavailable,
     }
 }
@@ -1049,6 +1085,7 @@ mod tests {
             Some(CHAIN),
             Some("running"),
             Some(""),
+            MountTableSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1091,6 +1128,7 @@ mod tests {
             Some(CHAIN),
             Some("degraded"),
             Some("sshd.service loaded failed failed OpenSSH server\n"),
+            MountTableSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1110,6 +1148,7 @@ mod tests {
             Some("multi-user.target @9.5s\n"),
             Some("running"),
             Some(""),
+            MountTableSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1121,7 +1160,15 @@ mod tests {
 
     #[test]
     fn no_data_anywhere() {
-        let report = collect_from(None, None, None, None, None, &BootOptions::default());
+        let report = collect_from(
+            None,
+            None,
+            None,
+            None,
+            None,
+            MountTableSummary::default(),
+            &BootOptions::default(),
+        );
         assert_eq!(report.verdict, "No boot timing data");
         assert!(report.total_seconds.is_none());
         assert!(report.phases.is_empty());
@@ -1137,6 +1184,7 @@ mod tests {
             Some("default.target @111ms\n"),
             Some("running"),
             Some(""),
+            MountTableSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

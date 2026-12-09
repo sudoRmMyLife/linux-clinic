@@ -20,6 +20,7 @@ pub mod docker;
 pub mod env_path;
 pub mod failed_units;
 pub mod firewall;
+pub mod fstab;
 pub mod giant_files;
 pub mod gnupg_perms;
 pub mod hardware_heat;
@@ -80,6 +81,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(coredumps::CoredumpsCheck),
         Box::new(giant_files::GiantFilesCheck),
         Box::new(boot_blame::BootBlameCheck),
+        Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
         Box::new(oom_kills::OomKillsCheck),

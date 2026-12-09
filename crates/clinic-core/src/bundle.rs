@@ -516,6 +516,15 @@ pub struct BundleBoot {
     pub failed_units: Vec<String>,
     pub failed_total: usize,
     pub system_state: Option<String>,
+    /// Startup mount list problems, counted only: device
+    /// identifiers and mount paths stay out of the bundle.
+    /// Additive in schema version 1.
+    #[serde(default)]
+    pub mount_problems: usize,
+    /// True when a drive the boot mounts is missing, so the
+    /// next boot can stall or drop to emergency mode.
+    #[serde(default)]
+    pub mount_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1026,6 +1035,8 @@ pub fn build_bundle(
             .collect(),
         failed_total: b.failed_units.len(),
         system_state: ro(&b.system_state),
+        mount_problems: b.mount_table.problems.len() + b.mount_table.problems_hidden,
+        mount_broken: b.mount_table.state == crate::mount_table::MountTableState::Broken,
     };
 
     // Services.
@@ -1702,6 +1713,7 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         units_measured: 4,
         critical_chain: vec![],
         failed_units: vec!["sshd.service".to_string(), "broken.service".to_string()],
+        mount_table: crate::mount_table::MountTableSummary::default(),
         unavailable: vec!["firmware phase: not reported".to_string()],
     };
 

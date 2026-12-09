@@ -235,10 +235,23 @@ time. It reports:
   slow without delaying the boot; the chain shows which ones did.
 - **Failed units**: units in a failed state right now, so a boot
   that finished degraded says so instead of looking clean.
+- **Startup mounts**: the startup mount list (/etc/fstab) judged
+  line by line against the devices and folders that exist. A
+  drive the boot mounts that is missing, with no `nofail` to
+  excuse it, can stall the next boot or drop it to emergency
+  mode, so boot names those lines before they land, along with
+  missing swap, missing mount folders, duplicate lines, and
+  lines mount cannot read. Entries with `nofail` or `noauto`
+  may name absent drives, and a mount point mounted right now
+  proves its device. The checkup's `fstab` check scores the
+  same faults with the exact repair commands; the clinic never
+  edits /etc/fstab itself, because a wrong edit there can stop
+  the machine from booting.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system
-state). In containers and virtual machines systemd often reports
+state) and the startup mount list with the kernel's device
+listings. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.
