@@ -36,6 +36,7 @@ pub mod ports;
 pub mod reboot_required;
 pub mod smart;
 pub mod ssh_perms;
+pub mod ssh_server;
 pub mod time_locale;
 pub mod timers;
 pub mod trash_check;
@@ -99,6 +100,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(env_path::EnvPathCheck),
         Box::new(name_lookups::NameLookupsCheck),
         Box::new(accounts::AccountsCheck),
+        Box::new(ssh_server::SshServerCheck),
     ]
 }
 

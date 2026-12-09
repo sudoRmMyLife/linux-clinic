@@ -108,6 +108,7 @@ impl Check for SshPermsCheck {
                 .map(|i| FixStep::Chmod {
                     path: i.path.clone(),
                     mode: i.want,
+                    sudo: false,
                     description: format!("chmod {:o} {}", i.want, i.path.display()),
                 })
                 .collect();
@@ -187,6 +188,7 @@ impl Check for SshPermsCheck {
                         vec![FixStep::Chmod {
                             path: ctx.home.clone(),
                             mode: want,
+                            sudo: false,
                             description: format!("chmod {:o} {}", want, ctx.home.display()),
                         }],
                     ));

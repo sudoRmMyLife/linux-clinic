@@ -290,11 +290,13 @@ pub fn demo_report() -> Report {
                 FixStep::Chmod {
                     path: "/home/me/.ssh/id_ed25519".into(),
                     mode: 0o600,
+                    sudo: false,
                     description: "chmod 600 id_ed25519".into(),
                 },
                 FixStep::Chmod {
                     path: "/home/me/.ssh/config".into(),
                     mode: 0o600,
+                    sudo: false,
                     description: "chmod 600 config".into(),
                 },
             ],

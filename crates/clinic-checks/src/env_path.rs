@@ -248,6 +248,7 @@ fn writable_finding(writable: &[&PathEntry], home: &Path) -> Finding {
                 FixStep::Chmod {
                     path: PathBuf::from(e.entry.clone()),
                     mode,
+                    sudo: false,
                     description: format!("chmod {:o} {} (remove write for others)", mode, e.entry),
                 }
             })

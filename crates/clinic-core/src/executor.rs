@@ -85,11 +85,11 @@ pub enum UndoAction {
     RestoreMode {
         path: PathBuf,
         mode: u32,
+        #[serde(default)]
+        sudo: bool,
     },
     /// Recorded for honesty; cannot be reversed.
-    Irreversible {
-        note: String,
-    },
+    Irreversible { note: String },
 }
 
 /// One applied fix, as stored in the undo log.
@@ -310,7 +310,9 @@ impl Executor {
                         self.validate_trash_target(p, *sudo)?;
                     }
                 }
-                FixStep::Chmod { path, .. } => {
+                FixStep::Chmod {
+                    path, mode, sudo, ..
+                } => {
                     match std::fs::symlink_metadata(path) {
                         Ok(meta) if meta.file_type().is_symlink() => {
                             return Err(ExecError::Refused(format!(
@@ -318,7 +320,14 @@ impl Executor {
                                 path.display()
                             )));
                         }
-                        Ok(_) => {}
+                        Ok(meta) => {
+                            if *sudo && !meta.file_type().is_file() {
+                                return Err(ExecError::Refused(format!(
+                                    "sudo chmod target is not a regular file: {}",
+                                    path.display()
+                                )));
+                            }
+                        }
                         Err(_) => {
                             return Err(ExecError::Refused(format!(
                                 "chmod target does not exist: {}",
@@ -326,7 +335,26 @@ impl Executor {
                             )));
                         }
                     }
-                    if !resolved_location(path).starts_with(resolved_location(&self.home)) {
+                    if *sudo {
+                        // A sudo chmod may only tighten: the
+                        // new mode must remove permission
+                        // bits, never add any. That keeps a
+                        // buggy check from loosening a system
+                        // file through this route.
+                        if !path.is_absolute() || *mode & !0o7777 != 0 {
+                            return Err(ExecError::Refused(format!(
+                                "sudo chmod target or mode is not acceptable: {}",
+                                path.display()
+                            )));
+                        }
+                        let current = current_mode(path)?;
+                        if *mode & !current != 0 {
+                            return Err(ExecError::Refused(format!(
+                                "sudo chmod may only remove permission bits: {}",
+                                path.display()
+                            )));
+                        }
+                    } else if !resolved_location(path).starts_with(resolved_location(&self.home)) {
                         return Err(ExecError::Refused(format!(
                             "chmod target is outside your home directory: {}",
                             path.display()
@@ -515,12 +543,31 @@ impl Executor {
                 }
                 Ok(actions)
             }
-            FixStep::Chmod { path, mode, .. } => {
+            FixStep::Chmod {
+                path, mode, sudo, ..
+            } => {
                 let old = current_mode(path)?;
-                set_mode(path, *mode)?;
+                if *sudo {
+                    let out = self.runner.run(
+                        "chmod",
+                        &[format!("{:o}", mode), path.display().to_string()],
+                        true,
+                    )?;
+                    if !out.success {
+                        return Err(ExecError::CommandFailed(format!(
+                            "sudo chmod {:o} {} failed: {}",
+                            mode,
+                            path.display(),
+                            out.stderr.trim()
+                        )));
+                    }
+                } else {
+                    set_mode(path, *mode)?;
+                }
                 Ok(vec![UndoAction::RestoreMode {
                     path: path.clone(),
                     mode: old,
+                    sudo: *sudo,
                 }])
             }
             FixStep::EmptyTrashOld {
@@ -549,9 +596,12 @@ impl Executor {
                 args: args.clone(),
                 sudo: *sudo,
             }),
-            FixStep::Chmod { path, mode, .. } => Ok(UndoAction::RestoreMode {
+            FixStep::Chmod {
+                path, mode, sudo, ..
+            } => Ok(UndoAction::RestoreMode {
                 path: path.clone(),
                 mode: *mode,
+                sudo: *sudo,
             }),
             _ => Err(ExecError::Refused(
                 "this step type cannot be used as an undo step".into(),
@@ -771,8 +821,24 @@ impl Executor {
                 }
                 Ok(format!("ran {} {}", program, args.join(" ")))
             }
-            UndoAction::RestoreMode { path, mode } => {
-                set_mode(path, *mode)?;
+            UndoAction::RestoreMode { path, mode, sudo } => {
+                if *sudo {
+                    let out = self.runner.run(
+                        "chmod",
+                        &[format!("{:o}", mode), path.display().to_string()],
+                        true,
+                    )?;
+                    if !out.success {
+                        return Err(ExecError::CommandFailed(format!(
+                            "undo sudo chmod {:o} {} failed: {}",
+                            mode,
+                            path.display(),
+                            out.stderr.trim()
+                        )));
+                    }
+                } else {
+                    set_mode(path, *mode)?;
+                }
                 Ok(format!("restored mode {:o} on {}", mode, path.display()))
             }
             UndoAction::Irreversible { note } => Ok(format!("not reversible: {}", note)),
@@ -1151,6 +1217,7 @@ mod tests {
             vec![FixStep::Chmod {
                 path: key.clone(),
                 mode: 0o600,
+                sudo: false,
                 description: "chmod 600".into(),
             }],
         );
@@ -1158,6 +1225,92 @@ mod tests {
         assert_eq!(current_mode(&key).unwrap(), 0o600);
         ex.undo_last().unwrap();
         assert_eq!(current_mode(&key).unwrap(), 0o644);
+    }
+
+    /// A runner that performs chmod for real, so the sudo
+    /// chmod route can be proven end to end without root.
+    struct ChmodRunner;
+
+    impl CommandRunner for ChmodRunner {
+        fn run(&self, program: &str, args: &[String], sudo: bool) -> Result<CmdOutput, ExecError> {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(program, "chmod");
+            assert!(sudo);
+            let mode = u32::from_str_radix(&args[0], 8).unwrap();
+            std::fs::set_permissions(&args[1], std::fs::Permissions::from_mode(mode))?;
+            Ok(CmdOutput {
+                stdout: String::new(),
+                stderr: String::new(),
+                success: true,
+            })
+        }
+    }
+
+    #[test]
+    fn sudo_chmod_tightens_outside_home_and_undoes() {
+        use std::os::unix::fs::PermissionsExt;
+        let home_tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let key = outside.path().join("ssh_host_rsa_key");
+        std::fs::write(&key, "host key").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let ex = Executor::for_home(home_tmp.path().to_path_buf(), vec![])
+            .with_runner(Box::new(ChmodRunner));
+        let plan = FixPlan::new(
+            "Tighten the SSH host key permissions",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: key.clone(),
+                mode: 0o600,
+                sudo: true,
+                description: "sudo chmod 600".into(),
+            }],
+        );
+        ex.apply(&plan, "ssh-server-host-key-perms", 1_700_000_000)
+            .unwrap();
+        assert_eq!(current_mode(&key).unwrap(), 0o600);
+        ex.undo_last().unwrap();
+        assert_eq!(current_mode(&key).unwrap(), 0o644);
+    }
+
+    #[test]
+    fn sudo_chmod_refuses_to_loosen_or_touch_a_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let home_tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let key = outside.path().join("ssh_host_rsa_key");
+        std::fs::write(&key, "host key").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let ex = Executor::for_home(home_tmp.path().to_path_buf(), vec![])
+            .with_runner(Box::new(ChmodRunner));
+        let loosen = FixPlan::new(
+            "Loosen",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: key.clone(),
+                mode: 0o666,
+                sudo: true,
+                description: "sudo chmod 666".into(),
+            }],
+        );
+        let err = ex.apply(&loosen, "x", 1_700_000_000).unwrap_err();
+        assert!(err.to_string().contains("may only remove"), "{}", err);
+        assert_eq!(current_mode(&key).unwrap(), 0o644);
+
+        let dir_plan = FixPlan::new(
+            "Directory",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: outside.path().to_path_buf(),
+                mode: 0o700,
+                sudo: true,
+                description: "sudo chmod 700".into(),
+            }],
+        );
+        let err = ex.apply(&dir_plan, "x", 1_700_000_000).unwrap_err();
+        assert!(err.to_string().contains("not a regular file"), "{}", err);
     }
 
     #[test]
@@ -1179,6 +1332,7 @@ mod tests {
             vec![FixStep::Chmod {
                 path: home.to_path_buf(),
                 mode: 0o755,
+                sudo: false,
                 description: "chmod 755 home".into(),
             }],
         );
@@ -1208,6 +1362,7 @@ mod tests {
             vec![FixStep::Chmod {
                 path: home.to_path_buf(),
                 mode: 0o755,
+                sudo: false,
                 description: "chmod 755 home".into(),
             }],
         );
@@ -1380,11 +1535,13 @@ mod tests {
                 FixStep::Chmod {
                     path: a.clone(),
                     mode: 0o600,
+                    sudo: false,
                     description: "chmod a".into(),
                 },
                 FixStep::Chmod {
                     path: b.clone(),
                     mode: 0o600,
+                    sudo: false,
                     description: "chmod b".into(),
                 },
             ],

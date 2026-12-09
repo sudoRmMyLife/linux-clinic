@@ -164,7 +164,7 @@ Each step is an object tagged by `kind`:
 |---|---|---|
 | `command` | `program`, `args` (array of strings), `sudo` (boolean), `description`, `undo` (step, omitted when none) | Run one command with exactly this argv; execution never goes through a shell. `undo` is the inverse step, when one exists |
 | `trash` | `paths` (array of strings), `sudo`, `description` | Move paths to the trash with restore metadata. Paths are always valid UTF-8; a fix whose paths are not is dropped and the finding explains why |
-| `chmod` | `path`, `mode`, `description` | Set permission bits. `mode` is the decimal integer of the bits (448 means 0700) |
+| `chmod` | `path`, `mode`, `sudo`, `description` | Set permission bits. `mode` is the decimal integer of the bits (448 means 0700). `sudo` true runs through sudo and only ever tightens a regular file; absent in JSON written before the field existed means false |
 | `empty-trash-old` | `older_than_days`, `description` | Permanently delete trash items older than the given days. Irreversible by definition; plans using it are always `confirm` |
 
 Consumers that only read reports (score gates, dashboards) can
@@ -261,6 +261,7 @@ descending, then by recency. Each group:
 | `listeners` | array | Listening ports, sorted by port, then protocol |
 | `firewall` | object | Host firewall state (below). Absent in JSON written before the firewall object existed; consumers must treat a missing `firewall` as state `unknown` |
 | `name_lookups` | object | Name lookup (DNS) configuration state (below). Absent in JSON written before the name lookup object existed; consumers must treat a missing `name_lookups` as state `unknown` |
+| `ssh_server` | object | SSH server settings state (below). Absent in JSON written before the SSH server object existed; consumers must treat a missing `ssh_server` as state `unknown` |
 | `connections` | array | Active connections, sorted by process name, then remote address |
 | `hidden_connections` | integer | Connections beyond the `--limit` cap (clamped to 1-200) |
 | `other_states` | array | Counts of transitional TCP states, by count descending |
@@ -315,6 +316,29 @@ The `name_lookups` object:
 | `nss_resolve` | boolean | The nsswitch hosts line uses nss-resolve, so lookups go to systemd-resolved directly |
 | `localhost` | string | `loopback` (localhost maps to this machine), `missing` (the hosts file never names it), `wrong-address` (named only at non-loopback addresses), `hosts-missing` (no hosts file), or `unknown` |
 | `container` | boolean | True when a container runtime manages these settings; the state is then `unknown` |
+| `detail` | string | Plain-language read of the state and its limits (prose) |
+
+The `ssh_server` object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `state` | string | `not-installed` (no sshd configuration found), `dormant` (configured but nothing listens on the SSH ports), `guarded` (listening with no provable fault), `risky` (listening with a setting that invites attack, or a loose host key), or `unknown` (configuration unreadable, or a container owns it) |
+| `config_present` | boolean | An sshd configuration file exists |
+| `listening` | boolean | Something listens on one of the configured SSH ports |
+| `ports` | array of integers | Configured SSH ports in configuration order; 22 when none is set. Empty when no configuration was read |
+| `permit_root_login` | string | Effective `PermitRootLogin`: `yes`, `prohibit-password` (the OpenSSH default), `forced-commands-only`, or `no` |
+| `password_authentication` | boolean | Effective `PasswordAuthentication` |
+| `kbd_interactive_authentication` | boolean | Effective `KbdInteractiveAuthentication` (the `ChallengeResponseAuthentication` alias counts as the same setting) |
+| `pubkey_authentication` | boolean | Effective `PubkeyAuthentication` |
+| `permit_empty_passwords` | boolean | Effective `PermitEmptyPasswords` |
+| `password_path_sufficient` | boolean | A password alone can complete a login: a password method is on and `AuthenticationMethods` does not force a key as well |
+| `auth_methods_require_pubkey` | boolean | Every `AuthenticationMethods` alternative requires a public key |
+| `max_auth_tries` | integer | Effective `MaxAuthTries` (6 by default) |
+| `restrictions_present` | boolean | An `AllowUsers`, `AllowGroups`, `DenyUsers`, or `DenyGroups` line narrows who may sign in |
+| `match_blocks_present` | boolean | The configuration carries conditional `Match` sections; the settings above are the global ones |
+| `loose_host_keys` | array | Host key files readable by group or others, at most 10. Each entry: `path` and `mode` (permission bits as a decimal integer, 420 means 0644) |
+| `host_keys_checked` | integer | Host key files examined |
+| `container` | boolean | True when a container runtime owns the configuration; the state is then `unknown` |
 | `detail` | string | Plain-language read of the state and its limits (prose) |
 
 Each connection: `proto`, `local` and `remote` (display

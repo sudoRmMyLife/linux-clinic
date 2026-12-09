@@ -163,6 +163,7 @@ impl Check for GnupgPermsCheck {
             .map(|i| FixStep::Chmod {
                 path: i.path.clone(),
                 mode: i.want,
+                sudo: false,
                 description: format!("chmod {:o} {}", i.want, i.path.display()),
             })
             .collect();

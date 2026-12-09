@@ -143,10 +143,28 @@ points at `clinic check`, where the `name-lookups` check weighs each
 fault in the health score with the exact fix. Net never edits DNS
 settings.
 
+The report also carries the SSH server's settings, because the
+listening port alone does not say whether the door is guarded: the
+configured ports and whether anything listens on them, whether root
+can sign in and by which method, whether a password alone completes
+a login or a key is forced as well, whether empty passwords are
+permitted, whether user or group restrictions narrow the door, and
+whether a host key file is readable by other local accounts (sshd
+refuses to load such a key). The settings are read the way sshd
+reads them: included files in place, the first value for each
+keyword wins, and `Match` sections count as conditional rather
+than global. When the settings invite guessing, net names it and
+points at `clinic check`, where the `ssh-server` check weighs each
+fault in the health score and offers the host key tightening as a
+reversible fix. Net never edits SSH settings and never reads host
+key contents.
+
 Net reads the kernel socket tables (`/proc/net/tcp*`, `udp*`), maps
-sockets to processes through `/proc/<pid>/fd`, and reads the name
+sockets to processes through `/proc/<pid>/fd`, reads the name
 lookup settings (`/etc/resolv.conf`, `/etc/hosts`,
-`/etc/nsswitch.conf`, and systemd-resolved's own records). It sends
+`/etc/nsswitch.conf`, and systemd-resolved's own records), and
+reads the SSH server configuration (`/etc/ssh/sshd_config` and its
+includes) plus the host key file permissions. It sends
 no traffic and performs no name lookups, so addresses stay numeric. Sockets owned by other
 users' programs cannot be named without sudo; the report says when that
 happens, and `sudo clinic net` names them too. Interface traffic totals

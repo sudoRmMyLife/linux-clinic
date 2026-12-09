@@ -25,6 +25,7 @@ use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::ServiceScope;
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
+use clinic_core::ssh_server::SshServerSummary;
 use clinic_core::startup::{StartupEntry, StartupReport, StartupStatus};
 use clinic_core::sys;
 use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
@@ -318,6 +319,69 @@ fn render_name_lookups(name_lookups: &NameLookupSummary) -> String {
     out
 }
 
+fn render_ssh_server(ssh_server: &SshServerSummary) -> String {
+    let mut out = String::new();
+    out.push_str("SSH server:\n");
+    out.push_str(&format!("  {}.\n", ssh_server.state.label()));
+    if ssh_server.config_present {
+        let ports: Vec<String> = ssh_server.ports.iter().map(|p| p.to_string()).collect();
+        out.push_str(&format!(
+            "  Port{}: {}{}.\n",
+            if ports.len() == 1 { "" } else { "s" },
+            ports.join(", "),
+            if ssh_server.listening {
+                " (listening)"
+            } else {
+                " (not listening)"
+            }
+        ));
+        out.push_str(&format!(
+            "  Root sign-in: {}. Password sign-in: {}. Key sign-in: {}. Empty passwords: {}.\n",
+            ssh_server.permit_root_login.label(),
+            if ssh_server.password_path_sufficient {
+                "a password alone can sign in"
+            } else if ssh_server.password_authentication
+                || ssh_server.kbd_interactive_authentication
+            {
+                "a password works only with a key as well"
+            } else {
+                "off"
+            },
+            if ssh_server.pubkey_authentication {
+                "on"
+            } else {
+                "off"
+            },
+            if ssh_server.permit_empty_passwords {
+                "permitted"
+            } else {
+                "refused"
+            }
+        ));
+        if ssh_server.restrictions_present {
+            out.push_str("  User or group restrictions narrow who may sign in.\n");
+        }
+        if ssh_server.match_blocks_present {
+            out.push_str(
+                "  Conditional Match sections can tighten these settings per user or address.\n",
+            );
+        }
+        if !ssh_server.loose_host_keys.is_empty() {
+            let keys: Vec<String> = ssh_server
+                .loose_host_keys
+                .iter()
+                .map(|k| format!("{} (mode {:o})", k.path, k.mode))
+                .collect();
+            out.push_str(&format!(
+                "  Host keys readable by other accounts: {}.\n",
+                keys.join(", ")
+            ));
+        }
+    }
+    out.push_str(&format!("  {}\n\n", ssh_server.detail));
+    out
+}
+
 pub fn render_net(report: &NetReport) -> String {
     let mut out = String::new();
     out.push_str("Linux Clinic net: what is listening, what is connected, and whether that looks expected.\n");
@@ -349,6 +413,8 @@ pub fn render_net(report: &NetReport) -> String {
     out.push_str(&render_firewall(&report.firewall));
 
     out.push_str(&render_name_lookups(&report.name_lookups));
+
+    out.push_str(&render_ssh_server(&report.ssh_server));
 
     out.push_str(&format!(
         "Active connections ({}):\n",
@@ -3295,6 +3361,41 @@ mod tests {
         let text = render_net(&report);
         assert!(text.contains("firewalld is active, default incoming policy reject"));
         assert!(text.contains("Open services: ssh"));
+    }
+
+    #[test]
+    fn net_render_shows_risky_ssh_server() {
+        use clinic_core::ssh_server::{LooseHostKey, RootLogin, SshServerState};
+        let dir = tempfile::tempdir().unwrap();
+        let proc_root = dir.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        std::fs::write(
+            proc_root.join("net").join("tcp"),
+            "  sl  local_address rem_address   st\n",
+        )
+        .unwrap();
+        let mut report = net_collect_from(&proc_root, &NetOptions::default());
+        report.ssh_server = clinic_core::ssh_server::SshServerSummary {
+            state: SshServerState::Risky,
+            config_present: true,
+            listening: true,
+            ports: vec![22],
+            permit_root_login: RootLogin::Yes,
+            loose_host_keys: vec![LooseHostKey {
+                path: "/etc/ssh/ssh_host_rsa_key".to_string(),
+                mode: 0o644,
+            }],
+            host_keys_checked: 1,
+            detail:
+                "The SSH server is listening with risky settings: root can sign in with a password."
+                    .to_string(),
+            ..clinic_core::ssh_server::SshServerSummary::default()
+        };
+        let text = render_net(&report);
+        assert!(text.contains("SSH server:"));
+        assert!(text.contains("listening with risky settings"));
+        assert!(text.contains("Root sign-in: yes"));
+        assert!(text.contains("ssh_host_rsa_key (mode 644)"));
     }
 
     #[test]

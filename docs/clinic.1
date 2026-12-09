@@ -231,8 +231,13 @@ The report also carries the name lookup (DNS) settings: the
 nameservers programs ask, whether the systemd-resolved stub is in
 use and running, and whether localhost maps to this machine. The
 name-lookups check scores the provable faults in that
-configuration. Sends no network traffic, performs no name lookups,
-and sends no test queries.
+configuration. The report also carries the SSH server settings:
+the configured ports, whether root can sign in and by which
+method, whether a password alone completes a login, whether
+empty passwords are permitted, and whether a host key file is
+readable by other accounts. The ssh-server check scores the
+provable faults in those settings. Sends no network traffic,
+performs no name lookups, and sends no test queries.
 .TP
 .B \-\-json
 Print the report as JSON. Carries a

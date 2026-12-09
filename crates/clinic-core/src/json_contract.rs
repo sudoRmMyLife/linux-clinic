@@ -144,6 +144,7 @@ mod tests {
                         FixStep::Chmod {
                             path: PathBuf::from("/home/test/.ssh"),
                             mode: 0o700,
+                            sudo: false,
                             description: "Tighten permissions".into(),
                         },
                         FixStep::EmptyTrashOld {
@@ -310,7 +311,8 @@ mod tests {
             &["kind", "program", "args", "sudo", "description"],
         );
         expect_keys(&steps[1], &["kind", "paths", "sudo", "description"]);
-        expect_keys(&steps[2], &["kind", "path", "mode", "description"]);
+        expect_keys(&steps[2], &["kind", "path", "mode", "sudo", "description"]);
+        assert_eq!(steps[2]["sudo"], false);
         assert_eq!(steps[2]["mode"], 0o700);
         expect_keys(&steps[3], &["kind", "older_than_days", "description"]);
 
@@ -798,6 +800,7 @@ mod tests {
                 "listeners",
                 "firewall",
                 "name_lookups",
+                "ssh_server",
                 "connections",
                 "hidden_connections",
                 "other_states",
@@ -864,6 +867,37 @@ mod tests {
         assert!(nl["nss_files"].is_null());
         assert_eq!(nl["localhost"], "unknown");
         assert_eq!(nl["container"], false);
+
+        // Fixture reports carry the not-collected SSH server default.
+        let ssh = &v["ssh_server"];
+        expect_keys(
+            ssh,
+            &[
+                "state",
+                "config_present",
+                "listening",
+                "ports",
+                "permit_root_login",
+                "password_authentication",
+                "kbd_interactive_authentication",
+                "pubkey_authentication",
+                "permit_empty_passwords",
+                "password_path_sufficient",
+                "auth_methods_require_pubkey",
+                "max_auth_tries",
+                "restrictions_present",
+                "match_blocks_present",
+                "loose_host_keys",
+                "host_keys_checked",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(ssh["state"], "unknown");
+        assert_eq!(ssh["config_present"], false);
+        assert_eq!(ssh["permit_root_login"], "prohibit-password");
+        assert_eq!(ssh["ports"].as_array().unwrap().len(), 0);
+        assert_eq!(ssh["loose_host_keys"].as_array().unwrap().len(), 0);
 
         let listeners = v["listeners"].as_array().unwrap();
         assert_eq!(listeners.len(), 1);
@@ -949,6 +983,29 @@ mod tests {
             value(&crate::name_lookups::LocalhostState::HostsMissing),
             "hosts-missing"
         );
+        assert_eq!(
+            value(&crate::ssh_server::SshServerState::NotInstalled),
+            "not-installed"
+        );
+        assert_eq!(
+            value(&crate::ssh_server::SshServerState::Dormant),
+            "dormant"
+        );
+        assert_eq!(
+            value(&crate::ssh_server::SshServerState::Guarded),
+            "guarded"
+        );
+        assert_eq!(value(&crate::ssh_server::SshServerState::Risky), "risky");
+        assert_eq!(
+            value(&crate::ssh_server::SshServerState::Unknown),
+            "unknown"
+        );
+        assert_eq!(value(&crate::ssh_server::RootLogin::Yes), "yes");
+        assert_eq!(
+            value(&crate::ssh_server::RootLogin::ForcedCommandsOnly),
+            "forced-commands-only"
+        );
+        assert_eq!(value(&crate::ssh_server::RootLogin::No), "no");
     }
 
     #[test]
@@ -989,6 +1046,35 @@ mod tests {
     }
 
     #[test]
+    fn net_ssh_server_risky_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = net::collect_from(&dir.path().join("nope"), &NetOptions::default());
+        report.ssh_server = crate::ssh_server::SshServerSummary {
+            state: crate::ssh_server::SshServerState::Risky,
+            config_present: true,
+            listening: true,
+            ports: vec![22, 2222],
+            permit_root_login: crate::ssh_server::RootLogin::Yes,
+            loose_host_keys: vec![crate::ssh_server::LooseHostKey {
+                path: "/etc/ssh/ssh_host_rsa_key".to_string(),
+                mode: 0o644,
+            }],
+            host_keys_checked: 3,
+            detail: "root password sign-in".to_string(),
+            ..crate::ssh_server::SshServerSummary::default()
+        };
+        let v = value(&report);
+        let ssh = &v["ssh_server"];
+        assert_eq!(ssh["state"], "risky");
+        assert_eq!(ssh["ports"][1], 2222);
+        assert_eq!(ssh["permit_root_login"], "yes");
+        expect_keys(&ssh["loose_host_keys"][0], &["path", "mode"]);
+        assert_eq!(ssh["loose_host_keys"][0]["mode"], 0o644);
+        assert_eq!(ssh["host_keys_checked"], 3);
+        assert_round_trip::<NetReport>(&v);
+    }
+
+    #[test]
     fn net_firewall_active_shape() {
         let dir = tempfile::tempdir().unwrap();
         let mut report = net::collect_from(&dir.path().join("nope"), &NetOptions::default());
@@ -1023,6 +1109,8 @@ mod tests {
         obj.remove("firewall");
         // JSON written before the name lookup object existed.
         obj.remove("name_lookups");
+        // JSON written before the SSH server object existed.
+        obj.remove("ssh_server");
         obj.insert("future_field".into(), serde_json::json!(null));
         let back: NetReport = serde_json::from_value(v).expect("old net JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1030,6 +1118,10 @@ mod tests {
         assert_eq!(
             back.name_lookups.state,
             crate::name_lookups::LookupState::Unknown
+        );
+        assert_eq!(
+            back.ssh_server.state,
+            crate::ssh_server::SshServerState::Unknown
         );
     }
 

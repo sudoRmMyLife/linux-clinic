@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::firewall::{FirewallState, FirewallSummary};
 use crate::name_lookups::{LookupState, NameLookupSummary};
+use crate::ssh_server::{SshServerState, SshServerSummary};
 use crate::sys;
 
 const MAX_SOCKETS: usize = 20_000;
@@ -149,6 +150,11 @@ pub struct NetReport {
     /// loads with the unknown default.
     #[serde(default)]
     pub name_lookups: NameLookupSummary,
+    /// Whether the SSH server's settings guard its door.
+    /// Added after the first contract release; older JSON
+    /// loads with the unknown default.
+    #[serde(default)]
+    pub ssh_server: SshServerSummary,
     pub connections: Vec<ConnectionInfo>,
     pub hidden_connections: usize,
     /// Counts of TCP states other than listening and established.
@@ -163,12 +169,24 @@ fn default_schema_version() -> u32 {
 }
 
 /// Collect the network report from the real system.
+/// Summaries collected beside the socket tables: the
+/// firewall guarding the ports, name lookup health, and
+/// the SSH server's settings.
+struct CollectedSummaries {
+    firewall: FirewallSummary,
+    name_lookups: NameLookupSummary,
+    ssh_server: SshServerSummary,
+}
+
 pub fn collect_net(options: &NetOptions) -> NetReport {
     collect_from_with(
         Path::new("/proc"),
         options,
-        crate::firewall::collect_firewall(),
-        crate::name_lookups::collect_name_lookups(),
+        CollectedSummaries {
+            firewall: crate::firewall::collect_firewall(),
+            name_lookups: crate::name_lookups::collect_name_lookups(),
+            ssh_server: crate::ssh_server::collect_ssh_server(),
+        },
     )
 }
 
@@ -180,16 +198,18 @@ pub fn collect_from(proc_root: &Path, options: &NetOptions) -> NetReport {
     collect_from_with(
         proc_root,
         options,
-        FirewallSummary::default(),
-        NameLookupSummary::default(),
+        CollectedSummaries {
+            firewall: FirewallSummary::default(),
+            name_lookups: NameLookupSummary::default(),
+            ssh_server: SshServerSummary::default(),
+        },
     )
 }
 
 fn collect_from_with(
     proc_root: &Path,
     options: &NetOptions,
-    firewall: FirewallSummary,
-    name_lookups: NameLookupSummary,
+    summaries: CollectedSummaries,
 ) -> NetReport {
     let mut unavailable: Vec<String> = Vec::new();
     let mut sockets: Vec<RawSocket> = Vec::new();
@@ -225,8 +245,7 @@ fn collect_from_with(
         interfaces,
         unavailable,
         options,
-        firewall,
-        name_lookups,
+        summaries,
     )
 }
 
@@ -236,9 +255,13 @@ fn build_report(
     interfaces: Vec<InterfaceInfo>,
     mut unavailable: Vec<String>,
     options: &NetOptions,
-    firewall: FirewallSummary,
-    name_lookups: NameLookupSummary,
+    summaries: CollectedSummaries,
 ) -> NetReport {
+    let CollectedSummaries {
+        firewall,
+        name_lookups,
+        ssh_server,
+    } = summaries;
     let mut listener_sockets: Vec<&RawSocket> = Vec::new();
     let mut established: Vec<&RawSocket> = Vec::new();
     let mut transitional: Vec<&RawSocket> = Vec::new();
@@ -313,6 +336,7 @@ fn build_report(
         total_connections,
         &firewall,
         &name_lookups,
+        &ssh_server,
     );
 
     if name_lookups.state == LookupState::Unknown
@@ -323,6 +347,11 @@ fn build_report(
     if firewall.state == FirewallState::Unknown && firewall.detail != crate::firewall::NOT_COLLECTED
     {
         unavailable.push(format!("Firewall state: {}", firewall.detail));
+    }
+    if ssh_server.state == SshServerState::Unknown
+        && ssh_server.detail != crate::ssh_server::NOT_COLLECTED
+    {
+        unavailable.push(format!("SSH server: {}", ssh_server.detail));
     }
 
     let unnamed = sockets
@@ -343,6 +372,7 @@ fn build_report(
         listeners,
         firewall,
         name_lookups,
+        ssh_server,
         connections,
         hidden_connections,
         other_states,
@@ -359,6 +389,7 @@ fn net_notes(
     _total_connections: usize,
     firewall: &FirewallSummary,
     name_lookups: &NameLookupSummary,
+    ssh_server: &SshServerSummary,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let loopback = listeners
@@ -390,6 +421,7 @@ fn net_notes(
     }
     notes.extend(firewall_notes(listeners, firewall));
     notes.extend(name_lookup_notes(name_lookups));
+    notes.extend(ssh_server_notes(ssh_server));
     if !established.is_empty() {
         let mut this_machine = 0;
         let mut local = 0;
@@ -431,6 +463,17 @@ fn net_notes(
 /// What the name lookup settings mean next to the ports: a
 /// broken resolver makes a healthy network look dead, so the
 /// net report says which one it is looking at.
+fn ssh_server_notes(ssh_server: &SshServerSummary) -> Vec<String> {
+    match ssh_server.state {
+        SshServerState::Risky => vec![ssh_server.detail.clone()],
+        SshServerState::Guarded => vec![
+            "The SSH server is listening and its settings refuse the risky paths: root cannot sign in with a password alone, empty passwords are refused, and the host keys are private.".to_string(),
+        ],
+        SshServerState::Dormant => vec![ssh_server.detail.clone()],
+        SshServerState::NotInstalled | SshServerState::Unknown => Vec::new(),
+    }
+}
+
 fn name_lookup_notes(name_lookups: &NameLookupSummary) -> Vec<String> {
     match name_lookups.state {
         LookupState::Broken => vec![format!(

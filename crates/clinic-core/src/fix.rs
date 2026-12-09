@@ -48,6 +48,11 @@ pub enum FixStep {
     Chmod {
         path: PathBuf,
         mode: u32,
+        /// Run through sudo. Only tightening a regular file
+        /// outside the home folder is allowed this way; the
+        /// executor refuses a sudo chmod that loosens bits.
+        #[serde(default)]
+        sudo: bool,
         description: String,
     },
     /// Permanently empty trash items older than N days. This is the one
@@ -99,9 +104,12 @@ impl FixStep {
                     )
                 })
                 .collect(),
-            FixStep::Chmod { path, mode, .. } => {
+            FixStep::Chmod {
+                path, mode, sudo, ..
+            } => {
                 vec![format!(
-                    "chmod {:o} {}",
+                    "{}chmod {:o} {}",
+                    if *sudo { "sudo " } else { "" },
                     mode,
                     shell_quote(&path.display().to_string())
                 )]
