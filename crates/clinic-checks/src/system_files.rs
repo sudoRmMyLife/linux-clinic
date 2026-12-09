@@ -144,6 +144,35 @@ impl SystemFilesCheck {
             CheckOutcome::findings(findings)
         }
     }
+
+    /// Fixture entry for tests over a fake /etc. Fixture files
+    /// belong to whoever runs the test suite (root on a
+    /// developer machine, an unprivileged runner in CI), so
+    /// ownership is normalized to root-owned with the root
+    /// group before judging: the fixture tests then exercise
+    /// modes, names, and fixes the same way everywhere. The
+    /// wrong-owner logic itself is covered by the pure
+    /// classification tests, which need no real ownership.
+    #[cfg(test)]
+    fn run_fixture(&self, ctx: &CheckContext, root: &Path) -> CheckOutcome {
+        let mut evidence = collect(root);
+        if evidence.is_empty() {
+            return CheckOutcome::skipped(
+                "none of the account and sudo files this check judges exist on this system",
+            );
+        }
+        for ev in &mut evidence {
+            ev.uid = 0;
+            ev.gid = 0;
+            ev.group_name = Some("root".to_string());
+        }
+        let findings = build_findings(ctx, &evidence);
+        if findings.is_empty() {
+            CheckOutcome::clean()
+        } else {
+            CheckOutcome::findings(findings)
+        }
+    }
 }
 
 /// Gather stat evidence for every judged path under `root`.
@@ -1008,7 +1037,7 @@ mod tests {
             .unwrap();
 
         let check = SystemFilesCheck;
-        let outcome = check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false);
+        let outcome = check.run_fixture(&ctx_for(tmp.path()), tmp.path());
         assert!(outcome.skipped.is_none(), "skip: {:?}", outcome.skipped);
         assert!(
             outcome.findings.is_empty(),
@@ -1031,7 +1060,7 @@ mod tests {
         .unwrap();
 
         let check = SystemFilesCheck;
-        let findings = findings_of(check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false));
+        let findings = findings_of(check.run_fixture(&ctx_for(tmp.path()), tmp.path()));
         let ids: Vec<&str> = findings.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -1075,7 +1104,7 @@ mod tests {
         write_mode(&etc.join("sudoers.d/backup~"), 0o666);
 
         let check = SystemFilesCheck;
-        let findings = findings_of(check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false));
+        let findings = findings_of(check.run_fixture(&ctx_for(tmp.path()), tmp.path()));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "system-files-writable");
         assert!(findings[0].explanation.contains("README"));
@@ -1093,7 +1122,7 @@ mod tests {
             write_mode(&etc.join(format!("sudoers.d/rule{:02}", i)), 0o666);
         }
         let check = SystemFilesCheck;
-        let findings = findings_of(check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false));
+        let findings = findings_of(check.run_fixture(&ctx_for(tmp.path()), tmp.path()));
         assert_eq!(findings.len(), 1);
         let fix = findings[0].fix.as_ref().expect("fix offered");
         assert_eq!(fix.steps.len(), MAX_SUDOERS_D_FILES);
@@ -1108,7 +1137,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, etc.join("shadow")).unwrap();
 
         let check = SystemFilesCheck;
-        let findings = findings_of(check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false));
+        let findings = findings_of(check.run_fixture(&ctx_for(tmp.path()), tmp.path()));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "system-files-secrets-readable");
         assert!(findings[0].fix.is_none(), "never chmod through a link");
@@ -1145,7 +1174,7 @@ mod tests {
         // without sudo is not a fault.
         std::fs::remove_dir(etc.join("sudoers.d")).unwrap();
         let check = SystemFilesCheck;
-        let outcome = check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false);
+        let outcome = check.run_fixture(&ctx_for(tmp.path()), tmp.path());
         assert!(outcome.skipped.is_none());
         assert!(
             outcome.findings.is_empty(),
@@ -1185,7 +1214,7 @@ mod tests {
         let shadow = etc.join("shadow");
         write_mode(&shadow, 0o646);
         let check = SystemFilesCheck;
-        let findings = findings_of(check.run_with_root(&ctx_for(tmp.path()), tmp.path(), false));
+        let findings = findings_of(check.run_fixture(&ctx_for(tmp.path()), tmp.path()));
         let secrets = findings
             .iter()
             .find(|f| f.id == "system-files-secrets-readable")
