@@ -367,7 +367,12 @@ impl Executor {
                         )));
                     }
                 }
-                FixStep::Command { program, undo, .. } => {
+                FixStep::Command {
+                    program,
+                    args,
+                    undo,
+                    ..
+                } => {
                     // Defense in depth: command steps may only run the
                     // system tools the checks are built around. A buggy
                     // check must not be able to emit rm or a shell.
@@ -383,6 +388,7 @@ impl Executor {
                         "apk",
                         "snap",
                         "timedatectl",
+                        "sysctl",
                         "mv",
                     ];
                     let mut programs = vec![program.as_str()];
@@ -403,6 +409,27 @@ impl Executor {
                                 "command step program is not allowed: {}",
                                 p
                             )));
+                        }
+                    }
+                    // sysctl writes kernel settings, so its route is
+                    // narrower than the program allowlist: one write
+                    // of one named setting to a plain number. The
+                    // setting list is the kernel-settings check's
+                    // judged set; anything else is refused, in the
+                    // step and in its undo alike.
+                    if program == "sysctl" {
+                        validate_sysctl_args(args)?;
+                    }
+                    if let Some(u) = undo {
+                        if let FixStep::Command {
+                            program: uprogram,
+                            args: uargs,
+                            ..
+                        } = u.as_ref()
+                        {
+                            if uprogram == "sysctl" {
+                                validate_sysctl_args(uargs)?;
+                            }
                         }
                     }
                 }
@@ -938,6 +965,44 @@ impl Executor {
 /// judged by its own location, not its target, because trashing moves
 /// the link itself. Missing paths resolve through their nearest
 /// existing ancestor with the remaining components normalized.
+/// Kernel settings a command step may write. This is the
+/// kernel-settings check's judged set, kept here so the
+/// executor, not the check, decides what may change.
+const SYSCTL_WRITABLE_KEYS: &[&str] = &[
+    "kernel.dmesg_restrict",
+    "kernel.kptr_restrict",
+    "kernel.yama.ptrace_scope",
+    "fs.suid_dumpable",
+    "net.ipv4.tcp_syncookies",
+    "net.ipv4.conf.all.accept_redirects",
+];
+
+/// A sysctl step must be exactly one write of one writable
+/// setting to a short plain number: `sysctl -w key=value`.
+/// No other flags, no second assignment, no value that is
+/// not digits.
+fn validate_sysctl_args(args: &[String]) -> Result<(), ExecError> {
+    let refuse = |why: &str| {
+        Err(ExecError::Refused(format!(
+            "sysctl step is not acceptable: {}",
+            why
+        )))
+    };
+    if args.len() != 2 || args[0] != "-w" {
+        return refuse("only a single -w write is allowed");
+    }
+    let Some((key, value)) = args[1].split_once('=') else {
+        return refuse("the write must name a setting and a value");
+    };
+    if !SYSCTL_WRITABLE_KEYS.contains(&key) {
+        return refuse("that kernel setting may not be written");
+    }
+    if value.is_empty() || value.len() > 3 || !value.chars().all(|c| c.is_ascii_digit()) {
+        return refuse("the value must be a plain number");
+    }
+    Ok(())
+}
+
 fn resolved_location(path: &Path) -> PathBuf {
     use std::path::Component;
     if let Ok(meta) = std::fs::symlink_metadata(path) {
@@ -1672,6 +1737,68 @@ mod tests {
         )
         .with_warning("The first correction can step the clock.");
         assert!(ex.validate_plan(&plan).is_ok());
+    }
+
+    #[test]
+    fn sysctl_plan_validates_only_for_judged_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ex = test_executor(tmp.path());
+        let sysctl_plan = |args: Vec<String>, undo_args: Option<Vec<String>>| {
+            FixPlan::new(
+                "Switch a kernel safety setting on",
+                Safety::Confirm,
+                vec![FixStep::Command {
+                    program: "sysctl".into(),
+                    args,
+                    sudo: true,
+                    description: "Write the safe value".into(),
+                    undo: undo_args.map(|u| {
+                        Box::new(FixStep::Command {
+                            program: "sysctl".into(),
+                            args: u,
+                            sudo: true,
+                            description: "Restore the old value".into(),
+                            undo: None,
+                        })
+                    }),
+                }],
+            )
+            .with_warning("The write lasts until the next reboot.")
+        };
+        let good = sysctl_plan(
+            vec!["-w".into(), "kernel.dmesg_restrict=1".into()],
+            Some(vec!["-w".into(), "kernel.dmesg_restrict=0".into()]),
+        );
+        assert!(ex.validate_plan(&good).is_ok());
+        // A setting outside the judged set is refused, even
+        // though sysctl itself is an allowed program.
+        let other_key = sysctl_plan(vec!["-w".into(), "vm.swappiness=10".into()], None);
+        assert!(ex.validate_plan(&other_key).is_err());
+        // A value that is not a plain number is refused.
+        let bad_value = sysctl_plan(
+            vec!["-w".into(), "kernel.dmesg_restrict=1;reboot".into()],
+            None,
+        );
+        assert!(ex.validate_plan(&bad_value).is_err());
+        // Anything but one -w write is refused: no loading
+        // files, no second assignment.
+        let load_file = sysctl_plan(vec!["-p".into(), "/etc/sysctl.conf".into()], None);
+        assert!(ex.validate_plan(&load_file).is_err());
+        let two_writes = sysctl_plan(
+            vec![
+                "-w".into(),
+                "kernel.dmesg_restrict=1".into(),
+                "kernel.kptr_restrict=1".into(),
+            ],
+            None,
+        );
+        assert!(ex.validate_plan(&two_writes).is_err());
+        // The undo is held to the same rule.
+        let bad_undo = sysctl_plan(
+            vec!["-w".into(), "fs.suid_dumpable=0".into()],
+            Some(vec!["-w".into(), "kernel.sysrq=1".into()]),
+        );
+        assert!(ex.validate_plan(&bad_undo).is_err());
     }
 
     #[test]

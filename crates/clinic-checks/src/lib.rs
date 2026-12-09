@@ -26,6 +26,7 @@ pub mod giant_files;
 pub mod gnupg_perms;
 pub mod hardware_heat;
 pub mod journal;
+pub mod kernel_settings;
 pub(crate) mod kernel_versions;
 pub mod kernels;
 pub mod memory_errors;
@@ -107,6 +108,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),
         Box::new(root_jobs::RootJobsCheck),
+        Box::new(kernel_settings::KernelSettingsCheck),
     ]
 }
 
