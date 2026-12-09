@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Diagnostic checks for Linux Clinic: disk, boot, services, hygiene"
 
 [dependencies]
-clinic-core = { path = "../clinic-core", version = "0.5.0" }
+clinic-core = { path = "../clinic-core", version = "0.6.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
