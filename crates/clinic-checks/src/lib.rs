@@ -34,6 +34,7 @@ pub mod oom_kills;
 pub mod packages;
 pub mod ports;
 pub mod reboot_required;
+pub mod root_jobs;
 pub mod smart;
 pub mod ssh_perms;
 pub mod ssh_server;
@@ -105,6 +106,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(ssh_server::SshServerCheck),
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),
+        Box::new(root_jobs::RootJobsCheck),
     ]
 }
 
