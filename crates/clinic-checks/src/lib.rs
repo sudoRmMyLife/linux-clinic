@@ -7,6 +7,7 @@
 //!
 //! Adding a check: see CHECKS.md in the repository root.
 
+pub mod accounts;
 pub mod app_packages;
 pub mod artifacts;
 pub mod battery;
@@ -97,6 +98,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(firewall::FirewallCheck),
         Box::new(env_path::EnvPathCheck),
         Box::new(name_lookups::NameLookupsCheck),
+        Box::new(accounts::AccountsCheck),
     ]
 }
 

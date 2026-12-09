@@ -2887,9 +2887,10 @@ pub fn render_bundle(report: &BundleReport) -> String {
         a.administrators, a.can_log_in, hidden_note
     ));
     out.push_str(&format!(
-        "- Empty passwords: {} · Extra root-power accounts: {} · Passwordless root sudo: {} · Container-runtime group members: {} · System accounts with login shells: {}\n",
+        "- Empty passwords: {} · Extra root-power accounts: {} · Account-file faults: {} · Passwordless root sudo: {} · Container-runtime group members: {} · System accounts with login shells: {}\n",
         a.empty_passwords,
         a.extra_root_accounts,
+        a.account_faults,
         a.passwordless_root,
         a.root_equivalent_members,
         a.system_login_shells

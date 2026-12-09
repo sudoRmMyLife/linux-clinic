@@ -363,7 +363,14 @@ whose shell allows a login, members of the container-runtime
 groups (docker, lxd, incus-admin) that can control the machine
 without sudo, and recent failed login attempts. An empty
 password, another user id 0 account, and passwordless sudo
-are named as worth a look. Read-only: users reads the local
+are named as worth a look. The report also groups the
+provable faults in the account files (empty passwords,
+extra root-power accounts, shared user ids, missing
+login shells and home folders, a machine no account can
+administer); the accounts check in
+.BR "clinic check"
+scores those faults, while deliberate states such as
+passwordless sudo are explained here and stay unscored. Read-only: users reads the local
 account files (/etc/passwd, /etc/group, /etc/shadow,
 /etc/login.defs, the sudo rules) and the login records
 (lastlog, who, lastb), and changes nothing. The shadow file

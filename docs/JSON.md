@@ -581,6 +581,7 @@ counts, with null size and version.
 | `hidden_system_login_shells` | integer | Such accounts beyond the cap |
 | `extra_root_accounts` | array of strings | User id 0 accounts not named root, by name |
 | `empty_password_accounts` | array of strings | Accounts with an empty password, by name |
+| `faults` | array | Provable faults in the local account files, in fixed kind order; the accounts check scores these. Reports written before the field existed load with an empty array |
 | `root_equivalent_group_members` | array | Members of the docker, lxd, and incus-admin groups, by group then user |
 | `failed_logins` | object or null | Failed login pressure from the recent records; null when they could not be read |
 | `shadow_readable` | boolean | Whether /etc/shadow could be read |
@@ -618,6 +619,20 @@ Nested objects:
   folder does not exist).
 - `system_login_shells[]`: `name`, `uid`, `shell`,
   `password_status` (same values as above).
+- `faults[]`: `kind` (`empty-password-login`,
+  `empty-password-no-login`, `extra-root`,
+  `duplicate-uid`, `duplicate-name`, `missing-shell`,
+  `system-login-password`, `missing-home`,
+  `home-wrong-owner`, or `no-administrator`),
+  `accounts` (account names involved, at most 10;
+  empty for `no-administrator`, which is about the
+  machine as a whole), `detail` (plain-language
+  statement of the fault). Only states the evidence
+  proves become faults: the `no-administrator` kind
+  needs a readable shadow file before a locked root
+  password is claimed, and the designed
+  nobody/nfsnobody user id sharing is not a
+  `duplicate-uid`.
 - `root_equivalent_group_members[]`: `user`, `group`.
 - `failed_logins`: `sampled` (failed attempts in the records
   read), `sample_limit` (how many recent records are read at
@@ -1220,7 +1235,10 @@ Nested objects:
   `administrators` and `can_log_in` (counts over listed
   accounts; floors when `hidden_users` is above zero),
   `hidden_users`, `empty_passwords`,
-  `extra_root_accounts`, `passwordless_root`,
+  `extra_root_accounts`, `account_faults` (provable
+  account-file faults by kind, count only; reports
+  written before the field existed load with zero),
+  `passwordless_root`,
   `root_equivalent_members`, `system_login_shells`,
   `failed_logins_sampled` (null when the records could
   not be read), `shadow_readable`, `sudoers_readable`.

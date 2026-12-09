@@ -1691,6 +1691,7 @@ mod tests {
                 "hidden_system_login_shells",
                 "extra_root_accounts",
                 "empty_password_accounts",
+                "faults",
                 "root_equivalent_group_members",
                 "failed_logins",
                 "shadow_readable",
@@ -1801,7 +1802,28 @@ mod tests {
         assert_eq!(failed["top_user"], "root");
         assert_eq!(failed["top_user_count"], 1);
 
+        // Faults group the provable account-file faults in
+        // a fixed kind order: bob's empty password and
+        // missing home, the service account that can sign
+        // in like a person.
+        let faults = v["faults"].as_array().unwrap();
+        assert_eq!(faults.len(), 3);
+        expect_keys(&faults[0], &["kind", "accounts", "detail"]);
+        assert_eq!(faults[0]["kind"], "empty-password-login");
+        assert_eq!(faults[0]["accounts"], serde_json::json!(["bob"]));
+        assert_eq!(faults[1]["kind"], "system-login-password");
+        assert_eq!(faults[1]["accounts"], serde_json::json!(["svc"]));
+        assert_eq!(faults[2]["kind"], "missing-home");
+        assert_eq!(faults[2]["accounts"], serde_json::json!(["bob"]));
+
         assert_round_trip::<UsersReport>(&v);
+
+        // Reports written before the faults field existed
+        // still load, with an empty fault list.
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("faults");
+        let back: UsersReport = serde_json::from_value(old).unwrap();
+        assert!(back.faults.is_empty());
 
         // Without readable sudo rules the passwordless
         // fields are null, never absent, and rights come
@@ -1846,6 +1868,29 @@ mod tests {
         assert_eq!(value(&PasswordStatus::Locked), "locked");
         assert_eq!(value(&PasswordStatus::Empty), "empty");
         assert_eq!(value(&PasswordStatus::Unknown), "unknown");
+        use crate::users::AccountFaultKind;
+        assert_eq!(
+            value(&AccountFaultKind::EmptyPasswordLogin),
+            "empty-password-login"
+        );
+        assert_eq!(
+            value(&AccountFaultKind::EmptyPasswordNoLogin),
+            "empty-password-no-login"
+        );
+        assert_eq!(value(&AccountFaultKind::ExtraRoot), "extra-root");
+        assert_eq!(value(&AccountFaultKind::DuplicateUid), "duplicate-uid");
+        assert_eq!(value(&AccountFaultKind::DuplicateName), "duplicate-name");
+        assert_eq!(value(&AccountFaultKind::MissingShell), "missing-shell");
+        assert_eq!(
+            value(&AccountFaultKind::SystemLoginPassword),
+            "system-login-password"
+        );
+        assert_eq!(value(&AccountFaultKind::MissingHome), "missing-home");
+        assert_eq!(value(&AccountFaultKind::HomeWrongOwner), "home-wrong-owner");
+        assert_eq!(
+            value(&AccountFaultKind::NoAdministrator),
+            "no-administrator"
+        );
     }
 
     // ---- hardware ---------------------------------------------------------
@@ -3434,6 +3479,7 @@ mod tests {
                 "hidden_users",
                 "empty_passwords",
                 "extra_root_accounts",
+                "account_faults",
                 "passwordless_root",
                 "root_equivalent_members",
                 "system_login_shells",
@@ -3443,6 +3489,7 @@ mod tests {
             ],
         );
         assert_eq!(v["accounts"]["administrators"], 2);
+        assert_eq!(v["accounts"]["account_faults"], 2);
         assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
 
         let scheduled = &v["scheduled"];

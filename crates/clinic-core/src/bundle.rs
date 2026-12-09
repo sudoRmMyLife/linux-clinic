@@ -108,15 +108,23 @@ pub struct Redaction {
     /// The current user's home path, for example
     /// "/home/mehdi". Occurrences become "~".
     pub home: Option<String>,
-    /// Personal user names to replace with "user" wherever
-    /// they stand as a word. System names such as root are
-    /// never in this list.
+    /// Account names to replace with "user" wherever
+    /// they stand as a word: personal accounts, plus the
+    /// fault accounts the accounts check names in its
+    /// findings. The name root itself is never in this
+    /// list.
     pub usernames: Vec<String>,
 }
 
 impl Redaction {
     /// Redaction for the real system: the checked home path
-    /// and the personal account names from the users report.
+    /// and the account names from the users report. The
+    /// personal accounts are always covered; the names in
+    /// the fault lists join them, because the accounts
+    /// check names fault accounts (an extra root-power
+    /// account, a system account that can sign in) in its
+    /// finding titles, and no account name may ride into
+    /// the bundle through a copied title.
     pub fn system(users: &UsersReport) -> Self {
         let home = sys::home_dir_checked().map(|p| p.to_string_lossy().into_owned());
         let mut usernames: Vec<String> = users
@@ -125,6 +133,10 @@ impl Redaction {
             .filter(|u| u.uid >= users.uid_min && u.uid <= users.uid_max)
             .map(|u| u.name.clone())
             .collect();
+        usernames.extend(users.extra_root_accounts.iter().cloned());
+        usernames.extend(users.empty_password_accounts.iter().cloned());
+        usernames.extend(users.system_login_shells.iter().map(|s| s.name.clone()));
+        usernames.extend(users.faults.iter().flat_map(|f| f.accounts.iter().cloned()));
         if let Some(h) = &home {
             if let Some(name) = home_basename(h) {
                 if !usernames.iter().any(|u| u == name) {
@@ -133,6 +145,8 @@ impl Redaction {
             }
         }
         usernames.retain(|u| !u.is_empty() && u != "root");
+        usernames.sort();
+        usernames.dedup();
         usernames.sort_by_key(|u| std::cmp::Reverse(u.len()));
         Redaction { home, usernames }
     }
@@ -592,6 +606,12 @@ pub struct BundleAccounts {
     pub hidden_users: usize,
     pub empty_passwords: usize,
     pub extra_root_accounts: usize,
+    /// Provable account-file faults by kind (the accounts
+    /// check scores them). Count only; kinds and names
+    /// stay out of the bundle. Older reports without the
+    /// field load with zero.
+    #[serde(default)]
+    pub account_faults: usize,
     /// Accounts sudo lets run any command as root without
     /// a password.
     pub passwordless_root: usize,
@@ -1105,6 +1125,7 @@ pub fn build_bundle(
         hidden_users: u.hidden_users,
         empty_passwords: u.empty_password_accounts.len(),
         extra_root_accounts: u.extra_root_accounts.len(),
+        account_faults: u.faults.len(),
         passwordless_root: u
             .users
             .iter()
@@ -1303,8 +1324,8 @@ pub fn build_bundle(
             redactions: vec![
                 "Home paths shortened to ~".to_string(),
                 "Other home folders shown as /home/user".to_string(),
-                "Personal user names in the remaining text replaced with user".to_string(),
-                "Personal user names inside finding ids replaced the same way".to_string(),
+                "Account names in the remaining text replaced with user".to_string(),
+                "Account names inside finding ids replaced the same way".to_string(),
             ],
         },
         unavailable: unavailable_all,
@@ -1868,6 +1889,18 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         hidden_system_login_shells: 0,
         extra_root_accounts: vec!["backuproot".to_string()],
         empty_password_accounts: vec!["alice".to_string()],
+        faults: vec![
+            crate::users::AccountFault {
+                kind: crate::users::AccountFaultKind::ExtraRoot,
+                accounts: vec!["backuproot".to_string()],
+                detail: "backuproot has user id 0 under another name.".to_string(),
+            },
+            crate::users::AccountFault {
+                kind: crate::users::AccountFaultKind::EmptyPasswordLogin,
+                accounts: vec!["alice".to_string()],
+                detail: "alice has an empty password.".to_string(),
+            },
+        ],
         root_equivalent_group_members: vec![RootEquivalentMember {
             user: "mehdi".to_string(),
             group: "docker".to_string(),
@@ -2199,6 +2232,26 @@ mod tests {
     }
 
     #[test]
+    fn fault_account_names_are_redacted() {
+        // The accounts check names fault accounts in its
+        // finding titles, and the bundle copies titles.
+        // The system redaction must cover those names,
+        // including an extra root-power account and a
+        // system account, not only personal accounts.
+        let f = fixture_reports();
+        let r = Redaction::system(&f.users);
+        assert_eq!(
+            r.redact("Another account holds full root power: backuproot"),
+            "Another account holds full root power: user"
+        );
+        assert_eq!(
+            r.redact("system account with login shell and password: svc"),
+            "system account with login shell and password: user"
+        );
+        assert_eq!(r.redact("the root filesystem"), "the root filesystem");
+    }
+
+    #[test]
     fn accounts_are_counts_only() {
         let b = fixture_bundle();
         assert_eq!(b.accounts.human_accounts, 2);
@@ -2206,6 +2259,7 @@ mod tests {
         assert_eq!(b.accounts.can_log_in, 3);
         assert_eq!(b.accounts.empty_passwords, 1);
         assert_eq!(b.accounts.extra_root_accounts, 1);
+        assert_eq!(b.accounts.account_faults, 2);
         assert_eq!(b.accounts.passwordless_root, 1);
         assert_eq!(b.accounts.root_equivalent_members, 1);
         assert_eq!(b.accounts.system_login_shells, 1);

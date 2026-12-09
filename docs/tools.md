@@ -396,6 +396,21 @@ the commands it suggests are printed, never run, and the
 fixable findings (SSH key permissions and friends) stay with
 `clinic check`.
 
+The report also groups the provable faults in the account
+files: empty passwords, extra root-power accounts, shared
+user ids, duplicate names, missing login shells, system
+accounts that can sign in like a person, missing or wrongly
+owned home folders, and a machine no account can administer.
+The `accounts` check in `clinic check` scores those faults
+from the same list, so a machine with a passwordless account
+no longer scores clean while this tool explains why.
+Deliberate states stay explained here and unscored:
+passwordless sudo (cloud images ship it on purpose),
+container-runtime group membership, a root password login,
+and expired passwords. The check is report only with the
+exact repair commands, because a wrong edit to the account
+files can lock every account out.
+
 ## `clinic hardware`
 
 What this machine is made of, and how its parts are holding

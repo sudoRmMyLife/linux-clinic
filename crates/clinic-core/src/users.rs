@@ -22,6 +22,17 @@
 //! When the rules cannot be read (they need administrator
 //! access), rights fall back to the standard administrator
 //! groups (sudo, wheel, admin) and the report says so.
+//!
+//! The report also groups the provable faults in the
+//! account files (empty passwords on accounts that can
+//! log in, extra root-power accounts, shared user ids,
+//! missing login shells and home folders, a machine no
+//! account can administer). The accounts check scores
+//! those faults, so a machine with a passwordless account
+//! no longer scores clean while this tool explains why.
+//! Deliberate states (passwordless sudo on a cloud image,
+//! container-runtime group membership, a root password
+//! login) are explained here and stay unscored.
 
 use std::collections::{HashMap, HashSet};
 
@@ -145,6 +156,57 @@ pub struct RootEquivalentMember {
     pub group: String,
 }
 
+/// A provable fault in the local account files. Faults are
+/// the states the evidence proves wrong (an empty password
+/// on an account that can log in, a second root-power
+/// account, a login shell that does not exist), as opposed
+/// to deliberate states the report only explains, such as
+/// passwordless sudo on a cloud image or membership in a
+/// container-runtime group. The accounts check scores
+/// faults; deliberate states stay unscored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccountFaultKind {
+    /// An account that can log in has an empty password.
+    EmptyPasswordLogin,
+    /// An account has an empty password, but its shell
+    /// refuses login or the account has expired.
+    EmptyPasswordNoLogin,
+    /// An account other than root holds user id 0.
+    ExtraRoot,
+    /// Two account names share one user id.
+    DuplicateUid,
+    /// One account name appears more than once.
+    DuplicateName,
+    /// The recorded login shell does not exist or is not
+    /// executable, so no login session can start.
+    MissingShell,
+    /// A system account has a login shell and a password
+    /// set, so it can log in like a person.
+    SystemLoginPassword,
+    /// An account with a login shell has no home folder
+    /// at the recorded path.
+    MissingHome,
+    /// The home folder of an account with a login shell
+    /// belongs to a different user.
+    HomeWrongOwner,
+    /// No account can administer the machine: the root
+    /// account is missing, or its password is locked and
+    /// no personal account holds administrator rights.
+    NoAdministrator,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountFault {
+    pub kind: AccountFaultKind,
+    /// Accounts involved, by name, at most 10. Empty for
+    /// the no-administrator fault, which is about the
+    /// machine as a whole.
+    pub accounts: Vec<String>,
+    /// Plain-language statement of what is wrong.
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FailedLogins {
     /// Failed attempts in the records read.
@@ -195,6 +257,13 @@ pub struct UsersReport {
     pub extra_root_accounts: Vec<String>,
     /// Accounts with an empty password, by name.
     pub empty_password_accounts: Vec<String>,
+    /// Provable faults in the local account files, in a
+    /// fixed kind order. The accounts check scores these;
+    /// empty when the account files hold no fault the
+    /// evidence can prove. Older reports without the
+    /// field load with an empty list.
+    #[serde(default)]
+    pub faults: Vec<AccountFault>,
     /// Members of groups that can take over the machine
     /// through a container runtime (docker, lxd,
     /// incus-admin), by group then user.
@@ -923,6 +992,185 @@ fn shell_allows_login(shell: &str, probes: &UserProbes) -> bool {
     !BLOCKED_SHELLS.contains(&base) && (probes.shell_exists)(shell)
 }
 
+/// Fault evidence gathered during collection, before the
+/// faults are grouped and worded.
+struct FaultEvidence<'a> {
+    accounts_read: bool,
+    extra_roots: &'a [String],
+    empty_login: &'a [String],
+    empty_nologin: &'a [String],
+    duplicate_uid_groups: &'a [(u32, Vec<String>)],
+    duplicate_names: &'a [String],
+    missing_shell: &'a [String],
+    system_login_password: &'a [String],
+    missing_home: &'a [String],
+    wrong_owner: &'a [String],
+    human_accounts: usize,
+    any_human_admin: bool,
+    root_accounts: usize,
+    /// Some user id 0 account can log in with a set
+    /// password, so an administrator path exists even
+    /// without sudo rights.
+    root_password_login: bool,
+    shadow_readable: bool,
+}
+
+/// Group fault evidence into faults in a fixed kind
+/// order. Only states the evidence proves become faults:
+/// the no-administrator fault needs the shadow file
+/// readable before a locked root password can be
+/// claimed, and an unreadable account list proves
+/// nothing at all.
+fn build_faults(ev: FaultEvidence) -> Vec<AccountFault> {
+    if !ev.accounts_read {
+        return Vec::new();
+    }
+    let mut faults: Vec<AccountFault> = Vec::new();
+    fn push(
+        faults: &mut Vec<AccountFault>,
+        kind: AccountFaultKind,
+        names: &[String],
+        detail: String,
+    ) {
+        if names.is_empty() {
+            return;
+        }
+        let mut accounts: Vec<String> = names.to_vec();
+        accounts.sort();
+        accounts.dedup();
+        accounts.truncate(10);
+        faults.push(AccountFault {
+            kind,
+            accounts,
+            detail,
+        });
+    }
+
+    push(
+        &mut faults,
+        AccountFaultKind::ExtraRoot,
+        ev.extra_roots,
+        format!(
+            "{} {} user id 0 under another name, which is the same full power as root.",
+            name_list(ev.extra_roots, ev.extra_roots.len(), 4),
+            plural(ev.extra_roots.len(), "has", "have")
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::EmptyPasswordLogin,
+        ev.empty_login,
+        format!(
+            "{} {} an empty password and a shell that allows login, so anyone at the login prompt can sign in without one.",
+            name_list(ev.empty_login, ev.empty_login.len(), 4),
+            plural(ev.empty_login.len(), "has", "have")
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::EmptyPasswordNoLogin,
+        ev.empty_nologin,
+        format!(
+            "{} {} an empty password. The shell refuses login or the account has expired, so the login prompt cannot use it today; setting or locking the password removes the doubt.",
+            name_list(ev.empty_nologin, ev.empty_nologin.len(), 4),
+            plural(ev.empty_nologin.len(), "has", "have")
+        ),
+    );
+    if ev.root_accounts == 0 {
+        faults.push(AccountFault {
+            kind: AccountFaultKind::NoAdministrator,
+            accounts: Vec::new(),
+            detail: "The account list holds no root account (user id 0). Tools that look up the root account fail, and a root login session cannot start.".to_string(),
+        });
+    } else if ev.human_accounts > 0
+        && !ev.any_human_admin
+        && !ev.root_password_login
+        && ev.shadow_readable
+    {
+        faults.push(AccountFault {
+            kind: AccountFaultKind::NoAdministrator,
+            accounts: Vec::new(),
+            detail: "No account can administer this machine: the root password is locked and no personal account holds administrator rights.".to_string(),
+        });
+    }
+    if !ev.duplicate_uid_groups.is_empty() {
+        let groups: Vec<String> = ev
+            .duplicate_uid_groups
+            .iter()
+            .map(|(uid, names)| format!("user id {} is shared by {}", uid, names.join(", ")))
+            .collect();
+        let accounts: Vec<String> = ev
+            .duplicate_uid_groups
+            .iter()
+            .flat_map(|(_, names)| names.iter().cloned())
+            .collect();
+        push(
+            &mut faults,
+            AccountFaultKind::DuplicateUid,
+            &accounts,
+            format!(
+                "{}. Files belong to the user id, so each name owns the other name's files.",
+                groups.join("; ")
+            ),
+        );
+    }
+    push(
+        &mut faults,
+        AccountFaultKind::DuplicateName,
+        ev.duplicate_names,
+        format!(
+            "{} {} more than once in the account list; account lookups only ever see the first record, so the later record is dead weight that confuses every tool reading the list.",
+            name_list(ev.duplicate_names, ev.duplicate_names.len(), 4),
+            plural(ev.duplicate_names.len(), "appears", "appear")
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::MissingShell,
+        ev.missing_shell,
+        format!(
+            "The login shell recorded for {} does not exist or is not executable, so a login session cannot start. The usual cause is a shell package that was removed after the account was set to use it.",
+            name_list(ev.missing_shell, ev.missing_shell.len(), 4)
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::SystemLoginPassword,
+        ev.system_login_password,
+        format!(
+            "{} {} system {} with a login shell and a password set, so {} can log in like a person. Service accounts normally refuse login.",
+            name_list(
+                ev.system_login_password,
+                ev.system_login_password.len(),
+                4
+            ),
+            plural(ev.system_login_password.len(), "is a", "are"),
+            plural(ev.system_login_password.len(), "account", "accounts"),
+            plural(ev.system_login_password.len(), "it", "they")
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::MissingHome,
+        ev.missing_home,
+        format!(
+            "{} {} no home folder at the path in the account list, so a normal login session cannot start there.",
+            name_list(ev.missing_home, ev.missing_home.len(), 4),
+            plural(ev.missing_home.len(), "has", "have")
+        ),
+    );
+    push(
+        &mut faults,
+        AccountFaultKind::HomeWrongOwner,
+        ev.wrong_owner,
+        format!(
+            "The home folder of {} belongs to a different user, which can break the login session and SSH key login.",
+            name_list(ev.wrong_owner, ev.wrong_owner.len(), 4)
+        ),
+    );
+    faults
+}
+
 /// Build a report from raw account files and command output.
 pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
     let now = input.now_unix;
@@ -1004,6 +1252,15 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
     let mut extra_root_accounts: Vec<String> = Vec::new();
     let mut empty_password_accounts: Vec<String> = Vec::new();
     let mut root_equivalent: Vec<RootEquivalentMember> = Vec::new();
+    // Fault evidence, grouped by kind after the loop.
+    let mut fault_empty_login: Vec<String> = Vec::new();
+    let mut fault_empty_nologin: Vec<String> = Vec::new();
+    let mut fault_missing_shell: Vec<String> = Vec::new();
+    let mut fault_missing_home: Vec<String> = Vec::new();
+    let mut fault_wrong_owner: Vec<String> = Vec::new();
+    let mut fault_system_login_password: Vec<String> = Vec::new();
+    let mut any_human_admin = false;
+    let mut root_password_login = false;
 
     let mut sorted_accounts: Vec<&RawAccount> = accounts.iter().collect();
     sorted_accounts.sort_by(|a, b| a.uid.cmp(&b.uid).then_with(|| a.name.cmp(&b.name)));
@@ -1020,6 +1277,29 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         }
         if status == PasswordStatus::Empty {
             empty_password_accounts.push(name.clone());
+        }
+        let account_expired = account_expires.map(|e| e <= now).unwrap_or(false);
+        if status == PasswordStatus::Empty {
+            if can_log_in && !account_expired {
+                fault_empty_login.push(name.clone());
+            } else {
+                fault_empty_nologin.push(name.clone());
+            }
+        }
+        let shell_base = shell.rsplit('/').next().unwrap_or_default();
+        if !BLOCKED_SHELLS.contains(&shell_base) && !(probes.shell_exists)(&shell) {
+            fault_missing_shell.push(name.clone());
+        }
+        if account.uid != 0
+            && !is_human(account.uid)
+            && can_log_in
+            && status == PasswordStatus::Set
+            && !account_expired
+        {
+            fault_system_login_password.push(name.clone());
+        }
+        if account.uid == 0 && can_log_in && status == PasswordStatus::Set {
+            root_password_login = true;
         }
         for group in ROOT_EQUIVALENT_GROUPS {
             if group_names.contains(group) {
@@ -1088,12 +1368,28 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
                 (!via.is_empty(), via, None, None, false)
             };
 
+        if account.uid != 0 && is_administrator {
+            any_human_admin = true;
+        }
         let (last_login_unix, last_login_from) = match lastlog.get(&account.name) {
             Some(LastLoginState::Seen { unix, from }) => (*unix, from.clone()),
             _ => (None, None),
         };
         let sessions_now = sessions.get(&account.name).copied().unwrap_or(0);
         let (home_exists, home_owned_by_user) = (probes.home_state)(&account.home, account.uid);
+        // Home faults judge accounts whose shell intends
+        // a login, even when the shell program itself is
+        // missing or the account has expired: both faults
+        // are worth naming, and the home is still broken
+        // after the shell is fixed or the account is
+        // extended.
+        if !BLOCKED_SHELLS.contains(&shell_base) {
+            if !home_exists {
+                fault_missing_home.push(name.clone());
+            } else if home_owned_by_user == Some(false) {
+                fault_wrong_owner.push(name.clone());
+            }
+        }
 
         users.push(UserEntry {
             name,
@@ -1127,6 +1423,62 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
     empty_password_accounts.sort();
     system_login_shells.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.uid.cmp(&b.uid)));
     root_equivalent.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| a.user.cmp(&b.user)));
+
+    // Duplicate user ids and names, judged on the raw
+    // records so system accounts count too. User id 0 is
+    // the extra-root fault, not a duplicate. The nobody
+    // and nfsnobody pair shares 65534 by design on the
+    // Fedora family, so that one pair stays quiet.
+    let mut names_by_uid: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut count_by_name: HashMap<String, usize> = HashMap::new();
+    for account in &accounts {
+        names_by_uid
+            .entry(account.uid)
+            .or_default()
+            .push(cap_display(&account.name, 64));
+        *count_by_name
+            .entry(cap_display(&account.name, 64))
+            .or_default() += 1;
+    }
+    let mut duplicate_uid_groups: Vec<(u32, Vec<String>)> = names_by_uid
+        .into_iter()
+        .filter_map(|(uid, mut names)| {
+            names.sort();
+            names.dedup();
+            let designed_pair =
+                uid == 65534 && names.iter().all(|n| n == "nobody" || n == "nfsnobody");
+            if uid != 0 && names.len() > 1 && !designed_pair {
+                Some((uid, names))
+            } else {
+                None
+            }
+        })
+        .collect();
+    duplicate_uid_groups.sort_by_key(|(uid, _)| *uid);
+    let mut duplicate_names: Vec<String> = count_by_name
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(name, _)| name)
+        .collect();
+    duplicate_names.sort();
+
+    let faults = build_faults(FaultEvidence {
+        accounts_read,
+        extra_roots: &extra_root_accounts,
+        empty_login: &fault_empty_login,
+        empty_nologin: &fault_empty_nologin,
+        duplicate_uid_groups: &duplicate_uid_groups,
+        duplicate_names: &duplicate_names,
+        missing_shell: &fault_missing_shell,
+        system_login_password: &fault_system_login_password,
+        missing_home: &fault_missing_home,
+        wrong_owner: &fault_wrong_owner,
+        human_accounts,
+        any_human_admin,
+        root_accounts,
+        root_password_login,
+        shadow_readable,
+    });
     let hidden_users = users.len().saturating_sub(MAX_USERS);
     users.truncate(MAX_USERS);
     let hidden_system_login_shells = system_login_shells.len().saturating_sub(MAX_SYSTEM_SHELLS);
@@ -1210,15 +1562,16 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
             .map(|(n, _)| n.clone())
             .collect(),
     };
-    let (verdict, notes) = assess(
-        &users,
-        &system_login_shells,
-        &extra_root_accounts,
-        &empty_password_accounts,
-        &root_equivalent,
-        failed_logins.as_ref(),
-        &facts,
-    );
+    let (verdict, notes) = assess(AssessInput {
+        users: &users,
+        system_shells: &system_login_shells,
+        extra_roots: &extra_root_accounts,
+        empty_passwords: &empty_password_accounts,
+        root_equivalent: &root_equivalent,
+        faults: &faults,
+        failed: failed_logins.as_ref(),
+        facts: &facts,
+    });
 
     UsersReport {
         schema_version: default_schema_version(),
@@ -1238,6 +1591,7 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         hidden_system_login_shells,
         extra_root_accounts,
         empty_password_accounts,
+        faults,
         root_equivalent_group_members: root_equivalent,
         failed_logins,
         shadow_readable,
@@ -1256,15 +1610,30 @@ struct AssessFacts {
     never_logged_in: HashSet<String>,
 }
 
-fn assess(
-    users: &[UserEntry],
-    system_shells: &[SystemShellEntry],
-    extra_roots: &[String],
-    empty_passwords: &[String],
-    root_equivalent: &[RootEquivalentMember],
-    failed: Option<&FailedLogins>,
-    facts: &AssessFacts,
-) -> (String, Vec<Note>) {
+/// Everything the assessment reads, grouped so the
+/// signature stays honest as the report grows.
+struct AssessInput<'a> {
+    users: &'a [UserEntry],
+    system_shells: &'a [SystemShellEntry],
+    extra_roots: &'a [String],
+    empty_passwords: &'a [String],
+    root_equivalent: &'a [RootEquivalentMember],
+    faults: &'a [AccountFault],
+    failed: Option<&'a FailedLogins>,
+    facts: &'a AssessFacts,
+}
+
+fn assess(input: AssessInput) -> (String, Vec<Note>) {
+    let AssessInput {
+        users,
+        system_shells,
+        extra_roots,
+        empty_passwords,
+        root_equivalent,
+        faults,
+        failed,
+        facts,
+    } = input;
     if !facts.accounts_read {
         return (
             "No account data".to_string(),
@@ -1380,6 +1749,25 @@ fn assess(
         });
     }
 
+    // Faults the notes above do not already word: shared
+    // user ids, repeated names, missing login shells,
+    // and a missing root account. The fault detail is
+    // the note, so the two never disagree.
+    for fault in faults {
+        let uncovered = matches!(
+            fault.kind,
+            AccountFaultKind::DuplicateUid
+                | AccountFaultKind::DuplicateName
+                | AccountFaultKind::MissingShell
+        ) || (fault.kind == AccountFaultKind::NoAdministrator && root.is_none());
+        if uncovered {
+            notes.push(Note {
+                level: NoteLevel::Look,
+                text: fault.detail.clone(),
+            });
+        }
+    }
+
     // Passwordless full sudo.
     let pwless_root: Vec<String> = humans
         .iter()
@@ -1474,35 +1862,20 @@ fn assess(
         });
     }
 
-    // Home folders that break a normal session.
-    let missing_homes: Vec<String> = login_humans
-        .iter()
-        .filter(|u| !u.home_exists)
-        .map(|u| u.name.clone())
-        .collect();
-    if !missing_homes.is_empty() {
-        notes.push(Note {
-            level: NoteLevel::Watch,
-            text: format!(
-                "{} {} no home folder at the path in the account list, so a normal login session cannot start there.",
-                name_list(&missing_homes, missing_homes.len(), 4),
-                plural(missing_homes.len(), "has", "have")
-            ),
-        });
-    }
-    let wrong_owner: Vec<String> = login_humans
-        .iter()
-        .filter(|u| u.home_owned_by_user == Some(false))
-        .map(|u| u.name.clone())
-        .collect();
-    if !wrong_owner.is_empty() {
-        notes.push(Note {
-            level: NoteLevel::Watch,
-            text: format!(
-                "The home folder of {} belongs to a different user, which can break login and SSH keys.",
-                name_list(&wrong_owner, wrong_owner.len(), 4)
-            ),
-        });
+    // Home folders that break a normal session. The
+    // faults judge login-intended shells, so an account
+    // whose shell program is also missing still gets its
+    // home named here.
+    for fault in faults {
+        if matches!(
+            fault.kind,
+            AccountFaultKind::MissingHome | AccountFaultKind::HomeWrongOwner
+        ) {
+            notes.push(Note {
+                level: NoteLevel::Watch,
+                text: fault.detail.clone(),
+            });
+        }
     }
 
     // Expired accounts and passwords.
@@ -1910,6 +2283,19 @@ btmp begins Sun Dec  6 22:12:12 2026
 
         assert_eq!(report.extra_root_accounts, ["toor"]);
         assert_eq!(report.empty_password_accounts, ["bob"]);
+        let fault_kinds: Vec<AccountFaultKind> = report.faults.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            fault_kinds,
+            [
+                AccountFaultKind::ExtraRoot,
+                AccountFaultKind::EmptyPasswordLogin,
+                AccountFaultKind::SystemLoginPassword,
+                AccountFaultKind::MissingHome,
+                AccountFaultKind::HomeWrongOwner,
+            ]
+        );
+        assert_eq!(report.faults[1].accounts, ["bob"]);
+        assert!(report.faults[1].detail.contains("empty password"));
         let shells: Vec<&str> = report
             .system_login_shells
             .iter()

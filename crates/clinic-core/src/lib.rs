@@ -102,5 +102,5 @@ pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use startup::{collect_startup, StartupOptions, StartupReport};
-pub use users::{collect_users, PasswordStatus, UsersReport};
+pub use users::{collect_users, AccountFault, AccountFaultKind, PasswordStatus, UsersReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};
