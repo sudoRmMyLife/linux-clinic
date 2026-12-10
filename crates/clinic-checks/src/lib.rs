@@ -10,6 +10,7 @@
 pub mod accounts;
 pub mod app_packages;
 pub mod artifacts;
+pub mod autostart;
 pub mod battery;
 pub mod boot_blame;
 pub mod boot_entries;
@@ -95,6 +96,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
+        Box::new(autostart::AutostartCheck),
         Box::new(oom_kills::OomKillsCheck),
         Box::new(reboot_required::RebootRequiredCheck),
         Box::new(battery::BatteryHealthCheck),

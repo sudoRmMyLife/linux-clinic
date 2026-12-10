@@ -750,7 +750,11 @@ Startup reads the entry files only: it never runs the
 programs they name and changes nothing. Switching an
 entry off stays a desktop settings choice. Systemd user
 services also start at login (`clinic services` lists
-them), and work on a schedule is `clinic jobs`.
+them), and work on a schedule is `clinic jobs`. The
+checkup weighs the broken entries: the `autostart`
+check scores each login program that never starts and
+offers to move your own dead entry files to the trash,
+with undo putting them back.
 
 ## `clinic bundle`
 
