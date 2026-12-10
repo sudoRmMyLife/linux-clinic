@@ -15,6 +15,7 @@ pub mod boot_blame;
 pub mod boot_entries;
 pub mod cache_hogs;
 pub mod coredumps;
+pub mod credential_perms;
 pub mod deleted_open;
 pub mod disk_encryption;
 pub mod disk_pressure;
@@ -102,6 +103,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(time_locale::TimeLocaleCheck),
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(gnupg_perms::GnupgPermsCheck),
+        Box::new(credential_perms::CredentialPermsCheck),
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
         Box::new(firewall::FirewallCheck),
