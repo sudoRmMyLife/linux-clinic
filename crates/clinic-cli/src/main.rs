@@ -71,13 +71,19 @@ enum Commands {
     },
     /// Undo the last applied fix
     Undo,
-    /// Share your score: SVG card file, or a text card with --term
+    /// Share your score: SVG card file, a README badge with --badge,
+    /// or a text card with --term
     Card {
         /// Print a compact text card for terminals and chat instead of
         /// writing an SVG file (color on a TTY, plain when piped)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "badge")]
         term: bool,
-        /// Output file (default: clinic-card.svg, or stdout with --term)
+        /// Write a small SVG badge for a README or dotfiles repo
+        /// (score and mood, colored by mood; rerun to refresh it)
+        #[arg(long)]
+        badge: bool,
+        /// Output file (default: clinic-card.svg, clinic-badge.svg
+        /// with --badge, or stdout with --term)
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
         /// Use demo data instead of scanning this machine (changes nothing)
@@ -356,11 +362,16 @@ fn run() -> Result<()> {
             require_home()?;
             cmd_undo(config_path)
         }
-        Some(Commands::Card { term, out, demo }) => {
+        Some(Commands::Card {
+            term,
+            badge,
+            out,
+            demo,
+        }) => {
             if !demo {
                 require_home()?;
             }
-            cmd_card(config_path, term, out, demo)
+            cmd_card(config_path, term, badge, out, demo)
         }
         Some(Commands::Demo) => {
             if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -967,10 +978,49 @@ fn term_use_color() -> bool {
 fn cmd_card(
     config_path: Option<&std::path::Path>,
     term: bool,
+    badge: bool,
     out: Option<PathBuf>,
     demo: bool,
 ) -> Result<()> {
     let report = report_for(config_path, demo, false)?;
+    if badge {
+        // The badge run records no snapshot, so the trend compares
+        // against the newest checkup recorded earlier. Demo data
+        // never borrows this machine's history.
+        let trend = if demo {
+            None
+        } else {
+            clinic_core::snapshot::SnapshotStore::system()
+                .last()
+                .map(|last| card::BadgeTrend {
+                    delta: report.score.total as i32 - last.score_total as i32,
+                    previous_unix: last.taken_at_unix,
+                })
+        };
+        let path = out.unwrap_or_else(|| PathBuf::from("clinic-badge.svg"));
+        std::fs::write(&path, card::render_badge(&report, trend.as_ref())).map_err(|e| {
+            anyhow::anyhow!(
+                "could not write {} (current directory: {}): {}",
+                path.display(),
+                std::env::current_dir()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|_| "unknown".to_string()),
+                e
+            )
+        })?;
+        println!(
+            "Wrote {} (score {}/100, {}). Share it anywhere.",
+            path.display(),
+            report.score.total,
+            report.score.mood.label()
+        );
+        println!(
+            "Put it in a README: ![Linux Clinic health score]({})",
+            path.display()
+        );
+        println!("The badge is a snapshot of this checkup; rerun the command to refresh it.");
+        return Ok(());
+    }
     if term {
         match out {
             Some(path) => {
@@ -1125,6 +1175,64 @@ mod man_page_tests {
         assert!(
             !MAN_PAGE.contains('\u{2014}'),
             "man page contains an em dash"
+        );
+    }
+}
+
+#[cfg(test)]
+mod packaging_tests {
+    const PKGBUILD: &str = include_str!("../../../packaging/aur/PKGBUILD");
+    const SRCINFO: &str = include_str!("../../../packaging/aur/.SRCINFO");
+
+    fn pkgbuild_value(key: &str) -> String {
+        PKGBUILD
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{key}=")))
+            .unwrap_or_else(|| panic!("PKGBUILD has no {key}"))
+            .trim()
+            .trim_matches(|c| c == '\'' || c == '"' || c == '(' || c == ')')
+            .to_string()
+    }
+
+    fn srcinfo_value(key: &str) -> String {
+        SRCINFO
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix(&format!("{key} = "))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| panic!(".SRCINFO has no {key}"))
+    }
+
+    #[test]
+    fn aur_files_name_the_current_version() {
+        // The AUR files carry the version by hand while every other
+        // format reads Cargo.toml, so they drift unless a test pins
+        // them together. A release bump moves all three at once.
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            pkgbuild_value("pkgver"),
+            version,
+            "PKGBUILD pkgver drifted from the workspace version"
+        );
+        assert_eq!(
+            srcinfo_value("pkgver"),
+            version,
+            ".SRCINFO pkgver drifted; regenerate it with makepkg --printsrcinfo"
+        );
+        assert!(
+            srcinfo_value("source").contains(&format!("v{version}.tar.gz")),
+            ".SRCINFO source does not name the v{version} tarball"
+        );
+    }
+
+    #[test]
+    fn aur_files_agree_on_the_tarball_checksum() {
+        assert_eq!(
+            pkgbuild_value("sha256sums"),
+            srcinfo_value("sha256sums"),
+            "PKGBUILD and .SRCINFO checksums disagree"
         );
     }
 }

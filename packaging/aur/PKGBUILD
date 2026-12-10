@@ -1,6 +1,6 @@
 # Maintainer: Mehdi Rajabi <erfankqz@gmail.com>
 pkgname=linux-clinic
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Linux health check and system cleaner: health score, plain-language diagnosis, safe fixes with undo"
 arch=('x86_64' 'aarch64')
@@ -10,39 +10,32 @@ depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 optdepends=('smartmontools: drive health checks from SMART data')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/sudoRmMyLife/linux-clinic/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('d64e538309e4fa2de9b2dbdd94133a73fc5491e8c8b79ea665a6b1e799bcc33f')
+sha256sums=('1c22cb05e009ac83f34bbcc1a0247428f8cd66b6dcdc99b2afe4471d74e19443')
 
 prepare() {
   cd "$pkgname-$pkgver"
-  # The v0.3.0 lockfile predates the version bump, so fetch refreshes
-  # the workspace entries before the offline build.
-  cargo fetch --target "$(rustc -vV | sed -n 's/host: //p')"
+  # Fetch the dependencies the lockfile names, so the build and the
+  # test run can stay offline.
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
   cd "$pkgname-$pkgver"
-  CARGO_TARGET_DIR=target cargo build --release --offline -p clinic
+  CARGO_TARGET_DIR=target cargo build --release --offline --locked -p clinic
 }
 
 check() {
   cd "$pkgname-$pkgver"
-  CARGO_TARGET_DIR=target cargo test --release --offline --workspace
+  CARGO_TARGET_DIR=target cargo test --release --offline --locked --workspace
 }
 
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 "target/release/clinic" "$pkgdir/usr/bin/clinic"
-  # The v0.3.0 tarball predates the man page; install it when the
-  # source carries one. Drop the guard at the next version bump.
-  if [[ -f docs/clinic.1 ]]; then
-    install -Dm644 docs/clinic.1 "$pkgdir/usr/share/man/man1/clinic.1"
-  fi
-  # Same for the shell completions: present from the next release on.
-  if [[ -d completions ]]; then
-    install -Dm644 completions/clinic.bash "$pkgdir/usr/share/bash-completion/completions/clinic"
-    install -Dm644 completions/clinic.zsh "$pkgdir/usr/share/zsh/site-functions/_clinic"
-    install -Dm644 completions/clinic.fish "$pkgdir/usr/share/fish/vendor_completions.d/clinic.fish"
-  fi
+  install -Dm644 docs/clinic.1 "$pkgdir/usr/share/man/man1/clinic.1"
+  install -Dm644 completions/clinic.bash "$pkgdir/usr/share/bash-completion/completions/clinic"
+  install -Dm644 completions/clinic.zsh "$pkgdir/usr/share/zsh/site-functions/_clinic"
+  install -Dm644 completions/clinic.fish "$pkgdir/usr/share/fish/vendor_completions.d/clinic.fish"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"

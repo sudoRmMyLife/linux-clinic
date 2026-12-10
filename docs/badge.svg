@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="197" height="28" viewBox="0 0 197 28" role="img" aria-label="Linux Clinic health score 54 out of 100, Sluggish, on Arch Linux, 2026-12-04.">
+<title>Linux Clinic health score 54 out of 100, Sluggish, on Arch Linux, 2026-12-04.</title>
+<desc>A Linux Clinic health score badge: 54 of 100 (Sluggish) on Arch Linux, 2026-12-04. Generated locally by Linux Clinic; rerun clinic card --badge to refresh it.</desc>
+<defs>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/>
+<stop offset="0.5" stop-color="#ffffff" stop-opacity="0.02"/>
+<stop offset="1" stop-color="#000000" stop-opacity="0.10"/>
+</linearGradient>
+<clipPath id="round"><rect width="197" height="28" rx="4"/></clipPath>
+</defs>
+<g clip-path="url(#round)">
+<rect width="95" height="28" fill="#0b2530"/>
+<rect x="95" width="102" height="28" fill="#fbbf24"/>
+<rect width="197" height="28" fill="url(#sheen)"/>
+</g>
+<g transform="translate(5,4)">
+<ellipse cx="8" cy="11" rx="6.5" ry="9" fill="#0f172a" stroke="#2dd4bf" stroke-opacity="0.5"/>
+<ellipse cx="8" cy="14.5" rx="3.6" ry="5" fill="#f8fafc"/>
+<polygon points="6.4,7.6 9.6,7.6 8,9.6" fill="#f59e0b"/>
+<circle cx="5.8" cy="6.4" r="1.1" fill="#f8fafc"/>
+<circle cx="10.2" cy="6.4" r="1.1" fill="#f8fafc"/>
+</g>
+<text x="58.5" y="18" text-anchor="middle" textLength="58.8" lengthAdjust="spacingAndGlyphs" font-family="Verdana, 'DejaVu Sans', Geneva, Tahoma, sans-serif" font-size="11" font-weight="700" fill="#e6fffa">linux clinic</text>
+<text x="146.0" y="18" text-anchor="middle" textLength="87.5" lengthAdjust="spacingAndGlyphs" font-family="Verdana, 'DejaVu Sans', Geneva, Tahoma, sans-serif" font-size="11" font-weight="700" fill="#10202a">54/100 Sluggish</text>
+</svg>

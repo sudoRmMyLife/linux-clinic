@@ -159,6 +159,15 @@ Write a shareable score card as an SVG file
 .RB ( clinic\-card.svg
 by default), showing the score, per-category bars, and top findings.
 .TP
+.B \-\-badge
+Write a small two-segment SVG badge
+.RB ( clinic\-badge.svg
+by default) for a README or dotfiles repository: the score and mood,
+colored by mood, with the movement since the last recorded checkup
+when the score changed. The badge is a snapshot of this checkup;
+rerun the command to refresh it. The command prints the Markdown
+line that embeds it.
+.TP
 .B \-\-term
 Print a compact text card for terminals and chat instead of writing a
 file. Color is used on a terminal and dropped when piped, when
@@ -812,6 +821,12 @@ Share the score in chat:
 .PP
 .RS
 .B clinic card \-\-term
+.RE
+.PP
+Put the score in a README badge:
+.PP
+.RS
+.B clinic card \-\-badge
 .RE
 .PP
 Turn on bash completion for a tarball install:

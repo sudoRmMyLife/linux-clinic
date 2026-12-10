@@ -34,9 +34,11 @@ Cleaners delete files. A doctor diagnoses first. Linux Clinic checks four famili
 
 ## The health score, explained
 
-Your score starts at 100. Deductions are weighted by category: disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10), and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card with your penguin mood and category bars, `clinic card --term` for a text card, or `clinic check --flex` for a one-line summary. Need a PNG? `rsvg-convert clinic-card.svg -o clinic-card.png`.
+Your score starts at 100. Deductions are weighted by category: disk pressure (25), boot time (20), failed services (20), reclaimable junk (15), hygiene (10), package freshness (10), and **every point deducted states its reason**: "Journal is 4.2 GB (cap 500 MB) −6.0". No mystery numbers, no manufactured urgency. Fix things and watch the score climb. Run `clinic card` to get a shareable SVG report card with your penguin mood and category bars, `clinic card --term` for a text card, `clinic card --badge` for a small README badge (score and mood, with the movement since your last recorded checkup), or `clinic check --flex` for a one-line summary. Need a PNG? `rsvg-convert clinic-card.svg -o clinic-card.png`.
 
 ![Linux Clinic score card: 54 out of 100, Sluggish, with category bars and top findings](docs/card.svg)
+
+![Linux Clinic health score badge: 54 out of 100, Sluggish](docs/badge.svg)
 
 ## Install
 
@@ -77,6 +79,7 @@ clinic fix --all-safe
 clinic undo         # reverse the last applied fix
 clinic check --flex # one-line score summary to share
 clinic card         # write a shareable clinic-card.svg
+clinic card --badge # write a README badge (rerun to refresh the score)
 clinic card --term  # text card for terminals and chat
 clinic demo         # TUI with demo data (changes nothing)
 clinic vitals       # how the machine is doing right now, explained

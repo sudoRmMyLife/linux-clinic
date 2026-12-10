@@ -59,9 +59,10 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (card)
 _arguments "${_arguments_options[@]}" : \
-'--out=[Output file (default\: clinic-card.svg, or stdout with --term)]:PATH:_files' \
+'--out=[Output file (default\: clinic-card.svg, clinic-badge.svg with --badge, or stdout with --term)]:PATH:_files' \
 '--config=[Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)]:PATH:_files' \
-'--term[Print a compact text card for terminals and chat instead of writing an SVG file (color on a TTY, plain when piped)]' \
+'(--badge)--term[Print a compact text card for terminals and chat instead of writing an SVG file (color on a TTY, plain when piped)]' \
+'--badge[Write a small SVG badge for a README or dotfiles repo (score and mood, colored by mood; rerun to refresh it)]' \
 '--demo[Use demo data instead of scanning this machine (changes nothing)]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -336,7 +337,7 @@ _clinic_commands() {
 'check:Run a checkup and print the report (no changes made)' \
 'fix:Apply a fix\: \`clinic fix <id>\` or \`clinic fix --all-safe\`' \
 'undo:Undo the last applied fix' \
-'card:Share your score\: SVG card file, or a text card with --term' \
+'card:Share your score\: SVG card file, a README badge with --badge, or a text card with --term' \
 'demo:Run the TUI with demo data (nothing on disk changes)' \
 'vitals:Show how the machine is doing right now\: processor, memory, load, temperatures, and top processes, explained in plain language' \
 'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \
@@ -414,7 +415,7 @@ _clinic__subcmd__help_commands() {
 'check:Run a checkup and print the report (no changes made)' \
 'fix:Apply a fix\: \`clinic fix <id>\` or \`clinic fix --all-safe\`' \
 'undo:Undo the last applied fix' \
-'card:Share your score\: SVG card file, or a text card with --term' \
+'card:Share your score\: SVG card file, a README badge with --badge, or a text card with --term' \
 'demo:Run the TUI with demo data (nothing on disk changes)' \
 'vitals:Show how the machine is doing right now\: processor, memory, load, temperatures, and top processes, explained in plain language' \
 'logs:Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint' \

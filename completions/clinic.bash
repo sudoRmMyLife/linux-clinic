@@ -221,7 +221,7 @@ _clinic() {
             return 0
             ;;
         clinic__subcmd__card)
-            opts="-h --term --out --demo --config --help"
+            opts="-h --term --badge --out --demo --config --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

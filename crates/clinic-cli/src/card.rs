@@ -772,6 +772,121 @@ pub fn render_flex(report: &Report) -> String {
     )
 }
 
+// ---------------------------------------------------------------------------
+// README badge
+// ---------------------------------------------------------------------------
+
+/// Score movement against the last recorded checkup, shown on the
+/// badge when it is not zero. The badge run records no snapshot, so
+/// the comparison is against the newest checkup recorded earlier.
+pub struct BadgeTrend {
+    pub delta: i32,
+    pub previous_unix: u64,
+}
+
+const BADGE_H: u32 = 28;
+const BADGE_FONT: &str = "Verdana, 'DejaVu Sans', Geneva, Tahoma, sans-serif";
+
+/// Estimated rendered width of `text` in the badge font at 11px,
+/// summed per character. The estimate only sizes the segments; the
+/// SVG also carries a `textLength` so the glyphs land on the same
+/// width in whatever font the viewer substitutes.
+fn badge_text_width(text: &str) -> f32 {
+    text.chars()
+        .map(|c| match c {
+            ' ' | 'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '|' | '\'' => 3.4,
+            '/' | '(' | ')' | '-' | 'f' | 'r' | 't' => 4.2,
+            'm' | 'w' => 10.2,
+            'M' | 'W' => 11.0,
+            '0'..='9' => 6.7,
+            'A'..='Z' => 7.6,
+            _ => 6.4,
+        })
+        .sum()
+}
+
+fn badge_segment(text: &str, extra: f32) -> (u32, f32) {
+    let text_w = badge_text_width(text);
+    (((text_w + extra + 14.0).ceil()) as u32, text_w)
+}
+
+/// Small two-segment SVG badge for READMEs and dotfiles: the brand
+/// on the left, the score and mood on the right, colored by mood.
+/// It is a snapshot of this checkup, rendered locally like every
+/// other card; rerunning the command refreshes it. The accessible
+/// title carries the distro, the date, and the trend comparison so
+/// the claim stays checkable at badge size.
+pub fn render_badge(report: &Report, trend: Option<&BadgeTrend>) -> String {
+    let score = clamp_score(report.score.total);
+    let mood = report.score.mood;
+    let accent = mood_accent(mood);
+    let date = sys::format_date(report.generated_at_unix);
+    let distro = distro_display(report);
+
+    let mut right_text = format!("{}/100 {}", score, mood.label());
+    let mut trend_note = String::new();
+    if let Some(trend) = trend {
+        if trend.delta != 0 {
+            right_text.push_str(&format!(" ({:+})", trend.delta));
+            let direction = if trend.delta > 0 { "Up" } else { "Down" };
+            trend_note = format!(
+                " {} {} since the last recorded checkup on {}.",
+                direction,
+                trend.delta.abs(),
+                sys::format_date(trend.previous_unix)
+            );
+        }
+    }
+    let left_text = "linux clinic";
+    // The left segment also carries the penguin mark.
+    let (left_w, left_text_w) = badge_segment(left_text, 22.0);
+    let (right_w, right_text_w) = badge_segment(&right_text, 0.0);
+    let total_w = left_w + right_w;
+    let left_text_x = 22.0 + (left_w as f32 - 22.0) / 2.0;
+    let right_text_x = left_w as f32 + right_w as f32 / 2.0;
+
+    let title = format!(
+        "Linux Clinic health score {} out of 100, {}, on {}, {}.{}",
+        score,
+        escape_xml(mood.label()),
+        escape_xml(&distro),
+        date,
+        escape_xml(&trend_note)
+    );
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{BADGE_H}\" viewBox=\"0 0 {total_w} {BADGE_H}\" role=\"img\" aria-label=\"{title}\">\n\
+         <title>{title}</title>\n\
+         <desc>A Linux Clinic health score badge: {score} of 100 ({mood}) on {distro}, {date}.{trend} Generated locally by Linux Clinic; rerun clinic card --badge to refresh it.</desc>\n\
+         <defs>\n\
+         <linearGradient id=\"sheen\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\n\
+         <stop offset=\"0\" stop-color=\"#ffffff\" stop-opacity=\"0.14\"/>\n\
+         <stop offset=\"0.5\" stop-color=\"#ffffff\" stop-opacity=\"0.02\"/>\n\
+         <stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.10\"/>\n\
+         </linearGradient>\n\
+         <clipPath id=\"round\"><rect width=\"{total_w}\" height=\"{BADGE_H}\" rx=\"4\"/></clipPath>\n\
+         </defs>\n\
+         <g clip-path=\"url(#round)\">\n\
+         <rect width=\"{left_w}\" height=\"{BADGE_H}\" fill=\"#0b2530\"/>\n\
+         <rect x=\"{left_w}\" width=\"{right_w}\" height=\"{BADGE_H}\" fill=\"{accent}\"/>\n\
+         <rect width=\"{total_w}\" height=\"{BADGE_H}\" fill=\"url(#sheen)\"/>\n\
+         </g>\n\
+         <g transform=\"translate(5,4)\">\n\
+         <ellipse cx=\"8\" cy=\"11\" rx=\"6.5\" ry=\"9\" fill=\"#0f172a\" stroke=\"#2dd4bf\" stroke-opacity=\"0.5\"/>\n\
+         <ellipse cx=\"8\" cy=\"14.5\" rx=\"3.6\" ry=\"5\" fill=\"#f8fafc\"/>\n\
+         <polygon points=\"6.4,7.6 9.6,7.6 8,9.6\" fill=\"#f59e0b\"/>\n\
+         <circle cx=\"5.8\" cy=\"6.4\" r=\"1.1\" fill=\"#f8fafc\"/>\n\
+         <circle cx=\"10.2\" cy=\"6.4\" r=\"1.1\" fill=\"#f8fafc\"/>\n\
+         </g>\n\
+         <text x=\"{left_text_x:.1}\" y=\"18\" text-anchor=\"middle\" textLength=\"{left_text_w:.1}\" lengthAdjust=\"spacingAndGlyphs\" font-family=\"{BADGE_FONT}\" font-size=\"11\" font-weight=\"700\" fill=\"#e6fffa\">{left_text}</text>\n\
+         <text x=\"{right_text_x:.1}\" y=\"18\" text-anchor=\"middle\" textLength=\"{right_text_w:.1}\" lengthAdjust=\"spacingAndGlyphs\" font-family=\"{BADGE_FONT}\" font-size=\"11\" font-weight=\"700\" fill=\"#10202a\">{right}</text>\n\
+         </svg>\n",
+        mood = escape_xml(mood.label()),
+        distro = escape_xml(&distro),
+        trend = escape_xml(&trend_note),
+        right = escape_xml(&right_text),
+    )
+}
+
 /// One-line trend summary for social posts: the score
 /// movement across recorded checkups, with the sparkline
 /// on its fixed 0 to 100 scale.
@@ -1093,6 +1208,97 @@ mod tests {
         let flex = render_history_flex(&empty);
         assert!(flex.contains("no checkups recorded yet"), "{}", flex);
         assert_plain_dashes(&flex);
+    }
+
+    #[test]
+    fn badge_shows_score_mood_and_brand() {
+        let report = demo_report();
+        let badge = render_badge(&report, None);
+        assert!(badge.starts_with("<svg"));
+        assert!(badge.contains("height=\"28\""));
+        assert!(badge.contains("linux clinic"));
+        assert!(badge.contains("54/100 Sluggish"));
+        assert!(badge.contains("Arch Linux"));
+        assert!(badge.contains("2026-12-04"));
+        assert!(badge.contains("clinic card --badge"));
+        // Sluggish accent from the card palette.
+        assert!(badge.contains("#fbbf24"));
+        assert!(!badge.contains("href"));
+        assert!(!badge.contains("<image"));
+        assert_plain_dashes(&badge);
+    }
+
+    #[test]
+    fn badge_width_fits_its_text() {
+        for (score, mood) in [
+            (100, Mood::Thriving),
+            (94, Mood::Healthy),
+            (54, Mood::Sluggish),
+            (7, Mood::Critical),
+            (0, Mood::Critical),
+        ] {
+            let mut report = demo_report();
+            report.score.total = score;
+            report.score.mood = mood;
+            let badge = render_badge(&report, None);
+            let width: u32 = badge
+                .split("width=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .and_then(|w| w.parse().ok())
+                .expect("badge width");
+            // Every textLength must sit inside the total width, and
+            // the widest mood label still makes a compact badge.
+            for part in badge.split("textLength=\"").skip(1) {
+                let len: f32 = part
+                    .split('"')
+                    .next()
+                    .and_then(|w| w.parse().ok())
+                    .expect("text length");
+                assert!(len < width as f32, "text {len} wider than badge {width}");
+            }
+            assert!((120..=260).contains(&width), "badge width {width}");
+            assert!(badge.contains(&format!("{}/100 {}", score, mood.label())));
+            assert!(badge.contains(mood_accent(mood)));
+        }
+    }
+
+    #[test]
+    fn badge_trend_names_its_comparison() {
+        let report = demo_report();
+        let trend = BadgeTrend {
+            delta: 6,
+            previous_unix: 1_795_305_600,
+        };
+        let badge = render_badge(&report, Some(&trend));
+        assert!(badge.contains("54/100 Sluggish (+6)"));
+        assert!(badge.contains("Up 6 since the last recorded checkup on 2026-11-22"));
+
+        let trend = BadgeTrend {
+            delta: -4,
+            previous_unix: 1_795_305_600,
+        };
+        let badge = render_badge(&report, Some(&trend));
+        assert!(badge.contains("54/100 Sluggish (-4)"));
+        assert!(badge.contains("Down 4 since the last recorded checkup"));
+
+        // No movement, no claim: the badge stays plain.
+        let trend = BadgeTrend {
+            delta: 0,
+            previous_unix: 1_795_305_600,
+        };
+        let badge = render_badge(&report, Some(&trend));
+        assert!(badge.contains("54/100 Sluggish<"));
+        assert!(!badge.contains("since the last recorded checkup"));
+    }
+
+    #[test]
+    fn badge_escapes_report_text() {
+        let mut report = demo_report();
+        report.distro.name = "Evil <Linux> & Co".to_string();
+        let badge = render_badge(&report, None);
+        assert!(!badge.contains("<Linux>"));
+        assert!(badge.contains("Evil &lt;Linux&gt; &amp; Co"));
     }
 
     #[test]

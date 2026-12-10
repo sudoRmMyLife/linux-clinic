@@ -30,7 +30,7 @@ complete -c clinic -n "__fish_clinic_needs_command" -s V -l version -d 'Print ve
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "check" -d 'Run a checkup and print the report (no changes made)'
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "fix" -d 'Apply a fix: `clinic fix <id>` or `clinic fix --all-safe`'
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "undo" -d 'Undo the last applied fix'
-complete -c clinic -n "__fish_clinic_needs_command" -f -a "card" -d 'Share your score: SVG card file, or a text card with --term'
+complete -c clinic -n "__fish_clinic_needs_command" -f -a "card" -d 'Share your score: SVG card file, a README badge with --badge, or a text card with --term'
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "demo" -d 'Run the TUI with demo data (nothing on disk changes)'
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "vitals" -d 'Show how the machine is doing right now: processor, memory, load, temperatures, and top processes, explained in plain language'
 complete -c clinic -n "__fish_clinic_needs_command" -f -a "logs" -d 'Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint'
@@ -61,9 +61,10 @@ complete -c clinic -n "__fish_clinic_using_subcommand fix" -l dry-run -d 'Print 
 complete -c clinic -n "__fish_clinic_using_subcommand fix" -s h -l help -d 'Print help'
 complete -c clinic -n "__fish_clinic_using_subcommand undo" -l config -d 'Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)' -r -F
 complete -c clinic -n "__fish_clinic_using_subcommand undo" -s h -l help -d 'Print help'
-complete -c clinic -n "__fish_clinic_using_subcommand card" -l out -d 'Output file (default: clinic-card.svg, or stdout with --term)' -r -F
+complete -c clinic -n "__fish_clinic_using_subcommand card" -l out -d 'Output file (default: clinic-card.svg, clinic-badge.svg with --badge, or stdout with --term)' -r -F
 complete -c clinic -n "__fish_clinic_using_subcommand card" -l config -d 'Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)' -r -F
 complete -c clinic -n "__fish_clinic_using_subcommand card" -l term -d 'Print a compact text card for terminals and chat instead of writing an SVG file (color on a TTY, plain when piped)'
+complete -c clinic -n "__fish_clinic_using_subcommand card" -l badge -d 'Write a small SVG badge for a README or dotfiles repo (score and mood, colored by mood; rerun to refresh it)'
 complete -c clinic -n "__fish_clinic_using_subcommand card" -l demo -d 'Use demo data instead of scanning this machine (changes nothing)'
 complete -c clinic -n "__fish_clinic_using_subcommand card" -s h -l help -d 'Print help'
 complete -c clinic -n "__fish_clinic_using_subcommand demo" -l config -d 'Use this config file instead of the default locations (~/.config/linux-clinic/config.toml, with the legacy ~/.config/clinic/config.toml layered under it)' -r -F
@@ -136,7 +137,7 @@ complete -c clinic -n "__fish_clinic_using_subcommand completions" -s h -l help 
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "check" -d 'Run a checkup and print the report (no changes made)'
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "fix" -d 'Apply a fix: `clinic fix <id>` or `clinic fix --all-safe`'
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "undo" -d 'Undo the last applied fix'
-complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "card" -d 'Share your score: SVG card file, or a text card with --term'
+complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "card" -d 'Share your score: SVG card file, a README badge with --badge, or a text card with --term'
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "demo" -d 'Run the TUI with demo data (nothing on disk changes)'
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "vitals" -d 'Show how the machine is doing right now: processor, memory, load, temperatures, and top processes, explained in plain language'
 complete -c clinic -n "__fish_clinic_using_subcommand help; and not __fish_seen_subcommand_from check fix undo card demo vitals logs net space boot services packages users hardware history jobs env startup bundle config completions help" -f -a "logs" -d 'Digest recent system errors from the journal (or log files), grouped so repeats count once, each with a hint'
