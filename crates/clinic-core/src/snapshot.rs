@@ -189,6 +189,68 @@ pub fn record_checkup(report: &mut Report, home: &std::path::Path, store: &Snaps
     store.save(snapshot).is_ok()
 }
 
+/// The checkup before the current one, for trend wording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviousScore {
+    pub score: u8,
+    pub taken_at_unix: u64,
+}
+
+/// The recorded scores before the current checkup, oldest
+/// first, plus the previous checkup for the movement line.
+/// The current score is supplied at read time, so a surface
+/// whose score changes without recording (the demo's
+/// simulated fixes) still draws a trend ending at the score
+/// on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreTrend {
+    pub earlier: Vec<u8>,
+    pub previous: Option<PreviousScore>,
+}
+
+impl ScoreTrend {
+    /// Every trend point, oldest first, ending at `current`.
+    pub fn points(&self, current: u8) -> Vec<u8> {
+        let mut points = self.earlier.clone();
+        points.push(current);
+        points
+    }
+
+    /// Movement since the previous checkup, when one exists.
+    pub fn delta(&self, current: u8) -> Option<i32> {
+        self.previous.map(|p| current as i32 - p.score as i32)
+    }
+}
+
+/// Build the trend for a checkup from the recorded
+/// snapshots. Recording surfaces save the current checkup
+/// before showing it, so a last snapshot carrying the
+/// current time and score is the current checkup itself,
+/// not an earlier point; anything else in the store counts
+/// as earlier. At most SNAPSHOT_LIMIT points show, current
+/// included, matching the window the store keeps.
+pub fn score_trend(snapshots: &[Snapshot], current_score: u8, current_taken_at: u64) -> ScoreTrend {
+    let mut sorted: Vec<&Snapshot> = snapshots.iter().collect();
+    sorted.sort_by_key(|s| s.taken_at_unix);
+    let current_recorded = sorted.last().is_some_and(|last| {
+        last.taken_at_unix == current_taken_at && last.score_total == current_score
+    });
+    let earlier_snaps: &[&Snapshot] = if current_recorded {
+        &sorted[..sorted.len() - 1]
+    } else {
+        &sorted[..]
+    };
+    let keep_from = earlier_snaps.len().saturating_sub(SNAPSHOT_LIMIT - 1);
+    let kept = &earlier_snaps[keep_from..];
+    ScoreTrend {
+        earlier: kept.iter().map(|s| s.score_total).collect(),
+        previous: kept.last().map(|s| PreviousScore {
+            score: s.score_total,
+            taken_at_unix: s.taken_at_unix,
+        }),
+    }
+}
+
 /// JSON snapshot store.
 pub struct SnapshotStore {
     path: PathBuf,
@@ -353,6 +415,54 @@ mod tests {
         let all: Vec<Snapshot> = serde_json::from_str(old).expect("old snapshot JSON must load");
         assert_eq!(all.len(), 1);
         assert!(all[0].categories.is_empty());
+    }
+
+    #[test]
+    fn trend_excludes_the_recorded_current_checkup() {
+        let mut a = snap(70, vec![]);
+        a.taken_at_unix = 1_000;
+        let mut b = snap(82, vec![]);
+        b.taken_at_unix = 2_000;
+        // The store already holds the current checkup (82 at
+        // 2000): it is the last point, not an earlier one.
+        let trend = score_trend(&[a.clone(), b.clone()], 82, 2_000);
+        assert_eq!(trend.points(82), vec![70, 82]);
+        assert_eq!(trend.delta(82), Some(12));
+        assert_eq!(
+            trend.previous,
+            Some(PreviousScore {
+                score: 70,
+                taken_at_unix: 1_000
+            })
+        );
+        // An unrecorded current score appends after every
+        // stored checkup.
+        let trend = score_trend(&[a, b], 90, 3_000);
+        assert_eq!(trend.points(90), vec![70, 82, 90]);
+        assert_eq!(trend.delta(90), Some(8));
+    }
+
+    #[test]
+    fn trend_with_no_history_is_one_point() {
+        let trend = score_trend(&[], 95, 1_000);
+        assert_eq!(trend.points(95), vec![95]);
+        assert_eq!(trend.delta(95), None);
+        assert!(trend.previous.is_none());
+    }
+
+    #[test]
+    fn trend_caps_at_the_snapshot_window() {
+        let snaps: Vec<Snapshot> = (0..30)
+            .map(|i| {
+                let mut s = snap(50 + i as u8, vec![]);
+                s.taken_at_unix = 1_000 + i as u64;
+                s
+            })
+            .collect();
+        let trend = score_trend(&snaps, 99, 5_000);
+        assert_eq!(trend.points(99).len(), SNAPSHOT_LIMIT);
+        assert_eq!(trend.points(99)[0], 61, "oldest points fall out");
+        assert_eq!(trend.delta(99), Some(20));
     }
 
     #[test]

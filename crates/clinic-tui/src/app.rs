@@ -1,6 +1,6 @@
 //! TUI application state and event handling.
 
-use clinic_core::snapshot::{record_checkup, SnapshotStore};
+use clinic_core::snapshot::{record_checkup, score_trend, ScoreTrend, SnapshotStore};
 use clinic_core::{
     run_checks, CheckContext, Config, Executor, Family, Finding, Report, Safety, ScoreReport,
 };
@@ -175,6 +175,10 @@ pub struct App {
     /// terminal (index into TOOLS). The runner itself lives
     /// in clinic-cli; the interface only asks.
     pub pending_tool: Option<usize>,
+    /// Recorded scores before the current checkup, for the
+    /// header trend line. Refreshed whenever a rescan
+    /// records a new snapshot.
+    pub trend: ScoreTrend,
 }
 
 impl App {
@@ -204,6 +208,7 @@ impl App {
             tools_selected: 0,
             tools_scroll: 0,
             pending_tool: None,
+            trend: crate::demo::demo_trend(),
         };
         app.rebuild_rows();
         app
@@ -222,6 +227,11 @@ impl App {
         config: Config,
         snapshots: SnapshotStore,
     ) -> App {
+        let trend = score_trend(
+            &snapshots.load(),
+            report.score.total,
+            report.generated_at_unix,
+        );
         let mut app = App {
             report,
             rows: Vec::new(),
@@ -248,6 +258,7 @@ impl App {
             tools_selected: 0,
             tools_scroll: 0,
             pending_tool: None,
+            trend,
         };
         app.rebuild_rows();
         app
@@ -671,6 +682,11 @@ impl App {
     fn finish_rescan(&mut self, mut report: Report, home: &std::path::Path) {
         if let AppKind::Real { snapshots, .. } = &self.kind {
             record_checkup(&mut report, home, snapshots);
+            self.trend = score_trend(
+                &snapshots.load(),
+                report.score.total,
+                report.generated_at_unix,
+            );
         }
         self.report = report;
         self.rebuild_rows();
@@ -680,6 +696,7 @@ impl App {
         match &self.kind {
             AppKind::Demo { .. } => {
                 self.report = crate::demo::demo_report();
+                self.trend = crate::demo::demo_trend();
                 if let AppKind::Demo { removed } = &mut self.kind {
                     removed.clear();
                 }
@@ -964,6 +981,10 @@ mod tests {
             "change lines ride the rescanned report: {:?}",
             app.report.changes
         );
+        // The header trend follows the recorded history:
+        // the first rescan is the previous checkup now.
+        assert_eq!(app.trend.points(99), vec![54, 99]);
+        assert_eq!(app.trend.delta(99), Some(45));
     }
 
     #[test]

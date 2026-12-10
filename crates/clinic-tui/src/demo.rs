@@ -2,9 +2,10 @@
 //! without systemd. Applying fixes in demo mode is simulated: findings
 //! disappear and the score climbs, but nothing on disk changes.
 
+use clinic_core::snapshot::PreviousScore;
 use clinic_core::{
     Deduction, DistroFamily, DistroInfo, Family, Finding, FixPlan, FixStep, Impact, Report, Safety,
-    ScoreCategory, ScoreReport, Severity, SkippedCheck,
+    ScoreCategory, ScoreReport, ScoreTrend, Severity, SkippedCheck,
 };
 
 const GB: u64 = 1024 * 1024 * 1024;
@@ -15,6 +16,20 @@ const MB: u64 = 1024 * 1024;
 /// end to end, so a screenshot or GIF shows only the demo user.
 pub fn demo_trash_dir() -> std::path::PathBuf {
     std::path::PathBuf::from("/home/me/.local/share/Trash")
+}
+
+/// The demo machine's recorded scores before the demo
+/// checkup. The last one matches the change line the demo
+/// report carries (51 on 2026-11-27, then 54 now), so the
+/// header trend and the change lines tell one story.
+pub fn demo_trend() -> ScoreTrend {
+    ScoreTrend {
+        earlier: vec![18, 34, 29, 51],
+        previous: Some(PreviousScore {
+            score: 51,
+            taken_at_unix: 1_795_795_200,
+        }),
+    }
 }
 
 pub fn demo_report() -> Report {
@@ -337,7 +352,7 @@ pub fn demo_report() -> Report {
             reason: "demo data".into(),
         }],
         changes: vec![
-            "Health score 58 -> 61 (+3) since 2026-11-27".into(),
+            "Health score 51 -> 54 (+3) since 2026-11-27".into(),
             "~.cache grew by 1.2 GB (now 3.4 GB)".into(),
         ],
     }

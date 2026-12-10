@@ -95,7 +95,7 @@ pub use finding::{Deduction, Family, Finding, Impact, ScoreCategory, Severity};
 pub use firewall::{collect_firewall, FirewallState, FirewallSummary};
 pub use fix::{FixPlan, FixStep, Safety};
 pub use hardware::{collect_hardware, DiskKind, HardwareReport};
-pub use history::{collect_history, HistoryOptions, HistoryReport};
+pub use history::{collect_history, sparkline, HistoryOptions, HistoryReport};
 pub use hwhealth::{
     collect_health, BatteryHealth, DriveHealthReport, GpuHealth, HardwareHealth, HealthVerdict,
     MemoryHealth, TempState, ThermalHealth,
@@ -107,7 +107,7 @@ pub use net::{collect_net, NetOptions, NetReport};
 pub use packages::{collect_packages, PackagesOptions, PackagesReport};
 pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};
-pub use snapshot::{Snapshot, SnapshotStore};
+pub use snapshot::{score_trend, ScoreTrend, Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use ssh_server::{collect_ssh_server, RootLogin, SshServerState, SshServerSummary};
 pub use startup::{collect_startup, StartupOptions, StartupReport};

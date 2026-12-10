@@ -379,6 +379,65 @@ mod tests {
     }
 
     #[test]
+    fn full_header_shows_the_score_trend() {
+        let mut app = App::new_demo();
+        let text = render(&mut app, 120, 40);
+        assert!(text.contains("Trend"), "trend row missing:\n{}", text);
+        assert!(
+            text.contains("+3 since 2026-11-27"),
+            "trend movement missing:\n{}",
+            text
+        );
+        assert!(text.contains("best 54"), "trend best missing:\n{}", text);
+        assert!(
+            text.contains("5 checkups"),
+            "trend window missing:\n{}",
+            text
+        );
+        // The sparkline ends at the score on screen and
+        // shares its blocks with clinic history.
+        let spark = clinic_core::sparkline(&[18, 34, 29, 51, 54]);
+        assert!(text.contains(&spark), "trend sparkline missing:\n{}", text);
+    }
+
+    #[test]
+    fn medium_header_carries_the_trend_on_the_gauge_row() {
+        let mut app = App::new_demo();
+        let text = render(&mut app, 60, 20);
+        assert!(
+            text.contains("+3"),
+            "medium trend movement missing:\n{}",
+            text
+        );
+        let spark = clinic_core::sparkline(&[18, 34, 29, 51, 54]);
+        assert!(
+            text.contains(&spark),
+            "medium trend sparkline missing:\n{}",
+            text
+        );
+    }
+
+    #[test]
+    fn first_checkup_trend_says_so_plainly() {
+        let mut app = App::new_demo();
+        app.trend = clinic_core::ScoreTrend {
+            earlier: Vec::new(),
+            previous: None,
+        };
+        let text = render(&mut app, 120, 40);
+        assert!(
+            text.contains("first recorded checkup"),
+            "first-checkup wording missing:\n{}",
+            text
+        );
+        assert!(
+            !text.contains("checkups"),
+            "one point must not claim a window:\n{}",
+            text
+        );
+    }
+
+    #[test]
     fn small_terminal_keeps_score_and_quit_hint() {
         let mut app = App::new_demo();
         let text = render(&mut app, 40, 12);
@@ -428,7 +487,7 @@ mod tests {
         key(&mut app, KeyCode::Char('G'));
         let text = render(&mut app, 40, 12);
         assert!(
-            text.contains("Severity markers"),
+            text.contains("full story"),
             "help end not reachable:\n{}",
             text
         );

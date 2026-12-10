@@ -166,7 +166,8 @@ fn header_tier(area: Rect) -> HeaderTier {
 
 fn header_height(area: Rect) -> u16 {
     match header_tier(area) {
-        HeaderTier::Full => 9,
+        // The full header carries a trend row under the gauge.
+        HeaderTier::Full => 10,
         HeaderTier::Medium => 5,
         HeaderTier::Compact => 4,
     }
@@ -304,6 +305,7 @@ fn draw_header(frame: &mut Frame, area: Rect, tier: HeaderTier, app: &App, pal: 
                     Constraint::Length(2), // meta (wraps)
                     Constraint::Length(1), // score
                     Constraint::Length(1), // gauge
+                    Constraint::Length(1), // trend
                     Constraint::Length(2), // categories
                 ])
                 .split(cols[1]);
@@ -329,7 +331,11 @@ fn draw_header(frame: &mut Frame, area: Rect, tier: HeaderTier, app: &App, pal: 
                 width: gauge_w,
                 ..rows[3]
             };
-            draw_gauge(frame, gauge_area, app, pal);
+            draw_gauge(frame, gauge_area, app, pal, false);
+            frame.render_widget(
+                Paragraph::new(trend_line(app, pal, cols[1].width as usize)),
+                rows[4],
+            );
             let parts: Vec<String> = score
                 .categories
                 .iter()
@@ -343,7 +349,7 @@ fn draw_header(frame: &mut Frame, area: Rect, tier: HeaderTier, app: &App, pal: 
             };
             frame.render_widget(
                 Paragraph::new(Span::styled(text, pal.dim)).wrap(Wrap { trim: true }),
-                rows[4],
+                rows[5],
             );
         }
         HeaderTier::Medium => {
@@ -366,7 +372,7 @@ fn draw_header(frame: &mut Frame, area: Rect, tier: HeaderTier, app: &App, pal: 
                 )),
                 rows[1],
             );
-            draw_gauge(frame, rows[2], app, pal);
+            draw_gauge(frame, rows[2], app, pal, true);
         }
         HeaderTier::Compact => {
             let rows = Layout::default()
@@ -405,19 +411,123 @@ fn score_line(app: &App, pal: &Palette, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-fn draw_gauge(frame: &mut Frame, area: Rect, app: &App, pal: &Palette) {
+fn draw_gauge(frame: &mut Frame, area: Rect, app: &App, pal: &Palette, with_trend: bool) {
     if area.width < 8 || area.height == 0 {
         return;
     }
     let label = format!("{}% ", app.report.score.total);
-    let bar_w = (area.width as usize).saturating_sub(text_width(&label));
+    // The medium header has no trend row, so the trend rides
+    // the gauge row as a suffix when the bar keeps a usable
+    // width beside it.
+    let suffix = if with_trend {
+        trend_suffix(app, pal)
+    } else {
+        Vec::new()
+    };
+    let suffix_w: usize = suffix.iter().map(|s| text_width(&s.content)).sum();
+    let room = (area.width as usize).saturating_sub(text_width(&label));
+    let suffix = if suffix_w > 0 && room.saturating_sub(suffix_w) >= 12 {
+        suffix
+    } else {
+        Vec::new()
+    };
+    let suffix_w: usize = suffix.iter().map(|s| text_width(&s.content)).sum();
+    let bar_w = room.saturating_sub(suffix_w);
     let filled = (bar_w as f64 * app.report.score.total as f64 / 100.0).round() as usize;
-    let line = Line::from(vec![
+    let mut spans = vec![
         Span::styled(label, pal.accent_bold),
         Span::styled("█".repeat(filled.min(bar_w)), pal.accent),
         Span::styled("░".repeat(bar_w.saturating_sub(filled)), pal.dim),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+    ];
+    spans.extend(suffix);
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Movement since the previous checkup in words, with the
+/// style that carries its direction without color: the
+/// signed number itself does that work.
+fn trend_movement(app: &App, pal: &Palette) -> Option<(String, Style)> {
+    let current = app.report.score.total;
+    let previous = app.trend.previous?;
+    let delta = current as i32 - previous.score as i32;
+    let date = sys::format_date(previous.taken_at_unix);
+    Some(match delta {
+        d if d > 0 => (format!("+{} since {}", d, date), pal.success),
+        d if d < 0 => (format!("{} since {}", d, date), pal.error),
+        _ => (format!("level since {}", date), pal.dim),
+    })
+}
+
+/// The header trend line: a sparkline of the recorded
+/// scores ending at the score on screen, the movement
+/// since the previous checkup, and the window's best and
+/// size when they fit. A first checkup says so plainly
+/// instead of drawing a trend from one point.
+fn trend_line(app: &App, pal: &Palette, width: usize) -> Line<'static> {
+    let current = app.report.score.total;
+    let points = app.trend.points(current);
+    let movement = trend_movement(app, pal);
+    let movement_text = match &movement {
+        Some((text, _)) => text.clone(),
+        None => "first recorded checkup".to_string(),
+    };
+    // Keep the movement readable: the sparkline shows the
+    // most recent points that fit beside it, marked with a
+    // leading ellipsis when older points fall off.
+    let label = "Trend ";
+    let fixed = text_width(label) + 2 + text_width(&movement_text);
+    let spark_budget = width.saturating_sub(fixed).max(3);
+    let shown = points.len().min(spark_budget);
+    let truncated = shown < points.len();
+    let spark_points = &points[points.len() - shown..];
+    let spark = format!(
+        "{}{}",
+        if truncated { "…" } else { "" },
+        clinic_core::sparkline(spark_points)
+    );
+    let mut spans = vec![
+        Span::styled(label, pal.accent_bold),
+        Span::styled(spark, pal.accent),
+        Span::styled("  ", pal.dim),
+    ];
+    let movement_style = movement.map(|(_, style)| style).unwrap_or(pal.dim);
+    spans.push(Span::styled(movement_text, movement_style));
+    let used: usize = spans.iter().map(|s| text_width(&s.content)).sum();
+    let tail = if points.len() >= 2 {
+        let best = points.iter().copied().max().unwrap_or(current);
+        format!(" · best {} · {} checkups", best, points.len())
+    } else {
+        " · the trend grows with each visit".to_string()
+    };
+    if used + text_width(&tail) <= width {
+        spans.push(Span::styled(tail, pal.dim));
+    }
+    let used: usize = spans.iter().map(|s| text_width(&s.content)).sum();
+    let hint = " · clinic history tells the full story";
+    if points.len() >= 2 && used + text_width(hint) <= width {
+        spans.push(Span::styled(hint, pal.dim));
+    }
+    Line::from(spans)
+}
+
+/// Short trend for the medium header's gauge row: the
+/// recent sparkline and the signed movement, no dates.
+fn trend_suffix(app: &App, pal: &Palette) -> Vec<Span<'static>> {
+    let current = app.report.score.total;
+    let points = app.trend.points(current);
+    let shown = points.len().min(10);
+    let spark = clinic_core::sparkline(&points[points.len() - shown..]);
+    let (text, style) = match app.trend.delta(current) {
+        Some(d) if d > 0 => (format!(" +{}", d), pal.success),
+        Some(d) if d < 0 => (format!(" {}", d), pal.error),
+        Some(_) => (" =0".to_string(), pal.dim),
+        None => (" first checkup".to_string(), pal.dim),
+    };
+    vec![
+        Span::styled("  ", pal.dim),
+        Span::styled(spark, pal.accent),
+        Span::styled(text, style),
+    ]
 }
 
 fn draw_body(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
@@ -1011,6 +1121,9 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &mut App, pal: &Palette) {
     )));
     lines.push(Line::from(
         "Severity markers: · info, ○ low, ● medium, ◆ high, ▲ critical. The focused pane has the bright border. On narrow terminals Tab swaps between the findings list and the diagnosis.",
+    ));
+    lines.push(Line::from(
+        "The header trend draws your recorded scores as a sparkline ending at the score on screen, with the movement since the previous checkup. Every checkup and rescan records one point; clinic history tells the full story.",
     ));
 
     let (total, viewport) = render_scrollable(

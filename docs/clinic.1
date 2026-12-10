@@ -89,7 +89,11 @@ kernel or emptying old trash, say so before they run and ask first.
 Run without a command on a terminal,
 .B clinic
 opens the interactive interface: browse findings, read the diagnosis,
-preview a fix, apply it, and rescan. Pressing
+preview a fix, apply it, and rescan. The header draws the recorded
+scores as a sparkline ending at the score on screen, with the movement
+since the previous checkup, the best score in the window, and the
+number of checkups behind it; a first checkup says so instead of
+drawing a trend from one point. Pressing
 .B t
 opens the tools browser: the read-only tools (vitals, logs, net,
 space, boot, services, packages, users, hardware, history, jobs,

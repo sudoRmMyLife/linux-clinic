@@ -227,10 +227,8 @@ pub fn collect_from(
         previous_score = Some(snap.score_total);
     }
 
-    let sparkline: String = snapshots
-        .iter()
-        .map(|s| spark_block(s.score_total))
-        .collect();
+    let sparkline: String =
+        sparkline(&snapshots.iter().map(|s| s.score_total).collect::<Vec<u8>>());
 
     let (
         summary,
@@ -315,6 +313,13 @@ pub fn collect_from(
         snapshots_kept: SNAPSHOT_LIMIT,
         unavailable,
     }
+}
+
+/// A one-line sparkline of scores on the fixed 0 to 100
+/// scale, oldest first. Shared by the history report and
+/// the interface header so both draw the same trend.
+pub fn sparkline(scores: &[u8]) -> String {
+    scores.iter().map(|s| spark_block(*s)).collect()
 }
 
 /// One sparkline block on a fixed 0 to 100 scale, so a

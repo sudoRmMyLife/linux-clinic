@@ -6,7 +6,7 @@
 
 Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is: every deducted point names its reason.
 
-![Linux Clinic demo: the TUI checkup at 54/100, two fixes previewed and applied so the score climbs to 59, one fix undone, then the tools browser lists the fourteen read-only tools](docs/demo.gif)
+![Linux Clinic demo: the TUI checkup at 54/100 with the header trend sparkline, two fixes previewed and applied so the score climbs to 59 and the trend climbs with it, one fix undone, then the tools browser lists the fourteen read-only tools and ends on clinic history](docs/demo.gif)
 
 ```bash
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
@@ -107,7 +107,7 @@ A manual page lives at [docs/clinic.1](docs/clinic.1) in this repo: every comman
 
 Shell completions for bash, zsh, and fish come with the native packages starting with 0.4.0, installed where each shell looks for them. Any install can generate the same scripts: `clinic completions bash > ~/.local/share/bash-completion/completions/clinic`, `clinic completions zsh > ~/.zsh/completions/_clinic` (with that directory on your `fpath`), or `clinic completions fish > ~/.config/fish/completions/clinic.fish`. The scripts are generated from the binary's own command definition, and the copies under [completions/](completions/) that the packages install are pinned to that output by tests, so they cannot drift from the real flags.
 
-In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `t` to browse and run the read-only tools, `?` for help, `q` to quit.
+In the TUI: `↑↓`/`jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `t` to browse and run the read-only tools, `?` for help, `q` to quit. The header draws your recorded scores as a sparkline ending at the score on screen, with the movement since the previous checkup; `clinic history` tells the full story.
 
 Configuration lives at `~/.config/linux-clinic/config.toml` (thresholds, ignored checks, score weights, protected paths, trash directory). The older `~/.config/clinic/config.toml` path is still read when present and layered under the new file, so existing setups keep working. `clinic config` shows the effective settings and `clinic config --init` creates a starter file with every option explained (migrating legacy settings instead of replacing them). See [docs/tools.md](docs/tools.md#configuration) and [CHECKS.md](CHECKS.md) for the full check catalog.
 
