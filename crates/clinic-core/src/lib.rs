@@ -40,7 +40,9 @@
 //!   judging each entry the firmware would try against the
 //!   loader files on its mounted EFI system partition.
 //!   `packages` carries the orphan and update parsers the
-//!   packages check counts with. `hwhealth` reads how the
+//!   packages check counts with. `package_trust` reads the
+//!   package source settings the package-trust check scores
+//!   and the packages tool carries. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
 //!   temperatures, memory errors, graphics load) for the
 //!   hardware report, and the drive and battery checks score
@@ -68,6 +70,7 @@ pub mod logdigest;
 pub mod mount_table;
 pub mod name_lookups;
 pub mod net;
+pub mod package_trust;
 pub mod packages;
 pub mod scoring;
 pub mod secure_boot;
@@ -104,6 +107,7 @@ pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use name_lookups::{collect_name_lookups, LookupState, NameLookupSummary};
 pub use net::{collect_net, NetOptions, NetReport};
+pub use package_trust::{collect_package_trust, PackageTrustSummary, TrustOffense, TrustState};
 pub use packages::{collect_packages, PackagesOptions, PackagesReport};
 pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};

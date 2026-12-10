@@ -362,11 +362,18 @@ in the local package lists (with the security count where apt
 marks it), the downloaded package cache size, and snap and
 flatpak counts when those are installed. On Arch, packages
 from outside the official repositories are counted; on apt
-systems, packages held back from updates are counted. Sizes
-are the package manager's own installed-size figures, and the
+systems, packages held back from updates are counted. The
+report also reads the package source configuration and says
+whether the sources still verify signatures: each source
+that accepts unsigned packages is named with its setting
+and file, the same summary the package-trust check scores,
+with the exact repair in
+.BR "clinic check" .
+Sizes are the package manager's own installed-size figures, and the
 report states how many packages they cover. Read-only:
 packages reads the package manager's local records (dpkg,
-rpm, pacman, or apk), refreshes nothing, and changes nothing,
+rpm, pacman, or apk) and the source configuration files,
+refreshes nothing, and changes nothing,
 so update counts are as fresh as your last list refresh. For
 the cache cleanup and the orphan removal commands, run
 .BR "clinic check" .

@@ -7,9 +7,12 @@
 //! does it take, which packages are the big ones, and which ones
 //! did the user actually choose. It reads the package manager's
 //! local records only (dpkg, rpm, pacman, apk), changes nothing,
-//! and makes no network calls. Update and orphan counts come from
-//! the local package lists, so they are as fresh as the last list
-//! refresh, and the report says so.
+//! and makes no network calls. It also carries the package
+//! trust summary: whether the package sources still verify
+//! signatures, read from their configuration files, the same
+//! summary the package-trust check scores. Update and orphan
+//! counts come from the local package lists, so they are as
+//! fresh as the last list refresh, and the report says so.
 //!
 //! Sizes are the package manager's own installed-size figures.
 //! Where a manager reports no size for a package, the report says
@@ -21,6 +24,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::distro::{DistroInfo, PackageManager};
+use crate::package_trust::{PackageTrustSummary, TrustState};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
 
@@ -143,6 +147,11 @@ pub struct PackagesReport {
     /// Package manager the records were read from.
     pub package_manager: PackageManager,
     pub summary: PackagesSummary,
+    /// Whether package sources still verify signatures.
+    /// Added after the first contract release; older JSON
+    /// loads with the unknown default.
+    #[serde(default)]
+    pub trust: PackageTrustSummary,
     /// Biggest packages first, packages without a size last,
     /// ties by name. At most the `--top` count.
     pub biggest: Vec<PackageEntry>,
@@ -190,6 +199,10 @@ pub struct PackagesInput<'a> {
     pub flatpak_apps: Option<&'a str>,
     /// `flatpak list --runtime` output, one runtime per line.
     pub flatpak_runtimes: Option<&'a str>,
+    /// The package trust summary. None keeps the
+    /// not-collected default, so fixture reports do not
+    /// depend on the machine running the test.
+    pub trust: Option<PackageTrustSummary>,
 }
 
 /// One installed package as the manager listing describes it.
@@ -246,6 +259,7 @@ pub fn collect_packages(options: &PackagesOptions) -> PackagesReport {
             snap: snap.as_deref(),
             flatpak_apps: flatpak_apps.as_deref(),
             flatpak_runtimes: flatpak_runtimes.as_deref(),
+            trust: Some(crate::package_trust::collect_package_trust(distro.family)),
         },
         options,
     )
@@ -547,7 +561,12 @@ pub fn collect_from(
     let hidden_biggest = biggest.len().saturating_sub(top);
     biggest.truncate(top);
 
-    let (verdict, notes) = assess(inventory_read, pm, &summary, &biggest, &orphans);
+    let trust = input.trust.unwrap_or_default();
+    if trust.state == TrustState::Unknown && trust.detail != crate::package_trust::NOT_COLLECTED {
+        unavailable.push(format!("Package trust: {}", trust.detail));
+    }
+
+    let (verdict, notes) = assess(inventory_read, pm, &summary, &biggest, &orphans, &trust);
 
     let now = sys::now_unix();
     PackagesReport {
@@ -560,6 +579,7 @@ pub fn collect_from(
         distro_id: distro.id.clone(),
         package_manager: pm,
         summary,
+        trust,
         biggest,
         hidden_biggest,
         orphans,
@@ -616,6 +636,7 @@ fn assess(
     summary: &PackagesSummary,
     biggest: &[PackageEntry],
     orphans: &[PackageEntry],
+    trust: &PackageTrustSummary,
 ) -> (String, Vec<Note>) {
     if !inventory_read {
         return (
@@ -656,6 +677,36 @@ fn assess(
             summary.installed, total_text, split_text, coverage_text
         ),
     });
+
+    // Package trust: whether updates still prove where
+    // they came from. Unsigned sources lead, because the
+    // updates below install as root.
+    match trust.state {
+        TrustState::UnsignedAccepted => {
+            let count = trust.offense_count();
+            let first = trust
+                .offenses
+                .first()
+                .map(|o| format!(" First: {} ({} in {}).", o.source, o.setting, o.file));
+            notes.push(Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "{} package {} unsigned packages, so the next update from {} installs whatever bytes arrive, as root, with no proof of who made them.{} `clinic check` names each source with the exact repair; fix this before the next upgrade.",
+                    count,
+                    plural(count, "source accepts", "sources accept"),
+                    plural(count, "it", "them"),
+                    first.unwrap_or_default()
+                ),
+            });
+        }
+        TrustState::Verified => {
+            notes.push(Note {
+                level: NoteLevel::Good,
+                text: "Every package source read still verifies signatures, so updates prove where they came from before they install.".to_string(),
+            });
+        }
+        TrustState::Unknown => {}
+    }
 
     // Pending updates. Security updates lead.
     match (summary.pending_updates, summary.security_updates) {
@@ -1366,6 +1417,84 @@ mod tests {
             .find(|p| p.name.starts_with("linux-image"))
             .unwrap();
         assert!(kernel.note.as_deref().unwrap().contains("kernel"));
+    }
+
+    #[test]
+    fn unsigned_trust_leads_the_read_and_verified_reads_quiet() {
+        use crate::package_trust::{PackageTrustSummary, TrustOffense, TrustState};
+        let unsigned = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                trust: Some(PackageTrustSummary {
+                    state: TrustState::UnsignedAccepted,
+                    offenses: vec![TrustOffense {
+                        source: "every apt source".to_string(),
+                        file: "/etc/apt/apt.conf.d/99local".to_string(),
+                        setting: "APT::Get::AllowUnauthenticated \"true\"".to_string(),
+                        repair: "set it to \"false\"".to_string(),
+                        global: true,
+                    }],
+                    hidden_offenses: 0,
+                    global_offense: true,
+                    detail: "package signature checks are switched off for every source"
+                        .to_string(),
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert_eq!(unsigned.verdict, "Worth a look");
+        let note = unsigned
+            .notes
+            .iter()
+            .find(|n| n.text.contains("unsigned packages"))
+            .unwrap();
+        assert_eq!(note.level, NoteLevel::Look);
+        assert!(note.text.contains("every apt source"));
+        assert!(note.text.contains("before the next upgrade"));
+        assert!(!note.text.contains('\u{2014}'));
+
+        let verified = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                trust: Some(PackageTrustSummary {
+                    state: TrustState::Verified,
+                    detail: "every package source read still verifies package signatures"
+                        .to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert_eq!(verified.verdict, "All quiet");
+        assert!(verified
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Good && n.text.contains("verifies signatures")));
+
+        // An unknown trust state with a real reason lands
+        // in unavailable; the not-collected default does
+        // not.
+        let unknown = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                trust: Some(PackageTrustSummary {
+                    state: TrustState::Unknown,
+                    detail: "no package source configuration could be read".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert!(unknown
+            .unavailable
+            .iter()
+            .any(|u| u.contains("Package trust: no package source configuration")));
     }
 
     #[test]

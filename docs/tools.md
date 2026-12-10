@@ -352,6 +352,18 @@ reports:
   many you chose directly and how many came in as
   dependencies, the download cache size, and snap and flatpak
   counts when those are installed.
+- **Package trust**: whether the package sources still verify
+  signatures, read from their configuration files (apt
+  `trusted=yes` and the global unauthenticated switches, dnf
+  and zypper `gpgcheck=0`, pacman `SigLevel` set to `Never` or
+  `TrustAll`). Each source that accepts unsigned packages is
+  named with its setting and file; `clinic check` carries the
+  exact repair, because switching a repository back to
+  verified installs breaks its updates until its signing key
+  is installed. Commented lines, disabled repositories, and
+  plain HTTP mirrors never count; Alpine reads as verified
+  because apk always verifies. The same summary is the
+  `trust` object in the JSON report.
 - **Biggest packages**: the largest packages by the manager's
   own installed-size figures, each with a plain-language note
   on what kind of package it is (the kernel, build headers,
@@ -363,8 +375,9 @@ reports:
 - **Updates waiting**: the names with an update in the local
   package lists, with the security count where apt marks it.
 
-Packages reads the manager's local records only (dpkg, rpm,
-pacman, or apk, plus apt-mark, dnf, and zypper list commands).
+Packages reads the manager's local records (dpkg, rpm,
+pacman, or apk, plus apt-mark, dnf, and zypper list commands)
+and the package source configuration files.
 Nothing is refreshed and no network call is made, so update
 counts are as fresh as your last list refresh; the report says
 so. Sizes are the manager's installed-size figures, and the

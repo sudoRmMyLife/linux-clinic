@@ -21,6 +21,7 @@ use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::name_lookups::{LocalhostState, LookupState, NameLookupSummary};
 use clinic_core::net::NetReport;
+use clinic_core::package_trust::{PackageTrustSummary, TrustState};
 use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::ServiceScope;
 use clinic_core::services::{ServiceEntry, ServicesReport};
@@ -949,6 +950,8 @@ pub fn render_packages(report: &PackagesReport) -> String {
         report.distro_name
     ));
 
+    out.push_str(&render_package_trust(&report.trust));
+
     if !report.biggest.is_empty() {
         out.push_str("Biggest packages:\n");
         for entry in &report.biggest {
@@ -1008,7 +1011,44 @@ pub fn render_packages(report: &PackagesReport) -> String {
         out.push('\n');
     }
 
-    out.push_str("Packages only reads the package manager's local records; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out.push_str("Packages only reads the package manager's local records and the package source configuration; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out
+}
+
+fn render_package_trust(trust: &PackageTrustSummary) -> String {
+    let mut out = String::new();
+    out.push_str("Package trust (do updates prove where they came from?):\n");
+    let headline = match trust.state {
+        TrustState::Verified => "verified".to_string(),
+        TrustState::UnsignedAccepted => {
+            let count = trust.offense_count();
+            if count == 1 {
+                "1 source accepts unsigned packages".to_string()
+            } else {
+                format!("{count} sources accept unsigned packages")
+            }
+        }
+        TrustState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for offense in &trust.offenses {
+        out.push_str(&format!(
+            "  - {} ({} in {})\n",
+            offense.source, offense.setting, offense.file
+        ));
+    }
+    if trust.hidden_offenses > 0 {
+        out.push_str(&format!(
+            "  - and {} more source(s) with the same problem\n",
+            trust.hidden_offenses
+        ));
+    }
+    if trust.state == TrustState::UnsignedAccepted {
+        out.push_str(
+            "  `clinic check` names the exact repair for each source; the key step and the edit belong together, so the clinic does not edit these files itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", trust.detail));
     out
 }
 
@@ -2983,6 +3023,17 @@ pub fn render_bundle(report: &BundleReport) -> String {
         }
         None => out.push_str("- Updates waiting: could not be read from the local lists\n"),
     }
+    match p.trust_state {
+        TrustState::Verified => {
+            out.push_str("- Package trust: every source read verifies signatures\n")
+        }
+        TrustState::UnsignedAccepted => out.push_str(&format!(
+            "- Package trust: {} source(s) accept unsigned packages; updates from {} install without proof of where they came from\n",
+            p.unsigned_sources,
+            if p.unsigned_sources == 1 { "it" } else { "them" }
+        )),
+        TrustState::Unknown => {}
+    }
     if let Some(cache) = p.cache_bytes {
         out.push_str(&format!("- Package cache: {}\n", sys::human_bytes(cache)));
     }
@@ -3711,6 +3762,47 @@ mod tests {
         assert!(text.contains("shared library"));
         assert!(text.contains("Updates waiting (1 (1 security))"));
         assert!(text.contains("changes nothing"));
+        // No trust input: the section says so plainly.
+        assert!(text.contains("Package trust (do updates prove where they came from?):"));
+        assert!(text.contains("could not be verified"));
+    }
+
+    #[test]
+    fn packages_render_names_unsigned_sources() {
+        use clinic_core::package_trust::{PackageTrustSummary, TrustOffense, TrustState};
+        use clinic_core::packages::{
+            collect_from as packages_collect_from, PackagesInput, PackagesOptions,
+        };
+        use clinic_core::DistroInfo;
+        let distro =
+            DistroInfo::parse("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n");
+        let report = packages_collect_from(
+            &distro,
+            PackagesInput {
+                inventory: Some("ii \tbash\t3000\t5.2-1\tamd64\n"),
+                trust: Some(PackageTrustSummary {
+                    state: TrustState::UnsignedAccepted,
+                    offenses: vec![TrustOffense {
+                        source: "the apt source for https://example.com/repo".to_string(),
+                        file: "/etc/apt/sources.list.d/example.list".to_string(),
+                        setting: "trusted=yes".to_string(),
+                        repair: "remove `trusted=yes` and reference the signing key".to_string(),
+                        global: false,
+                    }],
+                    hidden_offenses: 2,
+                    global_offense: false,
+                    detail: "3 package sources accept unsigned packages".to_string(),
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        let text = render_packages(&report);
+        assert!(text.contains("3 sources accept unsigned packages"));
+        assert!(text.contains("trusted=yes in /etc/apt/sources.list.d/example.list"));
+        assert!(text.contains("and 2 more source(s)"));
+        assert!(text.contains("Overall: Worth a look"));
+        assert!(!text.contains('\u{2014}'));
     }
 
     #[test]
@@ -4447,6 +4539,8 @@ mod tests {
                 "snap_packages": 5,
                 "flatpak_apps": 2,
                 "flatpak_runtimes": 3,
+                "trust_state": "unsigned-accepted",
+                "unsigned_sources": 1,
                 "biggest": [
                     {"name": "fonts-noto", "version": "1.0", "size_bytes": 326000000u64}
                 ]
@@ -4556,6 +4650,11 @@ mod tests {
         assert!(text.contains("- Failed: sshd.service"), "{}", text);
         assert!(text.contains("## Packages"), "{}", text);
         assert!(text.contains("(2 security)"), "{}", text);
+        assert!(
+            text.contains("Package trust: 1 source(s) accept unsigned packages"),
+            "{}",
+            text
+        );
         assert!(text.contains("## Accounts"), "{}", text);
         assert!(
             text.contains("Failed logins in recent records: 73"),

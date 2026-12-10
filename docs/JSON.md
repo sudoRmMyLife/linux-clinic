@@ -559,6 +559,7 @@ service. One-shot services that finished cleanly are counted in
 | `distro_name`, `distro_id` | string | Distro display name and id from os-release |
 | `package_manager` | string | `pacman`, `apt`, `dnf`, `zypper`, `apk`, or `unknown` |
 | `summary` | object | Counts and totals; see below |
+| `trust` | object | Whether package sources still verify signatures; see below. Reports written before the field existed load with the `unknown` default |
 | `biggest` | array | Biggest packages first, packages without a size last, ties by name then arch. At most the `--top` count (clamped to 1-200) |
 | `hidden_biggest` | integer | Installed packages beyond the `--top` cap |
 | `orphans` | array | Orphan packages, biggest first where sizes are known, ties by name then arch, at most 50 |
@@ -591,8 +592,30 @@ cache size; null when the cache directory does not exist),
 `snap_packages`, `flatpak_apps`, `flatpak_runtimes` (counts, or
 null when snap or flatpak is not installed).
 
+`trust` fields: `state` (`verified` when every package source
+read still verifies signatures, or the manager always verifies
+as apk does; `unsigned-accepted` when at least one source
+accepts unsigned packages; `unknown` when the settings could
+not be read or the family is not one whose settings are known),
+`offenses` (sources that accept unsigned packages, in file
+order, at most 10), `hidden_offenses` (offending sources
+beyond the cap), `global_offense` (a global switch covers
+every source), `detail` (prose summary of the state; the
+package-trust check uses it as its score reason or skip
+reason). The trust settings are read from the source
+configuration of the detected family (apt sources and
+apt.conf switches, dnf and zypper repository files, pacman
+SigLevel); commented lines, disabled repositories, and plain
+HTTP mirrors never count as offenses.
+
 Nested objects:
 
+- `trust.offenses[]`: `source` (prose label for the source),
+  `file` (the configuration file the setting lives in),
+  `setting` (the setting as written, for example
+  `gpgcheck=0`), `repair` (prose: the exact replacement, key
+  step first), `global` (true when the setting covers every
+  source).
 - `biggest[]` and `orphans[]` share one shape: `name` (package
   name), `version` (installed version, or null), `arch` (package
   architecture, or null), `size_bytes` (installed size from the
@@ -1325,7 +1348,12 @@ Nested objects:
   `held_count`, `orphan_count`, `orphan_size_bytes`,
   `pending_updates`, `security_updates`, `cache_bytes`,
   `snap_packages`, `flatpak_apps`, `flatpak_runtimes`
-  (null rules as in the packages report), and `biggest`
+  (null rules as in the packages report), `trust_state`
+  (the packages report's trust state; reports written
+  before the field existed load as `unknown`),
+  `unsigned_sources` (sources that accept unsigned
+  packages, counted only, settings and file paths stay
+  out; older reports load as zero), and `biggest`
   (at most 3; each `name`, `version`, `size_bytes`).
 - `accounts`: `verdict` (prose), `accounts_total`,
   `human_accounts`, `system_accounts`, `root_accounts`,

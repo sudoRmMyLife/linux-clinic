@@ -1654,6 +1654,20 @@ mod tests {
                 orphans: Some("Remv libssl3t64 [3.0]\n"),
                 updates: Some("Listing...\nopenssl/noble-security 3.0 amd64 [upgradable from: 2.9]\nvim/noble-updates 9.1 amd64 [upgradable from: 9.0]\n"),
                 cache_bytes: Some(1024),
+                trust: Some(crate::package_trust::PackageTrustSummary {
+                    state: crate::package_trust::TrustState::UnsignedAccepted,
+                    offenses: vec![crate::package_trust::TrustOffense {
+                        source: "the apt source for https://example.com/repo".to_string(),
+                        file: "/etc/apt/sources.list.d/example.list".to_string(),
+                        setting: "trusted=yes".to_string(),
+                        repair: "remove `trusted=yes` and reference the signing key".to_string(),
+                        global: false,
+                    }],
+                    hidden_offenses: 0,
+                    global_offense: false,
+                    detail: "the apt source for https://example.com/repo accepts unsigned packages"
+                        .to_string(),
+                }),
                 ..Default::default()
             },
             &PackagesOptions { top: 2 },
@@ -1671,6 +1685,7 @@ mod tests {
                 "distro_id",
                 "package_manager",
                 "summary",
+                "trust",
                 "biggest",
                 "hidden_biggest",
                 "orphans",
@@ -1754,6 +1769,38 @@ mod tests {
         // Update names sort by name.
         assert_eq!(v["updates"], serde_json::json!(["openssl", "vim"]));
 
+        // The trust summary rides the report with the exact
+        // offense shape the package-trust check scores.
+        let trust = &v["trust"];
+        expect_keys(
+            trust,
+            &[
+                "state",
+                "offenses",
+                "hidden_offenses",
+                "global_offense",
+                "detail",
+            ],
+        );
+        assert_eq!(trust["state"], "unsigned-accepted");
+        assert_eq!(trust["hidden_offenses"], 0);
+        assert_eq!(trust["global_offense"], false);
+        let offenses = trust["offenses"].as_array().unwrap();
+        assert_eq!(offenses.len(), 1);
+        expect_keys(
+            &offenses[0],
+            &["source", "file", "setting", "repair", "global"],
+        );
+        assert_eq!(offenses[0]["setting"], "trusted=yes");
+        assert_eq!(offenses[0]["global"], false);
+        // The unsigned source leads the read at Look level.
+        assert!(v["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["level"] == "look"
+                && n["text"].as_str().unwrap().contains("unsigned packages")));
+
         assert_round_trip::<PackagesReport>(&v);
 
         // Without package records the totals are null, never
@@ -1768,6 +1815,15 @@ mod tests {
         assert!(v["summary"]["total_size_bytes"].is_null());
         assert!(v["summary"]["manual_count"].is_null());
         assert!(v["summary"]["pending_updates"].is_null());
+        // No trust input: the not-collected default, never
+        // absent, and no unavailable line for it.
+        assert_eq!(v["trust"]["state"], "unknown");
+        assert_eq!(v["trust"]["detail"], crate::package_trust::NOT_COLLECTED);
+        assert!(v["unavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|u| !u.as_str().unwrap().contains("Package trust")));
 
         // Enum spellings.
         assert_eq!(value(&crate::distro::PackageManager::Pacman), "pacman");
@@ -1776,6 +1832,15 @@ mod tests {
         assert_eq!(value(&crate::distro::PackageManager::Zypper), "zypper");
         assert_eq!(value(&crate::distro::PackageManager::Apk), "apk");
         assert_eq!(value(&crate::distro::PackageManager::Unknown), "unknown");
+        assert_eq!(
+            value(&crate::package_trust::TrustState::Verified),
+            "verified"
+        );
+        assert_eq!(
+            value(&crate::package_trust::TrustState::UnsignedAccepted),
+            "unsigned-accepted"
+        );
+        assert_eq!(value(&crate::package_trust::TrustState::Unknown), "unknown");
     }
 
     #[test]
@@ -1789,9 +1854,13 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        // JSON written before the trust object existed
+        // loads with the unknown default.
+        obj.remove("trust");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: PackagesReport = serde_json::from_value(v).expect("old packages JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert_eq!(back.trust.state, crate::package_trust::TrustState::Unknown);
     }
 
     // ---- users ------------------------------------------------------------
@@ -3762,11 +3831,15 @@ mod tests {
                 "snap_packages",
                 "flatpak_apps",
                 "flatpak_runtimes",
+                "trust_state",
+                "unsigned_sources",
                 "biggest",
             ],
         );
         assert_eq!(packages["package_manager"], "apt");
         assert!(packages["foreign_count"].is_null());
+        assert_eq!(packages["trust_state"], "unsigned-accepted");
+        assert_eq!(packages["unsigned_sources"], 1);
         expect_keys(&packages["biggest"][0], &["name", "version", "size_bytes"]);
 
         expect_keys(
@@ -3913,10 +3986,25 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disk_encryption");
+        // JSON written before the package trust fields
+        // existed loads with the unknown defaults.
+        obj["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("trust_state");
+        obj["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unsigned_sources");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
         assert!(back.machine.secure_boot.is_none());
         assert!(back.machine.disk_encryption.is_none());
+        assert_eq!(
+            back.packages.trust_state,
+            crate::package_trust::TrustState::Unknown
+        );
+        assert_eq!(back.packages.unsigned_sources, 0);
     }
 }

@@ -345,7 +345,7 @@ _clinic_commands() {
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
-'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
+'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, pending updates, and whether package sources still verify signatures. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of and how its parts are holding up\: system model, processor, memory, storage, graphics, drive wear, battery health, temperatures, and memory errors. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \
@@ -423,7 +423,7 @@ _clinic__subcmd__help_commands() {
 'space:Show where the disk space went\: biggest folders and files, grouped and explained. Read-only; changes nothing' \
 'boot:Explain this boot\: how long it took, where the time went, the slowest units, and whether it finished cleanly. Read-only' \
 'services:Explain what is running\: every service in plain language, what starts at boot, and what failed. Read-only' \
-'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, and pending updates. Read-only' \
+'packages:Explain what is installed\: package count and sizes, the biggest packages, orphans, pending updates, and whether package sources still verify signatures. Read-only' \
 'users:Explain who can log in\: accounts, administrator rights, password status, and last logins. Read-only' \
 'hardware:Explain what this machine is made of and how its parts are holding up\: system model, processor, memory, storage, graphics, drive wear, battery health, temperatures, and memory errors. Read-only' \
 'history:Show how this machine'\''s health has moved across recorded checkups\: score trend, areas that moved, and home growth. Read-only' \

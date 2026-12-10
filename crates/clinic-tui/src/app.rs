@@ -60,8 +60,8 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         name: "packages",
-        blurb: "what is installed, orphans, and updates waiting",
-        detail: "Package count and sizes from the manager's own figures, the biggest packages, orphans, and updates waiting in the local lists.",
+        blurb: "what is installed, orphans, updates, and source trust",
+        detail: "Package count and sizes from the manager's own figures, the biggest packages, orphans, updates waiting in the local lists, and whether package sources still verify signatures.",
     },
     ToolEntry {
         name: "users",

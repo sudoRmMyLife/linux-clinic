@@ -607,6 +607,15 @@ pub struct BundlePackages {
     pub snap_packages: Option<usize>,
     pub flatpak_apps: Option<usize>,
     pub flatpak_runtimes: Option<usize>,
+    /// Whether package sources still verify signatures.
+    /// Additive in schema version 1; older JSON loads as
+    /// unknown.
+    #[serde(default)]
+    pub trust_state: crate::package_trust::TrustState,
+    /// Sources that accept unsigned packages. Additive in
+    /// schema version 1; older JSON loads as 0.
+    #[serde(default)]
+    pub unsigned_sources: usize,
     /// The biggest packages, at most 3.
     pub biggest: Vec<BundlePackage>,
 }
@@ -1147,6 +1156,8 @@ pub fn build_bundle(
         snap_packages: p.summary.snap_packages,
         flatpak_apps: p.summary.flatpak_apps,
         flatpak_runtimes: p.summary.flatpak_runtimes,
+        trust_state: p.trust.state,
+        unsigned_sources: p.trust.offense_count(),
         biggest: p
             .biggest
             .iter()
@@ -1306,6 +1317,24 @@ pub fn build_bundle(
                 ),
             });
         }
+    }
+    if packages.unsigned_sources > 0 {
+        notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "{} unsigned packages, so updates from {} install without proof of where they came from. `clinic packages` names each source.",
+                count_phrase(
+                    packages.unsigned_sources,
+                    "package source accepts",
+                    "package sources accept"
+                ),
+                if packages.unsigned_sources == 1 {
+                    "it"
+                } else {
+                    "them"
+                }
+            ),
+        });
     }
     notes.push(Note {
         level: NoteLevel::Good,
@@ -1875,6 +1904,20 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             snap_packages: Some(5),
             flatpak_apps: Some(2),
             flatpak_runtimes: Some(3),
+        },
+        trust: crate::package_trust::PackageTrustSummary {
+            state: crate::package_trust::TrustState::UnsignedAccepted,
+            offenses: vec![crate::package_trust::TrustOffense {
+                source: "the apt source for https://example.com/repo".to_string(),
+                file: "/etc/apt/sources.list.d/example.list".to_string(),
+                setting: "trusted=yes".to_string(),
+                repair: "remove `trusted=yes` and reference the signing key".to_string(),
+                global: false,
+            }],
+            hidden_offenses: 0,
+            global_offense: false,
+            detail: "the apt source for https://example.com/repo accepts unsigned packages"
+                .to_string(),
         },
         biggest: vec![
             pkg("fonts-noto", 326_000_000),

@@ -173,7 +173,8 @@ enum Commands {
         top: usize,
     },
     /// Explain what is installed: package count and sizes, the
-    /// biggest packages, orphans, and pending updates. Read-only
+    /// biggest packages, orphans, pending updates, and whether
+    /// package sources still verify signatures. Read-only
     Packages {
         /// Print the report as JSON (for scripts and CI)
         #[arg(long)]
