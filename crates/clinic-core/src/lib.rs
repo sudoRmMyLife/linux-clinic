@@ -35,6 +35,10 @@
 //!   `mount_table` reads the startup mount list (/etc/fstab)
 //!   the fstab check scores and the boot tool carries, judging
 //!   every line against the devices and folders that exist.
+//!   `boot_entries` reads the firmware boot entries the
+//!   boot-entries check scores and the boot tool carries,
+//!   judging each entry the firmware would try against the
+//!   loader files on its mounted EFI system partition.
 //!   `packages` carries the orphan and update parsers the
 //!   packages check counts with. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
@@ -43,6 +47,7 @@
 //!   from the same facts so the two never disagree.
 
 pub mod boot;
+pub mod boot_entries;
 pub mod bundle;
 pub mod check;
 pub mod config;

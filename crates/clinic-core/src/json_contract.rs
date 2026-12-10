@@ -1279,6 +1279,35 @@ mod tests {
                 existing_paths: ["/mnt/data".to_string()].into_iter().collect(),
                 mounted_points: Default::default(),
             }),
+            crate::boot_entries::classify(&crate::boot_entries::BootEntriesEvidence {
+                container: false,
+                uefi: true,
+                efivars_present: true,
+                boot_order: Some(vec![0, 1]),
+                entries: vec![
+                    crate::boot_entries::RawBootEntry {
+                        number: 0,
+                        active: true,
+                        description: "ubuntu".to_string(),
+                        loader_path: Some("\\EFI\\ubuntu\\shimx64.efi".to_string()),
+                        loader_present: Some(true),
+                        partition_guid: Some(
+                            "4d3c1f2a-6f5e-8b7a-9c0d-1e2f3a4b5c6d".to_string(),
+                        ),
+                    },
+                    crate::boot_entries::RawBootEntry {
+                        number: 1,
+                        active: true,
+                        description: "old distro".to_string(),
+                        loader_path: Some("\\EFI\\old\\grubx64.efi".to_string()),
+                        loader_present: Some(false),
+                        partition_guid: Some(
+                            "4d3c1f2a-6f5e-8b7a-9c0d-1e2f3a4b5c6d".to_string(),
+                        ),
+                    },
+                ],
+                esp_mounted: true,
+            }),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1301,9 +1330,43 @@ mod tests {
                 "critical_chain",
                 "failed_units",
                 "mount_table",
+                "boot_entries",
                 "unavailable",
             ],
         );
+        expect_keys(
+            &v["boot_entries"],
+            &[
+                "state",
+                "entries_total",
+                "entries_in_order",
+                "entries_checked",
+                "entries_unverifiable",
+                "entries",
+                "entries_hidden",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(v["boot_entries"]["state"], "degraded");
+        assert_eq!(v["boot_entries"]["entries_checked"], 2);
+        let entries = v["boot_entries"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        expect_keys(
+            &entries[0],
+            &[
+                "number",
+                "description",
+                "active",
+                "order_position",
+                "loader_path",
+                "status",
+                "detail",
+            ],
+        );
+        assert_eq!(entries[0]["status"], "ok");
+        assert_eq!(entries[1]["status"], "missing");
+        assert_eq!(entries[1]["order_position"], 2);
         expect_keys(
             &v["mount_table"],
             &[
@@ -1380,6 +1443,7 @@ mod tests {
             None,
             None,
             crate::mount_table::MountTableSummary::default(),
+            crate::boot_entries::BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1397,6 +1461,14 @@ mod tests {
             value(&crate::mount_table::MountProblemKind::MissingMountPoint),
             "missing-mount-point"
         );
+        assert_eq!(
+            value(&crate::boot_entries::BootEntriesState::NotUefi),
+            "not-uefi"
+        );
+        assert_eq!(
+            value(&crate::boot_entries::BootEntryStatus::Dangling),
+            "dangling"
+        );
     }
 
     #[test]
@@ -1408,18 +1480,24 @@ mod tests {
             None,
             None,
             crate::mount_table::MountTableSummary::default(),
+            crate::boot_entries::BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
         obj.remove("mount_table");
+        obj.remove("boot_entries");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
         assert_eq!(
             back.mount_table.state,
             crate::mount_table::MountTableState::Unknown
+        );
+        assert_eq!(
+            back.boot_entries.state,
+            crate::boot_entries::BootEntriesState::Unknown
         );
     }
     // ---- services ---------------------------------------------------------
@@ -3628,10 +3706,14 @@ mod tests {
                 "system_state",
                 "mount_problems",
                 "mount_broken",
+                "boot_entry_problems",
+                "boot_entries_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
         assert_eq!(boot["mount_broken"], false);
+        assert_eq!(boot["boot_entry_problems"], 0);
+        assert_eq!(boot["boot_entries_broken"], false);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(

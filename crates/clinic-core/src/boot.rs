@@ -16,6 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::boot_entries::{BootEntriesState, BootEntriesSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
@@ -171,6 +172,14 @@ pub struct BootReport {
     /// older boot JSON loads with the not-collected summary.
     #[serde(default)]
     pub mount_table: MountTableSummary,
+    /// The firmware boot entries judged against the
+    /// loader files on their mounted EFI system
+    /// partitions: the next power-on is where a dead
+    /// entry lands. Additive in schema version 1;
+    /// older boot JSON loads with the not-collected
+    /// summary.
+    #[serde(default)]
+    pub boot_entries: BootEntriesSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -649,6 +658,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         state_out.as_deref(),
         failed_out.as_deref(),
         crate::mount_table::collect_mount_table(),
+        crate::boot_entries::collect_boot_entries(),
         options,
     )
 }
@@ -662,6 +672,7 @@ fn run_ok(program: &str, args: &[&str]) -> Option<String> {
 
 /// Build a boot report from command outputs. Tests pass fixture
 /// text so the verdict math is deterministic on any machine.
+#[allow(clippy::too_many_arguments)]
 pub fn collect_from(
     time_out: Option<&str>,
     blame_out: Option<&str>,
@@ -669,6 +680,7 @@ pub fn collect_from(
     system_state: Option<&str>,
     failed_out: Option<&str>,
     mount_table: MountTableSummary,
+    boot_entries: BootEntriesSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -773,6 +785,35 @@ pub fn collect_from(
         }
     }
 
+    match boot_entries.state {
+        BootEntriesState::Broken => notes.push(Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "No firmware boot entry points at a boot loader that exists, so the next power-on can land in the firmware setup. {}",
+                boot_entries.detail
+            ),
+        }),
+        BootEntriesState::Degraded => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "The firmware boot entries have a fault worth fixing before it surprises a power-on: {}.",
+                boot_entries.detail
+            ),
+        }),
+        BootEntriesState::Sound => notes.push(Note {
+            level: NoteLevel::Good,
+            text: "Every judged firmware boot entry points at a boot loader file that exists, so the next power-on starts the system the boot order names.".to_string(),
+        }),
+        BootEntriesState::Unknown => {
+            if boot_entries.detail != crate::boot_entries::NOT_COLLECTED {
+                unavailable.push(format!("Firmware boot entries: {}", boot_entries.detail));
+            }
+        }
+        // Not a UEFI machine: boot entries do not apply,
+        // so there is nothing to note.
+        BootEntriesState::NotUefi => {}
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -791,6 +832,7 @@ pub fn collect_from(
         critical_chain,
         failed_units,
         mount_table,
+        boot_entries,
         unavailable,
     }
 }
@@ -1086,6 +1128,7 @@ mod tests {
             Some("running"),
             Some(""),
             MountTableSummary::default(),
+            BootEntriesSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1129,6 +1172,7 @@ mod tests {
             Some("degraded"),
             Some("sshd.service loaded failed failed OpenSSH server\n"),
             MountTableSummary::default(),
+            BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1149,6 +1193,7 @@ mod tests {
             Some("running"),
             Some(""),
             MountTableSummary::default(),
+            BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1167,6 +1212,7 @@ mod tests {
             None,
             None,
             MountTableSummary::default(),
+            BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1185,6 +1231,7 @@ mod tests {
             Some("running"),
             Some(""),
             MountTableSummary::default(),
+            BootEntriesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

@@ -12,6 +12,7 @@ pub mod app_packages;
 pub mod artifacts;
 pub mod battery;
 pub mod boot_blame;
+pub mod boot_entries;
 pub mod cache_hogs;
 pub mod coredumps;
 pub mod deleted_open;
@@ -89,6 +90,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(coredumps::CoredumpsCheck),
         Box::new(giant_files::GiantFilesCheck),
         Box::new(boot_blame::BootBlameCheck),
+        Box::new(boot_entries::BootEntriesCheck),
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),

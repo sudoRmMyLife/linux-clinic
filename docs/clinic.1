@@ -288,16 +288,25 @@ boot phases (firmware, boot loader, kernel, early boot, and
 services) with each phase's time and share of the total, the
 slowest-starting units with a plain-language note on what each
 does, the critical chain of units the boot waited on, any
-units in a failed state, and the startup mount list
+units in a failed state, the startup mount list
 (/etc/fstab) judged against the devices and folders that
 exist: a drive the boot mounts that is missing without a
 nofail can stall the next boot or drop it to emergency mode,
 so boot names those lines before they land. The checkup
 scores the same faults (the fstab check) with the exact
-repair commands; the clinic never edits /etc/fstab itself. Unit start times overlap because units
+repair commands; the clinic never edits /etc/fstab itself.
+Boot also judges the firmware boot entries against the
+loader files on their EFI system partitions: an entry left
+behind by a removed system points at a loader that is not
+there, and when no entry points at a loader that exists
+the next power-on can land in the firmware setup. Only
+entries whose partition is mounted are judged. The
+checkup scores the same faults (the boot-entries check)
+with the exact efibootmgr repair commands; the clinic
+never writes firmware variables itself. Unit start times overlap because units
 start in parallel, so the slowest list is a ranking, not slices
-of the total. Read-only: boot reads systemd's timing records
-and the startup mount list, and changes nothing. For the units that are safe to disable, with
+of the total. Read-only: boot reads systemd's timing records,
+the startup mount list, and the firmware boot variables, and changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP

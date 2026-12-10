@@ -553,6 +553,16 @@ pub struct BundleBoot {
     /// next boot can stall or drop to emergency mode.
     #[serde(default)]
     pub mount_broken: bool,
+    /// Firmware boot entry faults, counted only: entry
+    /// labels and loader paths stay out of the bundle.
+    /// Additive in schema version 1.
+    #[serde(default)]
+    pub boot_entry_problems: usize,
+    /// True when no firmware boot entry points at a
+    /// loader that exists, so the next power-on can
+    /// land in the firmware setup.
+    #[serde(default)]
+    pub boot_entries_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1081,6 +1091,19 @@ pub fn build_bundle(
         system_state: ro(&b.system_state),
         mount_problems: b.mount_table.problems.len() + b.mount_table.problems_hidden,
         mount_broken: b.mount_table.state == crate::mount_table::MountTableState::Broken,
+        boot_entry_problems: b
+            .boot_entries
+            .entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.status,
+                    crate::boot_entries::BootEntryStatus::Missing
+                        | crate::boot_entries::BootEntryStatus::Dangling
+                )
+            })
+            .count(),
+        boot_entries_broken: b.boot_entries.state == crate::boot_entries::BootEntriesState::Broken,
     };
 
     // Services.
@@ -1775,6 +1798,7 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         critical_chain: vec![],
         failed_units: vec!["sshd.service".to_string(), "broken.service".to_string()],
         mount_table: crate::mount_table::MountTableSummary::default(),
+        boot_entries: crate::boot_entries::BootEntriesSummary::default(),
         unavailable: vec!["firmware phase: not reported".to_string()],
     };
 

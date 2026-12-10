@@ -432,6 +432,7 @@ the checkup report's deleted-open finding.
 | `critical_chain` | array | The chain of units the boot waited on, target first, at most 15 steps |
 | `failed_units` | array of strings | Units in a failed state right now, at most 20 |
 | `mount_table` | object | The startup mount list (/etc/fstab) judged against the devices and folders that exist. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `boot_entries` | object | The firmware boot entries judged against the loader files on their mounted EFI system partitions. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -467,6 +468,30 @@ Nested objects:
   (integer; 1-based line in /etc/fstab), `device` (string, as
   written; empty for an unreadable line), `mount_point`
   (string), `fs_type` (string), `detail` (prose).
+- `boot_entries`: `state` (`sound`, `degraded`, `broken`,
+  `not-uefi`, or `unknown`; broken means every entry the
+  firmware would try was judged and none points at a loader
+  that exists), `entries_total` (integer; Boot#### variables
+  read), `entries_in_order` (integer; entries the boot order
+  lists), `entries_checked` (integer; listed entries whose
+  loader file could be judged), `entries_unverifiable`
+  (integer; listed entries that could not be judged, because
+  their partition is not mounted or they name no loader
+  file), `entries` (array, at most 24, in boot order),
+  `entries_hidden` (integer), `container` (boolean),
+  `detail` (prose).
+- `boot_entries.entries[]`: `number` (integer; Boot0003 is
+  3), `description` (string, the firmware label sanitized
+  for display, or null for a dangling boot order reference),
+  `active` (boolean; whether the firmware will try the
+  entry), `order_position` (integer, 1-based, or null),
+  `loader_path` (string as stored, with backslashes, or
+  null when the entry names no file), `status` (`ok`,
+  `missing`, `unverifiable`, `inactive`, or `dangling`),
+  `detail` (prose). Only active entries whose partition
+  GUID matches a mounted EFI system partition are judged
+  `ok` or `missing`; everything else is `unverifiable` or
+  `inactive` and never scores.
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1283,7 +1308,12 @@ Nested objects:
   `failed_total`, `system_state` (null when unreadable),
   `mount_problems` (integer; startup mount list problems,
   counted only, device identifiers stay out), `mount_broken`
-  (boolean; a drive the boot mounts is missing).
+  (boolean; a drive the boot mounts is missing),
+  `boot_entry_problems` (integer; firmware boot entry
+  faults, counted only, entry labels and loader paths stay
+  out), `boot_entries_broken` (boolean; no boot entry
+  points at a loader that exists). Reports written before
+  the boot entry fields existed load with zero and false.
 - `services`: `verdict` (prose), `installed`,
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,

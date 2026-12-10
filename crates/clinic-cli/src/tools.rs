@@ -741,6 +741,36 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let entries = &report.boot_entries;
+    if entries.detail != clinic_core::boot_entries::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Firmware boot entries: {} ({} in boot order, {} checked{}).\n",
+            entries.state.label(),
+            entries.entries_in_order,
+            entries.entries_checked,
+            if entries.entries_unverifiable > 0 {
+                format!(", {} could not be judged", entries.entries_unverifiable)
+            } else {
+                String::new()
+            }
+        ));
+        for e in &entries.entries {
+            out.push_str(&format!("  - {}\n", e.detail));
+        }
+        if entries.entries_hidden > 0 {
+            out.push_str(&format!(
+                "  ... and {} more entr{}. Run `clinic check` for the full findings.\n",
+                entries.entries_hidden,
+                if entries.entries_hidden == 1 {
+                    "y"
+                } else {
+                    "ies"
+                }
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -2845,6 +2875,19 @@ pub fn render_bundle(report: &BundleReport) -> String {
             .collect();
         out.push_str(&format!("- Slowest units: {}\n", parts.join(", ")));
     }
+    if boot.boot_entry_problems == 0 {
+        out.push_str("- Firmware boot entries: no problems found\n");
+    } else if boot.boot_entries_broken {
+        out.push_str(&format!(
+            "- Firmware boot entries: {} problem(s), and no entry points at a boot loader that exists; the next power-on can land in the firmware setup\n",
+            boot.boot_entry_problems
+        ));
+    } else {
+        out.push_str(&format!(
+            "- Firmware boot entries: {} problem(s); a boot entry points at a missing boot loader or the boot order names an entry that does not exist\n",
+            boot.boot_entry_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -3553,6 +3596,37 @@ mod tests {
                 existing_paths: ["/mnt/data".to_string()].into_iter().collect(),
                 mounted_points: Default::default(),
             }),
+            clinic_core::boot_entries::classify(
+                &clinic_core::boot_entries::BootEntriesEvidence {
+                    container: false,
+                    uefi: true,
+                    efivars_present: true,
+                    boot_order: Some(vec![0, 1]),
+                    entries: vec![
+                        clinic_core::boot_entries::RawBootEntry {
+                            number: 0,
+                            active: true,
+                            description: "ubuntu".to_string(),
+                            loader_path: Some("\\EFI\\ubuntu\\shimx64.efi".to_string()),
+                            loader_present: Some(true),
+                            partition_guid: Some(
+                                "4d3c1f2a-6f5e-8b7a-9c0d-1e2f3a4b5c6d".to_string(),
+                            ),
+                        },
+                        clinic_core::boot_entries::RawBootEntry {
+                            number: 1,
+                            active: true,
+                            description: "old distro".to_string(),
+                            loader_path: Some("\\EFI\\old\\grubx64.efi".to_string()),
+                            loader_present: Some(false),
+                            partition_guid: Some(
+                                "4d3c1f2a-6f5e-8b7a-9c0d-1e2f3a4b5c6d".to_string(),
+                            ),
+                        },
+                    ],
+                    esp_mounted: true,
+                },
+            ),
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -3562,6 +3636,12 @@ mod tests {
             text
         );
         assert!(text.contains("not present"), "{}", text);
+        assert!(
+            text.contains("Firmware boot entries: partly broken"),
+            "{}",
+            text
+        );
+        assert!(text.contains("not on its EFI system partition"), "{}", text);
         assert!(text.contains("how this boot went"));
         assert!(text.contains("Boot phases (total 24.5s)"));
         assert!(text.contains("Firmware"));

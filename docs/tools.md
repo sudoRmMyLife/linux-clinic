@@ -265,11 +265,24 @@ time. It reports:
   same faults with the exact repair commands; the clinic never
   edits /etc/fstab itself, because a wrong edit there can stop
   the machine from booting.
+- **Firmware boot entries**: the boot entries in the firmware's
+  own variables, judged against the loader files on their EFI
+  system partitions. An entry left behind by a removed
+  distribution points at a loader that is not there, and the
+  firmware falls through to another system at power-on; when
+  no entry points at a loader that exists, the machine lands
+  in the firmware setup. Only entries whose partition is
+  mounted can be judged, and entries on other disks stay
+  unjudged rather than guessed. The checkup's `boot-entries`
+  check scores the same faults with the `efibootmgr` repair
+  commands; the clinic never writes firmware variables
+  itself.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system
-state) and the startup mount list with the kernel's device
-listings. In containers and virtual machines systemd often reports
+state), the startup mount list with the kernel's device
+listings, and the firmware boot variables with the mounted EFI
+system partitions. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.
