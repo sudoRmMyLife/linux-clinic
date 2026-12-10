@@ -36,6 +36,7 @@ pub mod kernels;
 pub mod memory_errors;
 pub mod name_lookups;
 pub mod oom_kills;
+pub mod package_trust;
 pub mod packages;
 pub mod ports;
 pub mod reboot_required;
@@ -86,6 +87,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(kernels::KernelsCheck),
         Box::new(smart::SmartHealthCheck),
         Box::new(packages::PackagesCheck),
+        Box::new(package_trust::PackageTrustCheck),
         Box::new(app_packages::AppPackagesCheck),
         Box::new(distro_eol::DistroEolCheck),
         Box::new(trash_check::TrashCheck),
