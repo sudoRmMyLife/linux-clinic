@@ -10,7 +10,7 @@ depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 optdepends=('smartmontools: drive health checks from SMART data')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/sudoRmMyLife/linux-clinic/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1c22cb05e009ac83f34bbcc1a0247428f8cd66b6dcdc99b2afe4471d74e19443')
+sha256sums=('737a14cb00653b3f35108eba813b21b350ec2344009c8a40ed6e118dd51ed314')
 
 prepare() {
   cd "$pkgname-$pkgver"
