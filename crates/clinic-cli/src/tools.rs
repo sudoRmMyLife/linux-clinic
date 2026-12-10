@@ -3116,8 +3116,8 @@ pub fn render_bundle(report: &BundleReport) -> String {
     out.push_str("## Scheduled jobs\n\n");
     let j = &report.scheduled;
     out.push_str(&format!(
-        "- {} timers ({} waiting) · {} cron entries · {} anacron entries · {} skipped schedule lines\n",
-        j.timers, j.timers_waiting, j.cron_entries, j.anacron_entries, j.problems
+        "- {} timers ({} waiting) · {} cron entries · {} anacron entries · {} skipped schedule lines · {} dead jobs\n",
+        j.timers, j.timers_waiting, j.cron_entries, j.anacron_entries, j.problems, j.dead_jobs
     ));
     if let Some(next) = &j.next_job {
         let words = match &next.schedule_words {

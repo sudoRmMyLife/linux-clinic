@@ -980,6 +980,8 @@ on the prose or the sparkline characters.
 | `hidden_anacron` | integer | Anacron entries beyond the listing cap |
 | `problems` | array | Schedule lines cron or anacron will skip, by source, then path, then line. At most 50 listed |
 | `hidden_problems` | integer | Problems beyond the listing cap |
+| `dead_jobs` | array | Scheduled jobs that will never run: commands whose absolute program path does not exist, and schedule lines cron or anacron will skip, by source, then path, then line. At most 50 listed |
+| `hidden_dead_jobs` | integer | Dead jobs beyond the listing cap |
 | `at_queue` | object or null | The one-off `at` queue; null when `atq` is not installed or could not be read |
 | `attention` | array | Jobs worth a look: timer items first in timer order, then skipped lines, then missing programs. At most 50 listed |
 | `hidden_attention` | integer | Attention items beyond the listing cap |
@@ -988,7 +990,8 @@ on the prose or the sparkline characters.
 `summary`: `timers` (found, both scopes, listed plus
 hidden), `timers_system`, `timers_user`, `timers_waiting`
 (timers waiting for their next run now), `cron_entries`,
-`anacron_entries`, `problems`, and `attention` (all
+`anacron_entries`, `problems`, `dead_jobs` (scheduled
+jobs that will never run), and `attention` (all
 totals, listed plus hidden), and `skipped_files` (files
 in the cron folders that schedule nothing because cron
 ignores them: names it does not accept, and run-parts
@@ -1031,6 +1034,18 @@ Nested objects:
   `source_path`, `line`, `text` (the line as written), and
   `reason` (why cron or anacron will skip it, in plain
   words).
+- `dead_jobs[]`: `kind` (`missing-program` or
+  `skipped-line`), `source` (as `problems[]`), `source_path`,
+  `line`, `user` (the account the job runs as; null for
+  skipped lines and when it could not be read),
+  `schedule_words` (the schedule in plain words; null for
+  skipped lines, whose schedule could not be read), `text`
+  (the command as written for `missing-program`, the line
+  as written for `skipped-line`), `program` (the missing
+  absolute program path; null for skipped lines), and
+  `reason` (why cron or anacron will skip the line; null
+  for missing programs). The checkup's dead-jobs check
+  scores this same list.
 - `at_queue`: `queued` (jobs waiting), `earliest_unix`
   and `earliest_at` (the earliest queued run; null when
   the queue is empty or the printed times could not be
@@ -1371,7 +1386,8 @@ Nested objects:
   bundle.
 - `scheduled`: `verdict` (prose), `timers`,
   `timers_waiting`, `cron_entries`, `anacron_entries`,
-  `problems`, `attention` (at most 10; each `kind` as
+  `problems`, `dead_jobs` (scheduled jobs that will
+  never run), `attention` (at most 10; each `kind` as
   in the jobs report and `subject`), `attention_total`,
   `hidden_attention`, `next_job` (the soonest timer
   run; `unit`, `schedule_words`, `next_run_unix`,

@@ -527,7 +527,11 @@ systemd refused to load, a timer firing a service that is
 missing or masked, a schedule line cron will skip, and a
 scheduled command whose program is an absolute path that
 does not exist. Deliberate states stay quiet: disabled,
-static, and masked timers are listed, not flagged.
+static, and masked timers are listed, not flagged. The
+checkup's dead-jobs check scores the cron and anacron
+jobs that will never run, reading the same classification
+this report carries as its dead_jobs list; timer faults
+stay with the timers check.
 Read-only: jobs reads schedule records and changes
 nothing. Cron next-run times are not computed: cron runs
 on local time, so cron schedules are translated into words

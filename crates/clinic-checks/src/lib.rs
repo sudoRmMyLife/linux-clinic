@@ -17,6 +17,7 @@ pub mod boot_entries;
 pub mod cache_hogs;
 pub mod coredumps;
 pub mod credential_perms;
+pub mod dead_jobs;
 pub mod deleted_open;
 pub mod disk_encryption;
 pub mod disk_pressure;
@@ -99,6 +100,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
         Box::new(autostart::AutostartCheck),
+        Box::new(dead_jobs::DeadJobsCheck),
         Box::new(oom_kills::OomKillsCheck),
         Box::new(reboot_required::RebootRequiredCheck),
         Box::new(battery::BatteryHealthCheck),

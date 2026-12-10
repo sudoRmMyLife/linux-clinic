@@ -51,6 +51,8 @@ const MAX_PROBLEMS: usize = 50;
 const MAX_ANACRON: usize = 50;
 /// Attention items kept in the report at most.
 const MAX_ATTENTION: usize = 50;
+/// Dead jobs kept in the report at most.
+const MAX_DEAD_JOBS: usize = 50;
 /// Display caps, so crafted schedule files cannot make the
 /// report allocate without bound.
 const TEXT_CAP: usize = 200;
@@ -229,6 +231,46 @@ pub struct ScheduleProblem {
     pub reason: String,
 }
 
+/// Why a scheduled job will never run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeadJobKind {
+    /// The job's program is an absolute path that does not
+    /// exist.
+    MissingProgram,
+    /// Cron or anacron will skip the job's line.
+    SkippedLine,
+}
+
+/// One cron or anacron job that will never run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeadJob {
+    pub kind: DeadJobKind,
+    pub source: CronSource,
+    pub source_path: String,
+    /// Line number in the source file, counting from 1.
+    /// Every dead job comes from a numbered line: run-parts
+    /// scripts exist by construction and never appear here.
+    pub line: usize,
+    /// The user the job runs as, from the system tables.
+    /// Null for skipped lines, whose user field could not
+    /// be read, and when the user is otherwise unknown.
+    pub user: Option<String>,
+    /// The schedule in plain words ("every day at 05:00").
+    /// Null for skipped lines, whose schedule could not be
+    /// read.
+    pub schedule_words: Option<String>,
+    /// For a missing program, the command as written. For
+    /// a skipped line, the line as written.
+    pub text: String,
+    /// The missing absolute program path. Null for skipped
+    /// lines.
+    pub program: Option<String>,
+    /// Why cron or anacron will skip the line, in plain
+    /// words. Null for missing programs.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionItem {
     pub kind: AttentionKind,
@@ -270,6 +312,12 @@ pub struct JobsSummary {
     /// Schedule lines cron or anacron will skip (listed
     /// plus hidden).
     pub problems: usize,
+    /// Cron and anacron jobs that will never run (listed
+    /// plus hidden): skipped lines and commands whose
+    /// program does not exist. Additive in schema version
+    /// 1; older JSON loads as 0.
+    #[serde(default)]
+    pub dead_jobs: usize,
     /// Attention items in total (listed plus hidden).
     pub attention: usize,
     /// Files in the cron folders that schedule nothing
@@ -312,6 +360,15 @@ pub struct JobsReport {
     pub problems: Vec<ScheduleProblem>,
     /// Problems beyond the listing cap.
     pub hidden_problems: usize,
+    /// Cron and anacron jobs that will never run, by
+    /// source, then path, then line. Additive in schema
+    /// version 1; older JSON loads as an empty list.
+    #[serde(default)]
+    pub dead_jobs: Vec<DeadJob>,
+    /// Dead jobs beyond the listing cap. Older JSON loads
+    /// as 0.
+    #[serde(default)]
+    pub hidden_dead_jobs: usize,
     /// The `at` queue. Null when `atq` is not installed or
     /// could not be read; `unavailable` says which.
     pub at_queue: Option<AtQueue>,
@@ -1186,6 +1243,70 @@ pub fn collect_from(input: JobsInput, probes: &JobsProbes) -> JobsReport {
         }
     }
 
+    // Dead jobs: the same classification the attention
+    // list carries, in the structured form the dead-jobs
+    // check scores. Built from the untruncated lists, so
+    // the count and the cap stay honest.
+    let mut dead_jobs: Vec<DeadJob> = Vec::new();
+    for problem in &problems {
+        dead_jobs.push(DeadJob {
+            kind: DeadJobKind::SkippedLine,
+            source: problem.source,
+            source_path: problem.source_path.clone(),
+            line: problem.line,
+            user: None,
+            schedule_words: None,
+            text: problem.text.clone(),
+            program: None,
+            reason: Some(problem.reason.clone()),
+        });
+    }
+    for job in &cron {
+        if job.source == CronSource::RunParts {
+            // A listed run-parts script exists by
+            // construction; it was found in the folder.
+            continue;
+        }
+        let Some(line) = job.line else {
+            continue;
+        };
+        if let Some(program) = missing_program(&job.command, probes.program_exists) {
+            dead_jobs.push(DeadJob {
+                kind: DeadJobKind::MissingProgram,
+                source: job.source,
+                source_path: job.source_path.clone(),
+                line,
+                user: job.user.clone(),
+                schedule_words: Some(job.schedule_words.clone()),
+                text: job.command.clone(),
+                program: Some(program),
+                reason: None,
+            });
+        }
+    }
+    for job in &anacron {
+        if let Some(program) = missing_program(&job.command, probes.program_exists) {
+            dead_jobs.push(DeadJob {
+                kind: DeadJobKind::MissingProgram,
+                source: CronSource::Anacron,
+                source_path: "/etc/anacrontab".to_string(),
+                line: job.line,
+                user: None,
+                schedule_words: Some(job.period_words.clone()),
+                text: job.command.clone(),
+                program: Some(program),
+                reason: None,
+            });
+        }
+    }
+    dead_jobs.sort_by(|a, b| {
+        a.source
+            .rank()
+            .cmp(&b.source.rank())
+            .then_with(|| a.source_path.cmp(&b.source_path))
+            .then_with(|| a.line.cmp(&b.line))
+    });
+
     let summary = JobsSummary {
         timers: timers_system + timers_user,
         timers_system,
@@ -1194,6 +1315,7 @@ pub fn collect_from(input: JobsInput, probes: &JobsProbes) -> JobsReport {
         cron_entries: cron.len(),
         anacron_entries: anacron.len(),
         problems: problems.len(),
+        dead_jobs: dead_jobs.len(),
         attention: attention.len(),
         skipped_files,
     };
@@ -1204,6 +1326,8 @@ pub fn collect_from(input: JobsInput, probes: &JobsProbes) -> JobsReport {
     anacron.truncate(MAX_ANACRON);
     let hidden_problems = problems.len().saturating_sub(MAX_PROBLEMS);
     problems.truncate(MAX_PROBLEMS);
+    let hidden_dead_jobs = dead_jobs.len().saturating_sub(MAX_DEAD_JOBS);
+    dead_jobs.truncate(MAX_DEAD_JOBS);
     let hidden_attention = attention.len().saturating_sub(MAX_ATTENTION);
     attention.truncate(MAX_ATTENTION);
 
@@ -1224,6 +1348,8 @@ pub fn collect_from(input: JobsInput, probes: &JobsProbes) -> JobsReport {
         hidden_anacron,
         problems,
         hidden_problems,
+        dead_jobs,
+        hidden_dead_jobs,
         at_queue,
         attention,
         hidden_attention,
@@ -3786,6 +3912,85 @@ mod tests {
             .unavailable
             .iter()
             .any(|u| u.contains("could not be detailed")));
+    }
+
+    #[test]
+    fn dead_jobs_cover_every_source_and_stay_quiet_elsewhere() {
+        let mut input = empty_input();
+        input.system_crontab = SourceText::Text(
+            "99 3 * * * root /usr/bin/backup\n0 5 * * * root /usr/local/bin/gone --now\n0 6 * * * root backup --full\n",
+        );
+        input.user_crontab = UserCrontabInput::Text("0 4 * * * /gone/user-job\n");
+        input.anacrontab = SourceText::Text("1 5 job.one /gone/anacron-job\n");
+        let daily_files = [RunPartsFile {
+            name: "logrotate",
+            regular: true,
+            executable: true,
+        }];
+        let run_parts = [(RunPeriod::Daily, RunPartsInput::Files(&daily_files))];
+        input.run_parts = &run_parts;
+        let report = collect_from(input, &probes());
+
+        // The bare program name and the run-parts script
+        // produce nothing; the four dead jobs sort by
+        // source rank, then path, then line.
+        assert_eq!(report.dead_jobs.len(), 4);
+        assert_eq!(report.hidden_dead_jobs, 0);
+        assert_eq!(report.summary.dead_jobs, 4);
+
+        let skipped = &report.dead_jobs[0];
+        assert_eq!(skipped.kind, DeadJobKind::SkippedLine);
+        assert_eq!(skipped.source, CronSource::SystemCrontab);
+        assert_eq!(skipped.source_path, "/etc/crontab");
+        assert_eq!(skipped.line, 1);
+        assert_eq!(skipped.user, None);
+        assert_eq!(skipped.schedule_words, None);
+        assert_eq!(skipped.program, None);
+        assert!(skipped
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("minute value 99")));
+
+        let system = &report.dead_jobs[1];
+        assert_eq!(system.kind, DeadJobKind::MissingProgram);
+        assert_eq!(system.source, CronSource::SystemCrontab);
+        assert_eq!(system.line, 2);
+        assert_eq!(system.user.as_deref(), Some("root"));
+        assert_eq!(system.schedule_words.as_deref(), Some("every day at 05:00"));
+        assert_eq!(system.text, "/usr/local/bin/gone --now");
+        assert_eq!(system.program.as_deref(), Some("/usr/local/bin/gone"));
+        assert_eq!(system.reason, None);
+
+        let user = &report.dead_jobs[2];
+        assert_eq!(user.kind, DeadJobKind::MissingProgram);
+        assert_eq!(user.source, CronSource::UserCrontab);
+        assert_eq!(user.source_path, "crontab -l");
+        assert_eq!(user.line, 1);
+        assert_eq!(user.user.as_deref(), Some("mehdi"));
+        assert_eq!(user.program.as_deref(), Some("/gone/user-job"));
+
+        let anacron = &report.dead_jobs[3];
+        assert_eq!(anacron.kind, DeadJobKind::MissingProgram);
+        assert_eq!(anacron.source, CronSource::Anacron);
+        assert_eq!(anacron.source_path, "/etc/anacrontab");
+        assert_eq!(anacron.line, 1);
+        assert_eq!(anacron.schedule_words.as_deref(), Some("every day"));
+        assert_eq!(anacron.program.as_deref(), Some("/gone/anacron-job"));
+        assert_eq!(anacron.reason, None);
+    }
+
+    #[test]
+    fn dead_jobs_cap_counts_hidden_entries() {
+        let mut text = String::new();
+        for _ in 0..(MAX_DEAD_JOBS + 5) {
+            text.push_str("99 3 * * * root /usr/bin/backup\n");
+        }
+        let mut input = empty_input();
+        input.system_crontab = SourceText::Text(&text);
+        let report = collect_from(input, &probes());
+        assert_eq!(report.dead_jobs.len(), MAX_DEAD_JOBS);
+        assert_eq!(report.hidden_dead_jobs, 5);
+        assert_eq!(report.summary.dead_jobs, MAX_DEAD_JOBS + 5);
     }
 
     #[test]

@@ -666,7 +666,12 @@ Without systemd, as in a container, the timer inventory is
 unavailable with that reason, while the cron sources still
 report. Jobs reads schedule records only and changes
 nothing; the fixable timer findings and their fixes stay
-with `clinic check`.
+with `clinic check`. The checkup's dead-jobs check scores
+the dead cron and anacron jobs from this same
+classification, and the JSON report carries them as a
+structured `dead_jobs` list (kind, file, line, account,
+schedule in plain words, and the missing program or skip
+reason) next to the prose attention items.
 
 ## `clinic env`
 

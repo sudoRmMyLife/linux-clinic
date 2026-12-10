@@ -2895,6 +2895,8 @@ mod tests {
                 "hidden_anacron",
                 "problems",
                 "hidden_problems",
+                "dead_jobs",
+                "hidden_dead_jobs",
                 "at_queue",
                 "attention",
                 "hidden_attention",
@@ -2916,6 +2918,7 @@ mod tests {
                 "cron_entries",
                 "anacron_entries",
                 "problems",
+                "dead_jobs",
                 "attention",
                 "skipped_files",
             ],
@@ -2927,6 +2930,7 @@ mod tests {
         assert_eq!(summary["cron_entries"], 6);
         assert_eq!(summary["anacron_entries"], 1);
         assert_eq!(summary["problems"], 1);
+        assert_eq!(summary["dead_jobs"], 2);
         assert_eq!(summary["attention"], 4);
 
         // Timers sort by next run, then unit; no-next-run last.
@@ -3028,6 +3032,46 @@ mod tests {
         assert_eq!(problems[0]["source"], "system-crontab");
         assert_eq!(problems[0]["line"], 4);
 
+        // Dead jobs sort by source rank, then path, then
+        // line: the skipped line 4 before the missing
+        // program on line 5.
+        let dead = v["dead_jobs"].as_array().unwrap();
+        assert_eq!(dead.len(), 2);
+        assert_eq!(v["hidden_dead_jobs"], 0);
+        expect_keys(
+            &dead[0],
+            &[
+                "kind",
+                "source",
+                "source_path",
+                "line",
+                "user",
+                "schedule_words",
+                "text",
+                "program",
+                "reason",
+            ],
+        );
+        assert_eq!(dead[0]["kind"], "skipped-line");
+        assert_eq!(dead[0]["source"], "system-crontab");
+        assert_eq!(dead[0]["source_path"], "/etc/crontab");
+        assert_eq!(dead[0]["line"], 4);
+        assert!(dead[0]["user"].is_null());
+        assert!(dead[0]["schedule_words"].is_null());
+        assert!(dead[0]["program"].is_null());
+        assert!(dead[0]["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("minute value 99")));
+        assert_eq!(dead[1]["kind"], "missing-program");
+        assert_eq!(dead[1]["source"], "system-crontab");
+        assert_eq!(dead[1]["source_path"], "/etc/crontab");
+        assert_eq!(dead[1]["line"], 5);
+        assert_eq!(dead[1]["user"], "root");
+        assert_eq!(dead[1]["schedule_words"], "every day at 05:00");
+        assert_eq!(dead[1]["text"], "/usr/local/bin/gone --now");
+        assert_eq!(dead[1]["program"], "/usr/local/bin/gone");
+        assert!(dead[1]["reason"].is_null());
+
         let queue = &v["at_queue"];
         expect_keys(queue, &["queued", "earliest_unix", "earliest_at"]);
         assert_eq!(queue["queued"], 1);
@@ -3102,9 +3146,17 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        // JSON written before the dead-jobs fields existed
+        // loads with the empty defaults.
+        obj.remove("dead_jobs");
+        obj.remove("hidden_dead_jobs");
+        obj["summary"].as_object_mut().unwrap().remove("dead_jobs");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: JobsReport = serde_json::from_value(v).expect("old jobs JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert!(back.dead_jobs.is_empty());
+        assert_eq!(back.hidden_dead_jobs, 0);
+        assert_eq!(back.summary.dead_jobs, 0);
     }
 
     // ---- env --------------------------------------------------------------
@@ -3878,6 +3930,7 @@ mod tests {
                 "cron_entries",
                 "anacron_entries",
                 "problems",
+                "dead_jobs",
                 "attention",
                 "attention_total",
                 "hidden_attention",
@@ -3895,6 +3948,7 @@ mod tests {
             &["unit", "schedule_words", "next_run_unix", "next_run_at"],
         );
         assert_eq!(scheduled["next_job"]["unit"], "backup.timer");
+        assert_eq!(scheduled["dead_jobs"], 2);
 
         let errors = &v["errors"];
         expect_keys(
@@ -3996,6 +4050,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("unsigned_sources");
+        obj["scheduled"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dead_jobs");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -4006,5 +4064,6 @@ mod tests {
             crate::package_trust::TrustState::Unknown
         );
         assert_eq!(back.packages.unsigned_sources, 0);
+        assert_eq!(back.scheduled.dead_jobs, 0);
     }
 }

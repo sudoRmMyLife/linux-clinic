@@ -681,6 +681,10 @@ pub struct BundleScheduled {
     pub cron_entries: usize,
     pub anacron_entries: usize,
     pub problems: usize,
+    /// Cron and anacron jobs that will never run. Additive
+    /// in schema version 1; older JSON loads as 0.
+    #[serde(default)]
+    pub dead_jobs: usize,
     pub attention: Vec<BundleAttention>,
     pub attention_total: usize,
     pub hidden_attention: usize,
@@ -1219,6 +1223,7 @@ pub fn build_bundle(
         cron_entries: j.summary.cron_entries,
         anacron_entries: j.summary.anacron_entries,
         problems: j.summary.problems,
+        dead_jobs: j.summary.dead_jobs,
         attention: j
             .attention
             .iter()
@@ -1332,6 +1337,24 @@ pub fn build_bundle(
                     "it"
                 } else {
                     "them"
+                }
+            ),
+        });
+    }
+    if scheduled.dead_jobs > 0 {
+        notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "{} to run a program that does not exist or sit on a line cron skips, so {} never happens. `clinic jobs` names each one.",
+                count_phrase(
+                    scheduled.dead_jobs,
+                    "scheduled job is set",
+                    "scheduled jobs are set"
+                ),
+                if scheduled.dead_jobs == 1 {
+                    "its work"
+                } else {
+                    "their work"
                 }
             ),
         });
@@ -2054,6 +2077,7 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             cron_entries: 6,
             anacron_entries: 1,
             problems: 1,
+            dead_jobs: 2,
             attention: 2,
             skipped_files: 0,
         },
@@ -2069,6 +2093,8 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         hidden_anacron: 0,
         problems: vec![],
         hidden_problems: 0,
+        dead_jobs: vec![],
+        hidden_dead_jobs: 0,
         at_queue: Some(AtQueue {
             queued: 1,
             earliest_unix: Some(1_796_660_000),
@@ -2400,6 +2426,7 @@ mod tests {
         assert_eq!(b.scheduled.at_queued, Some(1));
         assert_eq!(b.scheduled.attention.len(), 2);
         assert_eq!(b.scheduled.attention[1].subject, "~/bin/gone");
+        assert_eq!(b.scheduled.dead_jobs, 2);
     }
 
     #[test]
@@ -2454,6 +2481,11 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.level == NoteLevel::Watch && n.text.contains("security updates")));
+        assert!(b.notes.iter().any(|n| {
+            n.level == NoteLevel::Watch
+                && n.text.contains("2 scheduled jobs are set")
+                && n.text.contains("clinic jobs")
+        }));
         assert_eq!(b.notes.last().unwrap().level, NoteLevel::Good);
         assert_eq!(b.verdict, "Ready to share");
     }
