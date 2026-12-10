@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-10
 
 ### Added
 - The interactive interface header now draws the score trend: a sparkline of the recorded checkup scores ending at the score on screen, the movement since the previous checkup with its date, and the best score and checkup count in the window when they fit. The sparkline shares its fixed 0 to 100 blocks with `clinic history`, so both surfaces draw the same trend, and the window is the same last 20 checkups the snapshot store keeps. A first checkup says so plainly instead of drawing a trend from one point. The medium header carries a short form on the gauge row (recent sparkline and signed movement), the compact header is unchanged, and the help screen explains the line. The trend refreshes after every rescan, because a rescan records its snapshot like a text checkup. The demo shows its own canned trend, and its change line now agrees with the demo score (51 to 54). The README demo recording was re-recorded from the real demo interface so the trend line shows climbing with each simulated fix.
