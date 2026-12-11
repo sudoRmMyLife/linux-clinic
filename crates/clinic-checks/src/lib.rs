@@ -27,6 +27,7 @@ pub mod docker;
 pub mod env_path;
 pub mod failed_units;
 pub mod firewall;
+pub mod fs_errors;
 pub mod fstab;
 pub mod giant_files;
 pub mod gnupg_perms;
@@ -93,6 +94,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(kernels::KernelsCheck),
         Box::new(smart::SmartHealthCheck),
         Box::new(raid_health::RaidHealthCheck),
+        Box::new(fs_errors::FsErrorsCheck),
         Box::new(packages::PackagesCheck),
         Box::new(package_trust::PackageTrustCheck),
         Box::new(package_state::PackageStateCheck),
