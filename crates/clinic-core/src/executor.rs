@@ -313,34 +313,34 @@ impl Executor {
                 FixStep::Chmod {
                     path, mode, sudo, ..
                 } => {
-                    match std::fs::symlink_metadata(path) {
+                    let meta = match std::fs::symlink_metadata(path) {
                         Ok(meta) if meta.file_type().is_symlink() => {
                             return Err(ExecError::Refused(format!(
                                 "chmod target is a symlink: {}",
                                 path.display()
                             )));
                         }
-                        Ok(meta) => {
-                            if *sudo && !meta.file_type().is_file() {
-                                return Err(ExecError::Refused(format!(
-                                    "sudo chmod target is not a regular file: {}",
-                                    path.display()
-                                )));
-                            }
-                        }
+                        Ok(meta) => meta,
                         Err(_) => {
                             return Err(ExecError::Refused(format!(
                                 "chmod target does not exist: {}",
                                 path.display()
                             )));
                         }
-                    }
+                    };
                     if *sudo {
                         // A sudo chmod may only tighten: the
                         // new mode must remove permission
                         // bits, never add any. That keeps a
                         // buggy check from loosening a system
-                        // file through this route.
+                        // file through this route. One addition
+                        // is allowed, because it only ever
+                        // restricts: a directory writable by
+                        // everyone gaining the sticky bit, so
+                        // only a file's owner can delete it.
+                        // The new mode must be the current
+                        // mode with that one bit added and
+                        // nothing else changed.
                         if !path.is_absolute() || *mode & !0o7777 != 0 {
                             return Err(ExecError::Refused(format!(
                                 "sudo chmod target or mode is not acceptable: {}",
@@ -348,7 +348,17 @@ impl Executor {
                             )));
                         }
                         let current = current_mode(path)?;
-                        if *mode & !current != 0 {
+                        let sticky_add = meta.is_dir()
+                            && current & 0o002 != 0
+                            && current & 0o1000 == 0
+                            && *mode == current | 0o1000;
+                        if !meta.file_type().is_file() && !sticky_add {
+                            return Err(ExecError::Refused(format!(
+                                "sudo chmod target is not a regular file: {}",
+                                path.display()
+                            )));
+                        }
+                        if *mode & !current != 0 && !sticky_add {
                             return Err(ExecError::Refused(format!(
                                 "sudo chmod may only remove permission bits: {}",
                                 path.display()
@@ -1376,6 +1386,93 @@ mod tests {
         );
         let err = ex.apply(&dir_plan, "x", 1_700_000_000).unwrap_err();
         assert!(err.to_string().contains("not a regular file"), "{}", err);
+    }
+
+    #[test]
+    fn sudo_chmod_adds_the_sticky_bit_to_a_shared_folder_and_undoes() {
+        use std::os::unix::fs::PermissionsExt;
+        let home_tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let shared = outside.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+
+        let ex = Executor::for_home(home_tmp.path().to_path_buf(), vec![])
+            .with_runner(Box::new(ChmodRunner));
+        let plan = FixPlan::new(
+            "Add the sticky bit",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: shared.clone(),
+                mode: 0o1777,
+                sudo: true,
+                description: "sudo chmod 1777".into(),
+            }],
+        );
+        ex.apply(&plan, "temp-folders", 1_700_000_000).unwrap();
+        assert_eq!(current_mode(&shared).unwrap(), 0o1777);
+        ex.undo_last().unwrap();
+        assert_eq!(current_mode(&shared).unwrap(), 0o777);
+    }
+
+    #[test]
+    fn sudo_chmod_sticky_exception_refuses_every_other_addition() {
+        use std::os::unix::fs::PermissionsExt;
+        let home_tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let ex = Executor::for_home(home_tmp.path().to_path_buf(), vec![])
+            .with_runner(Box::new(ChmodRunner));
+
+        // Sticky on a folder that is not writable by everyone.
+        let private = outside.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plan = FixPlan::new(
+            "Sticky",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: private.clone(),
+                mode: 0o1755,
+                sudo: true,
+                description: "sudo chmod 1755".into(),
+            }],
+        );
+        assert!(ex.apply(&plan, "x", 1_700_000_000).is_err());
+        assert_eq!(current_mode(&private).unwrap(), 0o755);
+
+        // Sticky plus another change on a shared folder.
+        let shared = outside.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let plan = FixPlan::new(
+            "Sticky and loosen",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: shared.clone(),
+                mode: 0o1777 | 0o2000,
+                sudo: true,
+                description: "sudo chmod 3777".into(),
+            }],
+        );
+        assert!(ex.apply(&plan, "x", 1_700_000_000).is_err());
+        assert_eq!(current_mode(&shared).unwrap(), 0o777);
+
+        // The sticky bit on a regular file.
+        let file = outside.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let plan = FixPlan::new(
+            "Sticky file",
+            Safety::Safe,
+            vec![FixStep::Chmod {
+                path: file.clone(),
+                mode: 0o1666,
+                sudo: true,
+                description: "sudo chmod 1666".into(),
+            }],
+        );
+        assert!(ex.apply(&plan, "x", 1_700_000_000).is_err());
+        assert_eq!(current_mode(&file).unwrap(), 0o666);
     }
 
     #[test]

@@ -48,6 +48,7 @@ pub mod ssh_perms;
 pub mod ssh_server;
 pub mod suid;
 pub mod system_files;
+pub mod temp_folders;
 pub mod time_locale;
 pub mod timers;
 pub mod trash_check;
@@ -123,6 +124,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(kernel_settings::KernelSettingsCheck),
         Box::new(secure_boot::SecureBootCheck),
         Box::new(disk_encryption::DiskEncryptionCheck),
+        Box::new(temp_folders::TempFoldersCheck),
     ]
 }
 
