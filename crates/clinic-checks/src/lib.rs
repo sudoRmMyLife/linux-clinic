@@ -15,6 +15,7 @@ pub mod battery;
 pub mod boot_blame;
 pub mod boot_entries;
 pub mod cache_hogs;
+pub mod cert_expiry;
 pub mod coredumps;
 pub mod credential_perms;
 pub mod dead_jobs;
@@ -125,6 +126,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(secure_boot::SecureBootCheck),
         Box::new(disk_encryption::DiskEncryptionCheck),
         Box::new(temp_folders::TempFoldersCheck),
+        Box::new(cert_expiry::CertExpiryCheck),
     ]
 }
 
