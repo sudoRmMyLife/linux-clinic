@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- New `kernel-modules` check: the kernel checks judged which kernels are installed and whether a reboot is waiting, but nothing judged the modules those kernels load, so a machine whose graphics or Wi-Fi driver had no build for the newest kernel scored clean right up to the reboot that broke it. The check reads the running kernel release, the module folders under /lib/modules, and the DKMS builds under /var/lib/dkms. The running kernel with no module folder while other kernels have folders scores High in Boot (anything needing a module loaded now fails silently, and the other folders prove this is not a kernel with everything built in), a running kernel folder holding no modules and no index scores High, and modules present with no index score Medium because the loader searches the index, so modules sitting on disk cannot load; the finding names the depmod rebuild. A DKMS driver module built for an older kernel but not the running one scores High (the device it drives silently does not work now), a module with no build for the newest installed kernel scores Medium (it works until the next reboot into that kernel, then the hardware loses its driver), and a module registered with DKMS but never built scores Medium; a build for an older kernel is the proof the driver is meant to work here. A machine with no module directory or an empty one reads the same as a kernel with everything built in, so it skips instead of claiming a fault, and containers skip because the kernel belongs to the host. At most five faults get their own finding, with further faults sharing one summary finding. Report only with the exact route (`dkms status`, the header package for the kernel, `dkms autoinstall -k <kernel>`, the depmod rebuild, or the modules package reinstall), because a module build runs a compiler over driver source and can fail in ways that need the owner's eyes, and choosing which kernel to boot is the owner's call.
+
 ## 0.8.0 - 2026-12-11
 
 ### Added

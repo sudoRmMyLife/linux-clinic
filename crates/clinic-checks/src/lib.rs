@@ -33,6 +33,7 @@ pub mod giant_files;
 pub mod gnupg_perms;
 pub mod hardware_heat;
 pub mod journal;
+pub mod kernel_modules;
 pub mod kernel_settings;
 pub(crate) mod kernel_versions;
 pub mod kernels;
@@ -105,6 +106,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(giant_files::GiantFilesCheck),
         Box::new(boot_blame::BootBlameCheck),
         Box::new(boot_entries::BootEntriesCheck),
+        Box::new(kernel_modules::KernelModulesCheck),
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
