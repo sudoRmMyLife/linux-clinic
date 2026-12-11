@@ -40,7 +40,9 @@
 //!   judging each entry the firmware would try against the
 //!   loader files on its mounted EFI system partition.
 //!   `packages` carries the orphan and update parsers the
-//!   packages check counts with. `package_trust` reads the
+//!   packages check counts with. `sudo_config` reads
+//!   visudo's verdict on the sudo rules the sudo-config
+//!   check scores and the users tool carries. `package_trust` reads the
 //!   package source settings the package-trust check scores
 //!   and the packages tool carries. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
@@ -80,6 +82,7 @@ pub mod snapshot;
 pub mod space;
 pub mod ssh_server;
 pub mod startup;
+pub mod sudo_config;
 pub mod sys;
 pub mod users;
 pub mod vitals;
@@ -116,5 +119,6 @@ pub use snapshot::{score_trend, ScoreTrend, Snapshot, SnapshotStore};
 pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use ssh_server::{collect_ssh_server, RootLogin, SshServerState, SshServerSummary};
 pub use startup::{collect_startup, StartupOptions, StartupReport};
+pub use sudo_config::{collect_sudo_config, SudoConfigState, SudoConfigSummary, SudoErrorKind};
 pub use users::{collect_users, AccountFault, AccountFaultKind, PasswordStatus, UsersReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};

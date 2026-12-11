@@ -33,11 +33,18 @@
 //! Deliberate states (passwordless sudo on a cloud image,
 //! container-runtime group membership, a root password
 //! login) are explained here and stay unscored.
+//!
+//! The report also carries visudo's verdict on the sudo
+//! rules themselves (the sudo_config summary): rights read
+//! from rules sudo refuses to parse are rights nobody can
+//! use, so a broken configuration is named here and scored
+//! by the sudo-config check.
 
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::sudo_config::{SudoConfigState, SudoConfigSummary};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
 
@@ -273,6 +280,12 @@ pub struct UsersReport {
     pub failed_logins: Option<FailedLogins>,
     pub shadow_readable: bool,
     pub sudoers_readable: bool,
+    /// visudo's verdict on the sudo rules: whether sudo
+    /// accepts its own configuration. The sudo-config
+    /// check scores it. Older reports without the field
+    /// load with the unknown default.
+    #[serde(default)]
+    pub sudo_config: SudoConfigSummary,
     /// Parts that could not be read on this system, with the
     /// reason.
     pub unavailable: Vec<String>,
@@ -389,7 +402,7 @@ pub fn collect_users() -> UsersReport {
         home_state: &home_state,
     };
 
-    collect_from(
+    let mut report = collect_from(
         UsersInput {
             passwd: passwd.as_deref(),
             group: group.as_deref(),
@@ -407,7 +420,28 @@ pub fn collect_users() -> UsersReport {
             now_unix: sys::now_unix(),
         },
         &probes,
-    )
+    );
+
+    // visudo's verdict rides along: administrator rights
+    // read from rules sudo refuses to parse cannot be used,
+    // so a broken configuration leads the read.
+    report.sudo_config = crate::sudo_config::collect_sudo_config();
+    if report.sudo_config.state == SudoConfigState::Broken {
+        report.notes.insert(
+            0,
+            Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "sudo refuses its own rules: {} The administrator rights below are what the rules mean to grant, but nobody can use them until the rules are repaired.",
+                    report.sudo_config.detail
+                ),
+            },
+        );
+        if report.verdict != "No account data" {
+            report.verdict = "Worth a look".to_string();
+        }
+    }
+    report
 }
 
 fn run_ok(program: &str, args: &[&str]) -> Option<String> {
@@ -1596,6 +1630,10 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         failed_logins,
         shadow_readable,
         sudoers_readable,
+        // collect_users replaces this with visudo's live
+        // verdict; fixture reports keep the not-collected
+        // default.
+        sudo_config: SudoConfigSummary::default(),
         unavailable,
     }
 }

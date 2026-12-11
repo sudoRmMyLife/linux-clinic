@@ -1946,7 +1946,7 @@ mod tests {
 
     #[test]
     fn users_shape() {
-        let report = users::collect_from(
+        let mut report = users::collect_from(
             UsersInput {
                 passwd: Some(
                     "root:x:0:0:root:/root:/bin/bash\nsvc:x:150:150:Service:/var/lib/svc:/bin/bash\nalice:x:1000:1000:Alice Liddell,,,:/home/alice:/bin/bash\nbob:x:1001:1001:Bob:/home/bob:/bin/bash\n",
@@ -1969,6 +1969,20 @@ mod tests {
             },
             &users_probes(),
         );
+        // collect_users attaches visudo's live verdict;
+        // the fixture carries a broken one so the shape
+        // pins the error objects too.
+        report.sudo_config = crate::sudo_config::SudoConfigSummary {
+            state: crate::sudo_config::SudoConfigState::Broken,
+            errors: vec![crate::sudo_config::SudoConfigError {
+                kind: crate::sudo_config::SudoErrorKind::Syntax,
+                file: "/etc/sudoers".to_string(),
+                line: Some(7),
+                detail: "visudo reports a syntax error at line 7: syntax error.".to_string(),
+            }],
+            hidden_errors: 0,
+            detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
+        };
         let v = value(&report);
         expect_keys(
             &v,
@@ -1995,6 +2009,7 @@ mod tests {
                 "failed_logins",
                 "shadow_readable",
                 "sudoers_readable",
+                "sudo_config",
                 "unavailable",
             ],
         );
@@ -2012,6 +2027,21 @@ mod tests {
         assert_eq!(v["extra_root_accounts"], serde_json::json!([]));
         assert_eq!(v["shadow_readable"], true);
         assert_eq!(v["sudoers_readable"], true);
+
+        // The sudo configuration summary rides along: state,
+        // the proven faults with file and line, and the
+        // detail line. An error with no line is null there,
+        // never absent.
+        let sudo = &v["sudo_config"];
+        expect_keys(sudo, &["state", "errors", "hidden_errors", "detail"]);
+        assert_eq!(sudo["state"], "broken");
+        assert_eq!(sudo["hidden_errors"], 0);
+        let errors = sudo["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1);
+        expect_keys(&errors[0], &["kind", "file", "line", "detail"]);
+        assert_eq!(errors[0]["kind"], "syntax");
+        assert_eq!(errors[0]["file"], "/etc/sudoers");
+        assert_eq!(errors[0]["line"], 7);
 
         // Users sort by user id, then name; optional fields
         // are null, never absent.
@@ -2124,6 +2154,17 @@ mod tests {
         let back: UsersReport = serde_json::from_value(old).unwrap();
         assert!(back.faults.is_empty());
 
+        // Reports written before the sudo_config field
+        // existed load with the unknown default.
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("sudo_config");
+        let back: UsersReport = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            back.sudo_config.state,
+            crate::sudo_config::SudoConfigState::Unknown
+        );
+        assert!(back.sudo_config.errors.is_empty());
+
         // Without readable sudo rules the passwordless
         // fields are null, never absent, and rights come
         // from the administrator groups.
@@ -2190,6 +2231,13 @@ mod tests {
             value(&AccountFaultKind::NoAdministrator),
             "no-administrator"
         );
+        use crate::sudo_config::{SudoConfigState, SudoErrorKind};
+        assert_eq!(value(&SudoConfigState::Healthy), "healthy");
+        assert_eq!(value(&SudoConfigState::Broken), "broken");
+        assert_eq!(value(&SudoConfigState::Unknown), "unknown");
+        assert_eq!(value(&SudoErrorKind::Syntax), "syntax");
+        assert_eq!(value(&SudoErrorKind::MissingFile), "missing-file");
+        assert_eq!(value(&SudoErrorKind::BadPermissions), "bad-permissions");
     }
 
     // ---- hardware ---------------------------------------------------------
@@ -3978,10 +4026,14 @@ mod tests {
                 "failed_logins_sampled",
                 "shadow_readable",
                 "sudoers_readable",
+                "sudo_config_state",
+                "sudo_config_errors",
             ],
         );
         assert_eq!(v["accounts"]["administrators"], 2);
         assert_eq!(v["accounts"]["account_faults"], 2);
+        assert_eq!(v["accounts"]["sudo_config_state"], "broken");
+        assert_eq!(v["accounts"]["sudo_config_errors"], 1);
         assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
 
         let scheduled = &v["scheduled"];
@@ -4127,6 +4179,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("dead_jobs");
+        // Same for the sudo configuration fields.
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sudo_config_state");
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sudo_config_errors");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -4143,5 +4204,10 @@ mod tests {
         );
         assert_eq!(back.packages.package_state_issues, 0);
         assert_eq!(back.scheduled.dead_jobs, 0);
+        assert_eq!(
+            back.accounts.sudo_config_state,
+            crate::sudo_config::SudoConfigState::Unknown
+        );
+        assert_eq!(back.accounts.sudo_config_errors, 0);
     }
 }

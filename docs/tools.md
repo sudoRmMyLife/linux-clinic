@@ -419,6 +419,11 @@ them can log in, and who can administer it. It reports:
   through the runtime without sudo.
 - **Failed logins**: how many recent failures are recorded
   and which account they mostly aimed at.
+- **Sudo rules**: visudo's verdict on whether sudo accepts
+  its own configuration. A syntax error, a missing rules
+  file, or permissions sudo rejects mean sudo refuses
+  every command until the rules are repaired; the
+  sudo-config check scores that state.
 
 Password hashes are never read into the report. Each account
 carries only a status (set, locked, empty, or unknown), from

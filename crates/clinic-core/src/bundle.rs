@@ -666,6 +666,16 @@ pub struct BundleAccounts {
     pub failed_logins_sampled: Option<usize>,
     pub shadow_readable: bool,
     pub sudoers_readable: bool,
+    /// visudo's verdict on the sudo rules (the sudo-config
+    /// check scores it). Additive in schema version 1;
+    /// older JSON loads as unknown.
+    #[serde(default)]
+    pub sudo_config_state: crate::sudo_config::SudoConfigState,
+    /// Proven sudo rule faults, listed plus hidden.
+    /// Additive in schema version 1; older JSON loads
+    /// as 0.
+    #[serde(default)]
+    pub sudo_config_errors: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1209,6 +1219,8 @@ pub fn build_bundle(
         failed_logins_sampled: u.failed_logins.as_ref().map(|f| f.sampled),
         shadow_readable: u.shadow_readable,
         sudoers_readable: u.sudoers_readable,
+        sudo_config_state: u.sudo_config.state,
+        sudo_config_errors: u.sudo_config.error_count(),
     };
 
     // Scheduled jobs.
@@ -2065,6 +2077,17 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         }),
         shadow_readable: true,
         sudoers_readable: true,
+        sudo_config: crate::sudo_config::SudoConfigSummary {
+            state: crate::sudo_config::SudoConfigState::Broken,
+            errors: vec![crate::sudo_config::SudoConfigError {
+                kind: crate::sudo_config::SudoErrorKind::Syntax,
+                file: "/etc/sudoers".to_string(),
+                line: Some(7),
+                detail: "visudo reports a syntax error at line 7: syntax error.".to_string(),
+            }],
+            hidden_errors: 0,
+            detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
+        },
         unavailable: vec![],
     };
 

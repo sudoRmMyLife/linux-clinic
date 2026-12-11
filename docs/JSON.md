@@ -678,6 +678,7 @@ counts, with null size and version.
 | `failed_logins` | object or null | Failed login pressure from the recent records; null when they could not be read |
 | `shadow_readable` | boolean | Whether /etc/shadow could be read |
 | `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
+| `sudo_config` | object | visudo's verdict on the sudo rules: whether sudo accepts its own configuration. The sudo-config check scores it. Reports written before the field existed load with the unknown default |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -726,6 +727,20 @@ Nested objects:
   nobody/nfsnobody user id sharing is not a
   `duplicate-uid`.
 - `root_equivalent_group_members[]`: `user`, `group`.
+- `sudo_config`: `state` (`healthy`, `broken`, or
+  `unknown`), `errors` (proven faults in visudo's report
+  order, at most 10), `hidden_errors` (faults beyond the
+  cap), `detail` (the verdict in plain words). Each
+  error carries `kind` (`syntax`, `missing-file`, or
+  `bad-permissions`), `file`, `line` (the line visudo
+  names, or null when it names none), and `detail`.
+  `healthy` means visudo parsed every rules file with
+  no error; `broken` means sudo refuses commands until
+  the rules are repaired; `unknown` means the rules
+  could not be judged (no sudo installed, the rules
+  need administrator access to read, or a rules fault
+  the system-files check already scores), and never
+  claims a clean bill.
 - `failed_logins`: `sampled` (failed attempts in the records
   read), `sample_limit` (how many recent records are read at
   most), `top_user` (account the most failures aimed at, or
@@ -1406,7 +1421,12 @@ Nested objects:
   `passwordless_root`,
   `root_equivalent_members`, `system_login_shells`,
   `failed_logins_sampled` (null when the records could
-  not be read), `shadow_readable`, `sudoers_readable`.
+  not be read), `shadow_readable`, `sudoers_readable`,
+  `sudo_config_state` (`healthy`, `broken`, or
+  `unknown`; reports written before the field existed
+  load as `unknown`), `sudo_config_errors` (proven
+  sudo rule faults, count only; older reports load
+  as 0).
   Counts only: no account name appears anywhere in the
   bundle.
 - `scheduled`: `verdict` (prose), `timers`,

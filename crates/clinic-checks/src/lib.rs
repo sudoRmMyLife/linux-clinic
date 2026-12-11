@@ -51,6 +51,7 @@ pub mod secure_boot;
 pub mod smart;
 pub mod ssh_perms;
 pub mod ssh_server;
+pub mod sudo_config;
 pub mod suid;
 pub mod swap_perms;
 pub mod system_files;
@@ -128,6 +129,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(env_path::EnvPathCheck),
         Box::new(name_lookups::NameLookupsCheck),
         Box::new(accounts::AccountsCheck),
+        Box::new(sudo_config::SudoConfigCheck),
         Box::new(ssh_server::SshServerCheck),
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),

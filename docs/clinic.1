@@ -410,7 +410,13 @@ login shells and home folders, a machine no account can
 administer); the accounts check in
 .BR "clinic check"
 scores those faults, while deliberate states such as
-passwordless sudo are explained here and stay unscored. Read-only: users reads the local
+passwordless sudo are explained here and stay unscored. The
+report also carries visudo's verdict on the sudo rules
+themselves: a syntax error, a missing rules file, or
+permissions sudo rejects mean sudo refuses every command
+until the rules are repaired, and the sudo-config check in
+.BR "clinic check"
+scores that state. Read-only: users reads the local
 account files (/etc/passwd, /etc/group, /etc/shadow,
 /etc/login.defs, the sudo rules) and the login records
 (lastlog, who, lastb), and changes nothing. The shadow file

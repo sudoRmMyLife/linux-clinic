@@ -29,6 +29,7 @@ use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
 use clinic_core::ssh_server::SshServerSummary;
 use clinic_core::startup::{StartupEntry, StartupReport, StartupStatus};
+use clinic_core::sudo_config::{SudoConfigState, SudoConfigSummary};
 use clinic_core::sys;
 use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
@@ -1017,6 +1018,47 @@ pub fn render_packages(report: &PackagesReport) -> String {
     out
 }
 
+fn render_sudo_config(sudo: &SudoConfigSummary) -> String {
+    if sudo.detail == clinic_core::sudo_config::NOT_COLLECTED {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("Sudo rules (will sudo work when you reach for it?):\n");
+    let headline = match sudo.state {
+        SudoConfigState::Healthy => "healthy".to_string(),
+        SudoConfigState::Broken => {
+            let count = sudo.error_count();
+            if count == 1 {
+                "1 proven fault; sudo refuses commands until it is repaired".to_string()
+            } else {
+                format!("{count} proven faults; sudo refuses commands until they are repaired")
+            }
+        }
+        SudoConfigState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for error in &sudo.errors {
+        let at = match error.line {
+            Some(line) => format!("{} line {}", error.file, line),
+            None => error.file.clone(),
+        };
+        out.push_str(&format!("  - {}: {}\n", at, error.detail));
+    }
+    if sudo.hidden_errors > 0 {
+        out.push_str(&format!(
+            "  - and {} more; `visudo -c` lists them all\n",
+            sudo.hidden_errors
+        ));
+    }
+    if sudo.state == SudoConfigState::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair; the rules are repaired with visudo, which checks before it saves, so the clinic does not edit them itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", sudo.detail));
+    out
+}
+
 fn render_package_state(state: &PackageStateSummary) -> String {
     let mut out = String::new();
     out.push_str("Package state (can the package manager still work?):\n");
@@ -1114,6 +1156,8 @@ pub fn render_users(report: &UsersReport) -> String {
         report.system_accounts,
         root_text
     ));
+
+    out.push_str(&render_sudo_config(&report.sudo_config));
 
     if !report.users.is_empty() {
         out.push_str("Personal accounts (and root):\n");
@@ -3156,6 +3200,16 @@ pub fn render_bundle(report: &BundleReport) -> String {
     if !a.sudoers_readable {
         out.push_str("- Administrator rights fall back to the standard groups (the sudo rules could not be read).\n");
     }
+    match a.sudo_config_state {
+        SudoConfigState::Healthy => {
+            out.push_str("- Sudo rules: visudo parsed them with no error\n")
+        }
+        SudoConfigState::Broken => out.push_str(&format!(
+            "- Sudo rules: {} proven fault(s); sudo refuses commands until the rules are repaired. Watch: repair with visudo before relying on sudo\n",
+            a.sudo_config_errors
+        )),
+        SudoConfigState::Unknown => {}
+    }
     out.push('\n');
 
     // Scheduled jobs.
@@ -3907,7 +3961,7 @@ mod tests {
             shell_exists: &shell_exists,
             home_state: &home_state,
         };
-        let report = users_collect_from(
+        let mut report = users_collect_from(
             UsersInput {
                 passwd: Some(
                     "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice Liddell,,,:/home/alice:/bin/bash\nbob:x:1001:1001:Bob:/home/bob:/bin/bash\n",
@@ -3928,6 +3982,17 @@ mod tests {
             },
             &probes,
         );
+        report.sudo_config = clinic_core::sudo_config::SudoConfigSummary {
+            state: SudoConfigState::Broken,
+            errors: vec![clinic_core::sudo_config::SudoConfigError {
+                kind: clinic_core::sudo_config::SudoErrorKind::Syntax,
+                file: "/etc/sudoers".to_string(),
+                line: Some(7),
+                detail: "visudo reports a syntax error at line 7: syntax error.".to_string(),
+            }],
+            hidden_errors: 0,
+            detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
+        };
         let text = render_users(&report);
         assert!(
             text.contains("who can log in, and who holds the keys"),
@@ -3952,6 +4017,17 @@ mod tests {
         assert!(text.contains("home /home/bob (missing)"), "{}", text);
         assert!(text.contains("Failed logins: none recorded."), "{}", text);
         assert!(text.contains("never read into the report"), "{}", text);
+        assert!(
+            text.contains("Sudo rules (will sudo work when you reach for it?):"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("1 proven fault; sudo refuses commands"),
+            "{}",
+            text
+        );
+        assert!(text.contains("/etc/sudoers line 7"), "{}", text);
     }
 
     #[test]
@@ -4648,7 +4724,9 @@ mod tests {
                 "system_login_shells": 1,
                 "failed_logins_sampled": 73,
                 "shadow_readable": true,
-                "sudoers_readable": true
+                "sudoers_readable": true,
+                "sudo_config_state": "broken",
+                "sudo_config_errors": 1
             },
             "scheduled": {
                 "verdict": "Worth a look",
@@ -4744,6 +4822,11 @@ mod tests {
         );
         assert!(
             text.contains("Package state: 1 bad state(s) in the package database"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Sudo rules: 1 proven fault(s); sudo refuses commands"),
             "{}",
             text
         );
