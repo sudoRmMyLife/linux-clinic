@@ -24,6 +24,7 @@ use clinic_core::net::NetReport;
 use clinic_core::package_state::{PackageStateKind, PackageStateSummary};
 use clinic_core::package_trust::{PackageTrustSummary, TrustState};
 use clinic_core::packages::{PackageEntry, PackagesReport};
+use clinic_core::pam_config::{PamConfigState, PamConfigSummary};
 use clinic_core::services::ServiceScope;
 use clinic_core::services::{ServiceEntry, ServicesReport};
 use clinic_core::space::SpaceReport;
@@ -1059,6 +1060,47 @@ fn render_sudo_config(sudo: &SudoConfigSummary) -> String {
     out
 }
 
+fn render_pam_config(pam: &PamConfigSummary) -> String {
+    if pam.detail == clinic_core::pam_config::NOT_COLLECTED {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("Sign-in rules (PAM) (will sign-in work?):\n");
+    let headline = match pam.state {
+        PamConfigState::Healthy => "healthy".to_string(),
+        PamConfigState::Broken => {
+            let count = pam.fault_count();
+            if count == 1 {
+                "1 proven fault; sign-in steps that hit it fail until it is repaired".to_string()
+            } else {
+                format!("{count} proven faults; sign-in steps that hit them fail until they are repaired")
+            }
+        }
+        PamConfigState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for fault in &pam.faults {
+        let at = match fault.line {
+            Some(line) => format!("{} line {}", fault.file, line),
+            None => fault.file.clone(),
+        };
+        out.push_str(&format!("  - {}: {}\n", at, fault.detail));
+    }
+    if pam.hidden_faults > 0 {
+        out.push_str(&format!(
+            "  - and {} more in the same state\n",
+            pam.hidden_faults
+        ));
+    }
+    if pam.state == PamConfigState::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair; PAM edits can lock out sign-in, so the clinic does not edit these files itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", pam.detail));
+    out
+}
+
 fn render_package_state(state: &PackageStateSummary) -> String {
     let mut out = String::new();
     out.push_str("Package state (can the package manager still work?):\n");
@@ -1158,6 +1200,7 @@ pub fn render_users(report: &UsersReport) -> String {
     ));
 
     out.push_str(&render_sudo_config(&report.sudo_config));
+    out.push_str(&render_pam_config(&report.pam_config));
 
     if !report.users.is_empty() {
         out.push_str("Personal accounts (and root):\n");
@@ -3210,6 +3253,16 @@ pub fn render_bundle(report: &BundleReport) -> String {
         )),
         SudoConfigState::Unknown => {}
     }
+    match a.pam_config_state {
+        PamConfigState::Healthy => {
+            out.push_str("- Sign-in rules (PAM): every module the sign-in stacks need is installed\n")
+        }
+        PamConfigState::Broken => out.push_str(&format!(
+            "- Sign-in rules (PAM): {} proven fault(s); sign-in steps that hit them fail until the rules are repaired. Watch: keep a root shell open while repairing PAM\n",
+            a.pam_config_faults
+        )),
+        PamConfigState::Unknown => {}
+    }
     out.push('\n');
 
     // Scheduled jobs.
@@ -3993,6 +4046,18 @@ mod tests {
             hidden_errors: 0,
             detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
         };
+        report.pam_config = clinic_core::pam_config::PamConfigSummary {
+            state: PamConfigState::Broken,
+            faults: vec![clinic_core::pam_config::PamFault {
+                kind: clinic_core::pam_config::PamFaultKind::MissingModule,
+                file: "/etc/pam.d/sshd".to_string(),
+                line: Some(3),
+                subject: "pam_missing.so".to_string(),
+                detail: "the auth step names pam_missing.so as required, but the module file does not exist.".to_string(),
+            }],
+            hidden_faults: 0,
+            detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
+        };
         let text = render_users(&report);
         assert!(
             text.contains("who can log in, and who holds the keys"),
@@ -4028,6 +4093,17 @@ mod tests {
             text
         );
         assert!(text.contains("/etc/sudoers line 7"), "{}", text);
+        assert!(
+            text.contains("Sign-in rules (PAM) (will sign-in work?):"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("1 proven fault; sign-in steps that hit it fail"),
+            "{}",
+            text
+        );
+        assert!(text.contains("/etc/pam.d/sshd line 3"), "{}", text);
     }
 
     #[test]
@@ -4726,7 +4802,9 @@ mod tests {
                 "shadow_readable": true,
                 "sudoers_readable": true,
                 "sudo_config_state": "broken",
-                "sudo_config_errors": 1
+                "sudo_config_errors": 1,
+                "pam_config_state": "broken",
+                "pam_config_faults": 2
             },
             "scheduled": {
                 "verdict": "Worth a look",
@@ -4827,6 +4905,13 @@ mod tests {
         );
         assert!(
             text.contains("Sudo rules: 1 proven fault(s); sudo refuses commands"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Sign-in rules (PAM): 2 proven fault(s); sign-in steps that hit them fail"
+            ),
             "{}",
             text
         );

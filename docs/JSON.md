@@ -679,6 +679,7 @@ counts, with null size and version.
 | `shadow_readable` | boolean | Whether /etc/shadow could be read |
 | `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
 | `sudo_config` | object | visudo's verdict on the sudo rules: whether sudo accepts its own configuration. The sudo-config check scores it. Reports written before the field existed load with the unknown default |
+| `pam_config` | object | Whether the PAM sign-in stacks name modules and included files that exist. The pam-config check scores it. Reports written before the field existed load with the unknown default |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -740,6 +741,22 @@ Nested objects:
   could not be judged (no sudo installed, the rules
   need administrator access to read, or a rules fault
   the system-files check already scores), and never
+  claims a clean bill.
+- `pam_config`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (proven faults in file and line
+  order, at most 10), `hidden_faults` (faults beyond
+  the cap), `detail` (the verdict in plain words).
+  Each fault carries `kind` (`missing-module`,
+  `missing-include`, or `empty-stack`), `file`, `line`
+  (the line naming the missing piece, or null for a
+  whole-stack fault), `subject` (the module, included
+  file, or stack step), and `detail`. `healthy` means
+  every judged stack names modules and included files
+  that exist; `broken` means a sign-in step fails
+  until the rules are repaired; `unknown` means the
+  stacks could not be judged (no /etc/pam.d folder, no
+  module folder to resolve bare names against, a file
+  that could not be read, an include cycle), and never
   claims a clean bill.
 - `failed_logins`: `sampled` (failed attempts in the records
   read), `sample_limit` (how many recent records are read at
@@ -1426,7 +1443,10 @@ Nested objects:
   `unknown`; reports written before the field existed
   load as `unknown`), `sudo_config_errors` (proven
   sudo rule faults, count only; older reports load
-  as 0).
+  as 0), `pam_config_state` (`healthy`, `broken`, or
+  `unknown`; reports written before the field existed
+  load as `unknown`), `pam_config_faults` (proven PAM
+  faults, count only; older reports load as 0).
   Counts only: no account name appears anywhere in the
   bundle.
 - `scheduled`: `verdict` (prose), `timers`,

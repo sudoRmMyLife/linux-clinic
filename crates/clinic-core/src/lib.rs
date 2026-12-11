@@ -42,7 +42,11 @@
 //!   `packages` carries the orphan and update parsers the
 //!   packages check counts with. `sudo_config` reads
 //!   visudo's verdict on the sudo rules the sudo-config
-//!   check scores and the users tool carries. `package_trust` reads the
+//!   check scores and the users tool carries.
+//!   `pam_config` reads the sign-in stacks the
+//!   pam-config check scores and the users tool
+//!   carries, judging each named module and included
+//!   file against the files that exist. `package_trust` reads the
 //!   package source settings the package-trust check scores
 //!   and the packages tool carries. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
@@ -75,6 +79,7 @@ pub mod net;
 pub mod package_state;
 pub mod package_trust;
 pub mod packages;
+pub mod pam_config;
 pub mod scoring;
 pub mod secure_boot;
 pub mod services;
@@ -113,6 +118,7 @@ pub use name_lookups::{collect_name_lookups, LookupState, NameLookupSummary};
 pub use net::{collect_net, NetOptions, NetReport};
 pub use package_trust::{collect_package_trust, PackageTrustSummary, TrustOffense, TrustState};
 pub use packages::{collect_packages, PackagesOptions, PackagesReport};
+pub use pam_config::{collect_pam_config, PamConfigState, PamConfigSummary, PamFaultKind};
 pub use scoring::{Mood, ScoreReport};
 pub use services::{collect_services, ServicesOptions, ServicesReport};
 pub use snapshot::{score_trend, ScoreTrend, Snapshot, SnapshotStore};

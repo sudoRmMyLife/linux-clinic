@@ -1983,6 +1983,18 @@ mod tests {
             hidden_errors: 0,
             detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
         };
+        report.pam_config = crate::pam_config::PamConfigSummary {
+            state: crate::pam_config::PamConfigState::Broken,
+            faults: vec![crate::pam_config::PamFault {
+                kind: crate::pam_config::PamFaultKind::MissingModule,
+                file: "/etc/pam.d/sshd".to_string(),
+                line: Some(3),
+                subject: "pam_missing.so".to_string(),
+                detail: "the auth step names pam_missing.so as required, but the module file does not exist.".to_string(),
+            }],
+            hidden_faults: 0,
+            detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
+        };
         let v = value(&report);
         expect_keys(
             &v,
@@ -2010,6 +2022,7 @@ mod tests {
                 "shadow_readable",
                 "sudoers_readable",
                 "sudo_config",
+                "pam_config",
                 "unavailable",
             ],
         );
@@ -2042,6 +2055,24 @@ mod tests {
         assert_eq!(errors[0]["kind"], "syntax");
         assert_eq!(errors[0]["file"], "/etc/sudoers");
         assert_eq!(errors[0]["line"], 7);
+
+        // The PAM configuration summary rides along the
+        // same way: state, the proven faults with file,
+        // line, and subject, and the detail line.
+        let pam = &v["pam_config"];
+        expect_keys(pam, &["state", "faults", "hidden_faults", "detail"]);
+        assert_eq!(pam["state"], "broken");
+        assert_eq!(pam["hidden_faults"], 0);
+        let pam_faults = pam["faults"].as_array().unwrap();
+        assert_eq!(pam_faults.len(), 1);
+        expect_keys(
+            &pam_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(pam_faults[0]["kind"], "missing-module");
+        assert_eq!(pam_faults[0]["file"], "/etc/pam.d/sshd");
+        assert_eq!(pam_faults[0]["line"], 3);
+        assert_eq!(pam_faults[0]["subject"], "pam_missing.so");
 
         // Users sort by user id, then name; optional fields
         // are null, never absent.
@@ -2165,6 +2196,17 @@ mod tests {
         );
         assert!(back.sudo_config.errors.is_empty());
 
+        // Reports written before the pam_config field
+        // existed load with the unknown default.
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("pam_config");
+        let back: UsersReport = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            back.pam_config.state,
+            crate::pam_config::PamConfigState::Unknown
+        );
+        assert!(back.pam_config.faults.is_empty());
+
         // Without readable sudo rules the passwordless
         // fields are null, never absent, and rights come
         // from the administrator groups.
@@ -2238,6 +2280,13 @@ mod tests {
         assert_eq!(value(&SudoErrorKind::Syntax), "syntax");
         assert_eq!(value(&SudoErrorKind::MissingFile), "missing-file");
         assert_eq!(value(&SudoErrorKind::BadPermissions), "bad-permissions");
+        use crate::pam_config::{PamConfigState, PamFaultKind};
+        assert_eq!(value(&PamConfigState::Healthy), "healthy");
+        assert_eq!(value(&PamConfigState::Broken), "broken");
+        assert_eq!(value(&PamConfigState::Unknown), "unknown");
+        assert_eq!(value(&PamFaultKind::MissingModule), "missing-module");
+        assert_eq!(value(&PamFaultKind::MissingInclude), "missing-include");
+        assert_eq!(value(&PamFaultKind::EmptyStack), "empty-stack");
     }
 
     // ---- hardware ---------------------------------------------------------
@@ -4028,12 +4077,16 @@ mod tests {
                 "sudoers_readable",
                 "sudo_config_state",
                 "sudo_config_errors",
+                "pam_config_state",
+                "pam_config_faults",
             ],
         );
         assert_eq!(v["accounts"]["administrators"], 2);
         assert_eq!(v["accounts"]["account_faults"], 2);
         assert_eq!(v["accounts"]["sudo_config_state"], "broken");
         assert_eq!(v["accounts"]["sudo_config_errors"], 1);
+        assert_eq!(v["accounts"]["pam_config_state"], "broken");
+        assert_eq!(v["accounts"]["pam_config_faults"], 1);
         assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
 
         let scheduled = &v["scheduled"];
@@ -4188,6 +4241,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("sudo_config_errors");
+        // Same for the PAM configuration fields.
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pam_config_state");
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pam_config_faults");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -4209,5 +4271,10 @@ mod tests {
             crate::sudo_config::SudoConfigState::Unknown
         );
         assert_eq!(back.accounts.sudo_config_errors, 0);
+        assert_eq!(
+            back.accounts.pam_config_state,
+            crate::pam_config::PamConfigState::Unknown
+        );
+        assert_eq!(back.accounts.pam_config_faults, 0);
     }
 }

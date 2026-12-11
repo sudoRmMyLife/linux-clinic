@@ -676,6 +676,16 @@ pub struct BundleAccounts {
     /// as 0.
     #[serde(default)]
     pub sudo_config_errors: usize,
+    /// Whether the PAM sign-in stacks name modules and
+    /// included files that exist (the pam-config check
+    /// scores it). Additive in schema version 1; older
+    /// JSON loads as unknown.
+    #[serde(default)]
+    pub pam_config_state: crate::pam_config::PamConfigState,
+    /// Proven PAM faults, listed plus hidden. Additive
+    /// in schema version 1; older JSON loads as 0.
+    #[serde(default)]
+    pub pam_config_faults: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1221,6 +1231,8 @@ pub fn build_bundle(
         sudoers_readable: u.sudoers_readable,
         sudo_config_state: u.sudo_config.state,
         sudo_config_errors: u.sudo_config.error_count(),
+        pam_config_state: u.pam_config.state,
+        pam_config_faults: u.pam_config.fault_count(),
     };
 
     // Scheduled jobs.
@@ -2087,6 +2099,18 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             }],
             hidden_errors: 0,
             detail: "visudo reports 1 syntax error in the sudo rules.".to_string(),
+        },
+        pam_config: crate::pam_config::PamConfigSummary {
+            state: crate::pam_config::PamConfigState::Broken,
+            faults: vec![crate::pam_config::PamFault {
+                kind: crate::pam_config::PamFaultKind::MissingModule,
+                file: "/etc/pam.d/sshd".to_string(),
+                line: Some(3),
+                subject: "pam_missing.so".to_string(),
+                detail: "the auth step names pam_missing.so as required, but the module file does not exist.".to_string(),
+            }],
+            hidden_faults: 0,
+            detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
         },
         unavailable: vec![],
     };

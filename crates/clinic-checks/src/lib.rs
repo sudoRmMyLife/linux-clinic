@@ -43,6 +43,7 @@ pub mod oom_kills;
 pub mod package_state;
 pub mod package_trust;
 pub mod packages;
+pub mod pam_config;
 pub mod ports;
 pub mod raid_health;
 pub mod reboot_required;
@@ -130,6 +131,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(name_lookups::NameLookupsCheck),
         Box::new(accounts::AccountsCheck),
         Box::new(sudo_config::SudoConfigCheck),
+        Box::new(pam_config::PamConfigCheck),
         Box::new(ssh_server::SshServerCheck),
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),

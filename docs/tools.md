@@ -424,6 +424,12 @@ them can log in, and who can administer it. It reports:
   file, or permissions sudo rejects mean sudo refuses
   every command until the rules are repaired; the
   sudo-config check scores that state.
+- **Sign-in rules (PAM)**: whether the sign-in stacks in
+  /etc/pam.d name modules and included files that exist.
+  A missing required module, a missing included file, or
+  a stack with no module left that could pass fails
+  sign-in even with a correct password; the pam-config
+  check scores that state.
 
 Password hashes are never read into the report. Each account
 carries only a status (set, locked, empty, or unknown), from

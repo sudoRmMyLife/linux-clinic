@@ -35,7 +35,9 @@
 //! login) are explained here and stay unscored.
 //!
 //! The report also carries visudo's verdict on the sudo
-//! rules themselves (the sudo_config summary): rights read
+//! rules themselves (the sudo_config summary) and whether
+//! the PAM sign-in stacks name pieces that exist (the
+//! pam_config summary): rights read
 //! from rules sudo refuses to parse are rights nobody can
 //! use, so a broken configuration is named here and scored
 //! by the sudo-config check.
@@ -44,6 +46,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::pam_config::{PamConfigState, PamConfigSummary};
 use crate::sudo_config::{SudoConfigState, SudoConfigSummary};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
@@ -286,6 +289,12 @@ pub struct UsersReport {
     /// load with the unknown default.
     #[serde(default)]
     pub sudo_config: SudoConfigSummary,
+    /// Whether the PAM sign-in stacks name modules and
+    /// included files that exist. The pam-config check
+    /// scores it. Older reports without the field load
+    /// with the unknown default.
+    #[serde(default)]
+    pub pam_config: PamConfigSummary,
     /// Parts that could not be read on this system, with the
     /// reason.
     pub unavailable: Vec<String>,
@@ -434,6 +443,27 @@ pub fn collect_users() -> UsersReport {
                 text: format!(
                     "sudo refuses its own rules: {} The administrator rights below are what the rules mean to grant, but nobody can use them until the rules are repaired.",
                     report.sudo_config.detail
+                ),
+            },
+        );
+        if report.verdict != "No account data" {
+            report.verdict = "Worth a look".to_string();
+        }
+    }
+
+    // The PAM verdict rides along the same way: a
+    // sign-in stack naming a missing module fails
+    // sign-in even for accounts in perfect order, so a
+    // broken configuration leads the read.
+    report.pam_config = crate::pam_config::collect_pam_config();
+    if report.pam_config.state == PamConfigState::Broken {
+        report.notes.insert(
+            0,
+            Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "Sign-in rules (PAM) name pieces that do not exist: {} The accounts below may be in perfect order, but sign-in steps that hit the missing pieces fail until the rules are repaired.",
+                    report.pam_config.detail
                 ),
             },
         );
@@ -1634,6 +1664,7 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         // verdict; fixture reports keep the not-collected
         // default.
         sudo_config: SudoConfigSummary::default(),
+        pam_config: PamConfigSummary::default(),
         unavailable,
     }
 }
