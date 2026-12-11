@@ -21,6 +21,7 @@ use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
 use clinic_core::name_lookups::{LocalhostState, LookupState, NameLookupSummary};
 use clinic_core::net::NetReport;
+use clinic_core::package_state::{PackageStateKind, PackageStateSummary};
 use clinic_core::package_trust::{PackageTrustSummary, TrustState};
 use clinic_core::packages::{PackageEntry, PackagesReport};
 use clinic_core::services::ServiceScope;
@@ -950,6 +951,7 @@ pub fn render_packages(report: &PackagesReport) -> String {
         report.distro_name
     ));
 
+    out.push_str(&render_package_state(&report.state));
     out.push_str(&render_package_trust(&report.trust));
 
     if !report.biggest.is_empty() {
@@ -1011,7 +1013,41 @@ pub fn render_packages(report: &PackagesReport) -> String {
         out.push('\n');
     }
 
-    out.push_str("Packages only reads the package manager's local records and the package source configuration; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out.push_str("Packages only reads the package manager's local records, its own state audit, and the package source configuration; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out
+}
+
+fn render_package_state(state: &PackageStateSummary) -> String {
+    let mut out = String::new();
+    out.push_str("Package state (can the package manager still work?):\n");
+    let headline = match state.state {
+        PackageStateKind::Healthy => "healthy".to_string(),
+        PackageStateKind::Broken => {
+            let count = state.issue_count();
+            if count == 1 {
+                "1 bad state in the package database".to_string()
+            } else {
+                format!("{count} bad states in the package database")
+            }
+        }
+        PackageStateKind::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for issue in &state.issues {
+        out.push_str(&format!("  - {}: {}\n", issue.subject, issue.detail));
+    }
+    if state.hidden_issues > 0 {
+        out.push_str(&format!(
+            "  - and {} more in the same state\n",
+            state.hidden_issues
+        ));
+    }
+    if state.state == PackageStateKind::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair for each one; the repairs ask questions only you can answer, so the clinic does not run them itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", state.detail));
     out
 }
 
@@ -3023,6 +3059,16 @@ pub fn render_bundle(report: &BundleReport) -> String {
         }
         None => out.push_str("- Updates waiting: could not be read from the local lists\n"),
     }
+    match p.package_state {
+        PackageStateKind::Healthy => {
+            out.push_str("- Package state: the package manager reports no bad state\n")
+        }
+        PackageStateKind::Broken => out.push_str(&format!(
+            "- Package state: {} bad state(s) in the package database; updates and installs can fail until repaired. Watch: fix this before the next upgrade\n",
+            p.package_state_issues
+        )),
+        PackageStateKind::Unknown => {}
+    }
     match p.trust_state {
         TrustState::Verified => {
             out.push_str("- Package trust: every source read verifies signatures\n")
@@ -3806,6 +3852,45 @@ mod tests {
     }
 
     #[test]
+    fn packages_render_names_bad_states() {
+        use clinic_core::package_state::{
+            PackageIssueKind, PackageStateIssue, PackageStateSummary,
+        };
+        use clinic_core::packages::{
+            collect_from as packages_collect_from, PackagesInput, PackagesOptions,
+        };
+        use clinic_core::DistroInfo;
+        let distro =
+            DistroInfo::parse("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n");
+        let report = packages_collect_from(
+            &distro,
+            PackagesInput {
+                inventory: Some("ii \tbash\t3000\t5.2-1\tamd64\n"),
+                state: Some(PackageStateSummary {
+                    state: PackageStateKind::Broken,
+                    issues: vec![PackageStateIssue {
+                        kind: PackageIssueKind::DpkgBadState,
+                        subject: "foo:amd64".to_string(),
+                        detail: "dpkg lists this package as only half configured.".to_string(),
+                        repair: "Run `sudo dpkg --configure -a`.".to_string(),
+                    }],
+                    hidden_issues: 2,
+                    detail: "dpkg --audit lists 3 packages in a bad state.".to_string(),
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        let text = render_packages(&report);
+        assert!(text.contains("Package state (can the package manager still work?):"));
+        assert!(text.contains("3 bad states in the package database"));
+        assert!(text.contains("foo:amd64: dpkg lists this package as only half configured."));
+        assert!(text.contains("and 2 more in the same state"));
+        assert!(text.contains("Overall: Worth a look"));
+        assert!(!text.contains('\u{2014}'));
+    }
+
+    #[test]
     fn users_render_shows_accounts_and_keys() {
         use clinic_core::users::{collect_from as users_collect_from, UserProbes, UsersInput};
         fn shell_exists(shell: &str) -> bool {
@@ -4541,6 +4626,8 @@ mod tests {
                 "flatpak_runtimes": 3,
                 "trust_state": "unsigned-accepted",
                 "unsigned_sources": 1,
+                "package_state": "broken",
+                "package_state_issues": 1,
                 "biggest": [
                     {"name": "fonts-noto", "version": "1.0", "size_bytes": 326000000u64}
                 ]
@@ -4652,6 +4739,11 @@ mod tests {
         assert!(text.contains("(2 security)"), "{}", text);
         assert!(
             text.contains("Package trust: 1 source(s) accept unsigned packages"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Package state: 1 bad state(s) in the package database"),
             "{}",
             text
         );

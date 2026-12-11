@@ -369,6 +369,12 @@ that accepts unsigned packages is named with its setting
 and file, the same summary the package-trust check scores,
 with the exact repair in
 .BR "clinic check" .
+The report also reads the package manager's own audit of
+itself and says whether it can still work: packages dpkg
+lists in a bad state, a leftover pacman lock, and dependency
+problems dnf reports are named, the same summary the
+package-state check scores, with the exact repair in
+.BR "clinic check" .
 Sizes are the package manager's own installed-size figures, and the
 report states how many packages they cover. Read-only:
 packages reads the package manager's local records (dpkg,

@@ -10,7 +10,10 @@
 //! and makes no network calls. It also carries the package
 //! trust summary: whether the package sources still verify
 //! signatures, read from their configuration files, the same
-//! summary the package-trust check scores. Update and orphan
+//! summary the package-trust check scores. It also carries
+//! the package state summary: whether the package manager
+//! itself can still work, read from its own audit, the same
+//! summary the package-state check scores. Update and orphan
 //! counts come from the local package lists, so they are as
 //! fresh as the last list refresh, and the report says so.
 //!
@@ -24,6 +27,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::distro::{DistroInfo, PackageManager};
+use crate::package_state::{PackageStateKind, PackageStateSummary};
 use crate::package_trust::{PackageTrustSummary, TrustState};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
@@ -152,6 +156,11 @@ pub struct PackagesReport {
     /// loads with the unknown default.
     #[serde(default)]
     pub trust: PackageTrustSummary,
+    /// Whether the package manager itself can still work.
+    /// Added after the first contract release; older JSON
+    /// loads with the unknown default.
+    #[serde(default)]
+    pub state: PackageStateSummary,
     /// Biggest packages first, packages without a size last,
     /// ties by name. At most the `--top` count.
     pub biggest: Vec<PackageEntry>,
@@ -203,6 +212,10 @@ pub struct PackagesInput<'a> {
     /// not-collected default, so fixture reports do not
     /// depend on the machine running the test.
     pub trust: Option<PackageTrustSummary>,
+    /// The package state summary. None keeps the
+    /// not-collected default, so fixture reports do not
+    /// depend on the machine running the test.
+    pub state: Option<PackageStateSummary>,
 }
 
 /// One installed package as the manager listing describes it.
@@ -260,6 +273,7 @@ pub fn collect_packages(options: &PackagesOptions) -> PackagesReport {
             flatpak_apps: flatpak_apps.as_deref(),
             flatpak_runtimes: flatpak_runtimes.as_deref(),
             trust: Some(crate::package_trust::collect_package_trust(distro.family)),
+            state: Some(crate::package_state::collect_package_state(distro.family)),
         },
         options,
     )
@@ -566,7 +580,22 @@ pub fn collect_from(
         unavailable.push(format!("Package trust: {}", trust.detail));
     }
 
-    let (verdict, notes) = assess(inventory_read, pm, &summary, &biggest, &orphans, &trust);
+    let state = input.state.unwrap_or_default();
+    if state.state == PackageStateKind::Unknown
+        && state.detail != crate::package_state::NOT_COLLECTED
+    {
+        unavailable.push(format!("Package state: {}", state.detail));
+    }
+
+    let (verdict, notes) = assess(
+        inventory_read,
+        pm,
+        &summary,
+        &biggest,
+        &orphans,
+        &trust,
+        &state,
+    );
 
     let now = sys::now_unix();
     PackagesReport {
@@ -580,6 +609,7 @@ pub fn collect_from(
         package_manager: pm,
         summary,
         trust,
+        state,
         biggest,
         hidden_biggest,
         orphans,
@@ -637,6 +667,7 @@ fn assess(
     biggest: &[PackageEntry],
     orphans: &[PackageEntry],
     trust: &PackageTrustSummary,
+    state: &PackageStateSummary,
 ) -> (String, Vec<Note>) {
     if !inventory_read {
         return (
@@ -677,6 +708,39 @@ fn assess(
             summary.installed, total_text, split_text, coverage_text
         ),
     });
+
+    // Package state: whether the package manager itself
+    // can still work. A broken state leads everything,
+    // because the updates and removals below all depend
+    // on it.
+    match state.state {
+        PackageStateKind::Broken => {
+            let count = state.issue_count();
+            let first = state.issues.first().map(|i| {
+                format!(
+                    " First: {} ({}).",
+                    i.subject,
+                    i.detail.trim_end_matches('.')
+                )
+            });
+            notes.push(Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "The package manager reports {} bad {} in its own database, so updates and installs can fail or refuse to start until it is repaired.{} `clinic check` names each one with the exact repair; fix this before the next upgrade.",
+                    count,
+                    plural(count, "state", "states"),
+                    first.unwrap_or_default()
+                ),
+            });
+        }
+        PackageStateKind::Healthy => {
+            notes.push(Note {
+                level: NoteLevel::Good,
+                text: "The package manager reports no bad state in its own database, so updates and installs can run.".to_string(),
+            });
+        }
+        PackageStateKind::Unknown => {}
+    }
 
     // Package trust: whether updates still prove where
     // they came from. Unsigned sources lead, because the
@@ -1495,6 +1559,78 @@ mod tests {
             .unavailable
             .iter()
             .any(|u| u.contains("Package trust: no package source configuration")));
+    }
+
+    #[test]
+    fn broken_state_leads_the_read_and_healthy_reads_quiet() {
+        use crate::package_state::{PackageIssueKind, PackageStateIssue};
+        let broken = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                state: Some(PackageStateSummary {
+                    state: PackageStateKind::Broken,
+                    issues: vec![PackageStateIssue {
+                        kind: PackageIssueKind::DpkgBadState,
+                        subject: "foo:amd64".to_string(),
+                        detail: "dpkg lists this package as only half configured.".to_string(),
+                        repair: "Run `sudo dpkg --configure -a`.".to_string(),
+                    }],
+                    hidden_issues: 0,
+                    detail: "dpkg --audit lists 1 package in a bad state.".to_string(),
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert_eq!(broken.verdict, "Worth a look");
+        let note = broken
+            .notes
+            .iter()
+            .find(|n| n.text.contains("package manager reports"))
+            .unwrap();
+        assert_eq!(note.level, NoteLevel::Look);
+        assert!(note.text.contains("foo:amd64"));
+        assert!(note.text.contains("before the next upgrade"));
+        assert!(!note.text.contains('\u{2014}'));
+
+        let healthy = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                state: Some(PackageStateSummary {
+                    state: PackageStateKind::Healthy,
+                    detail: "dpkg --audit reports no packages in a bad state.".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert!(healthy
+            .notes
+            .iter()
+            .any(|n| n.level == NoteLevel::Good && n.text.contains("no bad state")));
+
+        // An unknown state with a real reason lands in
+        // unavailable; the not-collected default does not.
+        let unknown = collect_from(
+            &debian(),
+            PackagesInput {
+                inventory: Some(DPKG),
+                state: Some(PackageStateSummary {
+                    state: PackageStateKind::Unknown,
+                    detail: "dpkg is not installed.".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &PackagesOptions::default(),
+        );
+        assert!(unknown
+            .unavailable
+            .iter()
+            .any(|u| u.contains("Package state: dpkg is not installed")));
     }
 
     #[test]

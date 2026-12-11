@@ -560,6 +560,7 @@ service. One-shot services that finished cleanly are counted in
 | `package_manager` | string | `pacman`, `apt`, `dnf`, `zypper`, `apk`, or `unknown` |
 | `summary` | object | Counts and totals; see below |
 | `trust` | object | Whether package sources still verify signatures; see below. Reports written before the field existed load with the `unknown` default |
+| `state` | object | Whether the package manager itself can still work; see below. Reports written before the field existed load with the `unknown` default |
 | `biggest` | array | Biggest packages first, packages without a size last, ties by name then arch. At most the `--top` count (clamped to 1-200) |
 | `hidden_biggest` | integer | Installed packages beyond the `--top` cap |
 | `orphans` | array | Orphan packages, biggest first where sizes are known, ties by name then arch, at most 50 |
@@ -608,8 +609,27 @@ apt.conf switches, dnf and zypper repository files, pacman
 SigLevel); commented lines, disabled repositories, and plain
 HTTP mirrors never count as offenses.
 
+`state` fields: `state` (`healthy` when the manager's own
+audit reports no bad state; `broken` when it reports a state
+that blocks or breaks package operations; `unknown` when the
+state could not be read or the family has no read-only audit
+the clinic trusts), `issues` (proven bad states, in the
+manager's report order, at most 10), `hidden_issues` (bad
+states beyond the cap), `detail` (prose summary of the state;
+the package-state check uses it as its skip reason). The state
+is read from the manager's own audit (dpkg's `--audit` report,
+the pacman database lock against the process table, dnf's
+`check` dependency audit); a lock beside a running pacman is
+work in progress and reads healthy.
+
 Nested objects:
 
+- `state.issues[]`: `kind` (`dpkg-bad-state` for a package
+  dpkg lists in a bad state, `stale-lock` for a pacman lock
+  with no pacman running, `dependency-problem` for a problem
+  dnf check reports), `subject` (the package or file the issue
+  is about), `detail` (prose: the state in plain words),
+  `repair` (prose: the exact repair route with its command).
 - `trust.offenses[]`: `source` (prose label for the source),
   `file` (the configuration file the setting lives in),
   `setting` (the setting as written, for example
@@ -1368,7 +1388,12 @@ Nested objects:
   before the field existed load as `unknown`),
   `unsigned_sources` (sources that accept unsigned
   packages, counted only, settings and file paths stay
-  out; older reports load as zero), and `biggest`
+  out; older reports load as zero), `package_state`
+  (the packages report's state; reports written before
+  the field existed load as `unknown`),
+  `package_state_issues` (bad states in the package
+  database, counted only; older reports load as zero),
+  and `biggest`
   (at most 3; each `name`, `version`, `size_bytes`).
 - `accounts`: `verdict` (prose), `accounts_total`,
   `human_accounts`, `system_accounts`, `root_accounts`,

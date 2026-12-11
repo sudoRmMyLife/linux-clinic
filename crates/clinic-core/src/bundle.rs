@@ -616,6 +616,15 @@ pub struct BundlePackages {
     /// schema version 1; older JSON loads as 0.
     #[serde(default)]
     pub unsigned_sources: usize,
+    /// Whether the package manager itself can still work.
+    /// Additive in schema version 1; older JSON loads as
+    /// unknown.
+    #[serde(default)]
+    pub package_state: crate::package_state::PackageStateKind,
+    /// Bad states in the package database. Additive in
+    /// schema version 1; older JSON loads as 0.
+    #[serde(default)]
+    pub package_state_issues: usize,
     /// The biggest packages, at most 3.
     pub biggest: Vec<BundlePackage>,
 }
@@ -1162,6 +1171,8 @@ pub fn build_bundle(
         flatpak_runtimes: p.summary.flatpak_runtimes,
         trust_state: p.trust.state,
         unsigned_sources: p.trust.offense_count(),
+        package_state: p.state.state,
+        package_state_issues: p.state.issue_count(),
         biggest: p
             .biggest
             .iter()
@@ -1941,6 +1952,17 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             global_offense: false,
             detail: "the apt source for https://example.com/repo accepts unsigned packages"
                 .to_string(),
+        },
+        state: crate::package_state::PackageStateSummary {
+            state: crate::package_state::PackageStateKind::Broken,
+            issues: vec![crate::package_state::PackageStateIssue {
+                kind: crate::package_state::PackageIssueKind::DpkgBadState,
+                subject: "foo:amd64".to_string(),
+                detail: "dpkg lists this package as only half configured.".to_string(),
+                repair: "Run `sudo dpkg --configure -a`.".to_string(),
+            }],
+            hidden_issues: 0,
+            detail: "dpkg --audit lists 1 package in a bad state.".to_string(),
         },
         biggest: vec![
             pkg("fonts-noto", 326_000_000),

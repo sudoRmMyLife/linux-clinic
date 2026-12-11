@@ -70,6 +70,7 @@ pub mod logdigest;
 pub mod mount_table;
 pub mod name_lookups;
 pub mod net;
+pub mod package_state;
 pub mod package_trust;
 pub mod packages;
 pub mod scoring;

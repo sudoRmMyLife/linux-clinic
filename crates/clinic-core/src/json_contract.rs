@@ -1668,6 +1668,17 @@ mod tests {
                     detail: "the apt source for https://example.com/repo accepts unsigned packages"
                         .to_string(),
                 }),
+                state: Some(crate::package_state::PackageStateSummary {
+                    state: crate::package_state::PackageStateKind::Broken,
+                    issues: vec![crate::package_state::PackageStateIssue {
+                        kind: crate::package_state::PackageIssueKind::DpkgBadState,
+                        subject: "foo:amd64".to_string(),
+                        detail: "dpkg lists this package as only half configured.".to_string(),
+                        repair: "Run `sudo dpkg --configure -a`.".to_string(),
+                    }],
+                    hidden_issues: 0,
+                    detail: "dpkg --audit lists 1 package in a bad state.".to_string(),
+                }),
                 ..Default::default()
             },
             &PackagesOptions { top: 2 },
@@ -1686,6 +1697,7 @@ mod tests {
                 "package_manager",
                 "summary",
                 "trust",
+                "state",
                 "biggest",
                 "hidden_biggest",
                 "orphans",
@@ -1801,6 +1813,28 @@ mod tests {
             .any(|n| n["level"] == "look"
                 && n["text"].as_str().unwrap().contains("unsigned packages")));
 
+        // The state summary rides the report with the
+        // exact issue shape the package-state check scores.
+        let state = &v["state"];
+        expect_keys(state, &["state", "issues", "hidden_issues", "detail"]);
+        assert_eq!(state["state"], "broken");
+        assert_eq!(state["hidden_issues"], 0);
+        let issues = state["issues"].as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        expect_keys(&issues[0], &["kind", "subject", "detail", "repair"]);
+        assert_eq!(issues[0]["kind"], "dpkg-bad-state");
+        assert_eq!(issues[0]["subject"], "foo:amd64");
+        // The broken state leads the read at Look level.
+        assert!(v["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["level"] == "look"
+                && n["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("package manager reports")));
+
         assert_round_trip::<PackagesReport>(&v);
 
         // Without package records the totals are null, never
@@ -1841,6 +1875,26 @@ mod tests {
             "unsigned-accepted"
         );
         assert_eq!(value(&crate::package_trust::TrustState::Unknown), "unknown");
+        assert_eq!(
+            value(&crate::package_state::PackageStateKind::Healthy),
+            "healthy"
+        );
+        assert_eq!(
+            value(&crate::package_state::PackageStateKind::Broken),
+            "broken"
+        );
+        assert_eq!(
+            value(&crate::package_state::PackageStateKind::Unknown),
+            "unknown"
+        );
+        assert_eq!(
+            value(&crate::package_state::PackageIssueKind::StaleLock),
+            "stale-lock"
+        );
+        assert_eq!(
+            value(&crate::package_state::PackageIssueKind::DependencyProblem),
+            "dependency-problem"
+        );
     }
 
     #[test]
@@ -1857,10 +1911,16 @@ mod tests {
         // JSON written before the trust object existed
         // loads with the unknown default.
         obj.remove("trust");
+        // Same for the state object.
+        obj.remove("state");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: PackagesReport = serde_json::from_value(v).expect("old packages JSON must load");
         assert_eq!(back.schema_version, 1);
         assert_eq!(back.trust.state, crate::package_trust::TrustState::Unknown);
+        assert_eq!(
+            back.state.state,
+            crate::package_state::PackageStateKind::Unknown
+        );
     }
 
     // ---- users ------------------------------------------------------------
@@ -3885,6 +3945,8 @@ mod tests {
                 "flatpak_runtimes",
                 "trust_state",
                 "unsigned_sources",
+                "package_state",
+                "package_state_issues",
                 "biggest",
             ],
         );
@@ -3892,6 +3954,8 @@ mod tests {
         assert!(packages["foreign_count"].is_null());
         assert_eq!(packages["trust_state"], "unsigned-accepted");
         assert_eq!(packages["unsigned_sources"], 1);
+        assert_eq!(packages["package_state"], "broken");
+        assert_eq!(packages["package_state_issues"], 1);
         expect_keys(&packages["biggest"][0], &["name", "version", "size_bytes"]);
 
         expect_keys(
@@ -4050,6 +4114,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("unsigned_sources");
+        // Same for the package state fields.
+        obj["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("package_state");
+        obj["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("package_state_issues");
         obj["scheduled"]
             .as_object_mut()
             .unwrap()
@@ -4064,6 +4137,11 @@ mod tests {
             crate::package_trust::TrustState::Unknown
         );
         assert_eq!(back.packages.unsigned_sources, 0);
+        assert_eq!(
+            back.packages.package_state,
+            crate::package_state::PackageStateKind::Unknown
+        );
+        assert_eq!(back.packages.package_state_issues, 0);
         assert_eq!(back.scheduled.dead_jobs, 0);
     }
 }
