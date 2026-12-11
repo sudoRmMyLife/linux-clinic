@@ -49,6 +49,7 @@ pub mod smart;
 pub mod ssh_perms;
 pub mod ssh_server;
 pub mod suid;
+pub mod swap_perms;
 pub mod system_files;
 pub mod temp_folders;
 pub mod time_locale;
@@ -114,6 +115,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(gnupg_perms::GnupgPermsCheck),
         Box::new(credential_perms::CredentialPermsCheck),
+        Box::new(swap_perms::SwapPermsCheck),
         Box::new(world_writable::WorldWritableCheck),
         Box::new(ports::PortsCheck),
         Box::new(firewall::FirewallCheck),
