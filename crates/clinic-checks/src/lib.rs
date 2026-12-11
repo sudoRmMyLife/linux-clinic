@@ -42,6 +42,7 @@ pub mod package_state;
 pub mod package_trust;
 pub mod packages;
 pub mod ports;
+pub mod raid_health;
 pub mod reboot_required;
 pub mod root_jobs;
 pub mod secure_boot;
@@ -91,6 +92,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(cache_hogs::CacheHogsCheck),
         Box::new(kernels::KernelsCheck),
         Box::new(smart::SmartHealthCheck),
+        Box::new(raid_health::RaidHealthCheck),
         Box::new(packages::PackagesCheck),
         Box::new(package_trust::PackageTrustCheck),
         Box::new(package_state::PackageStateCheck),
