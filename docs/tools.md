@@ -88,6 +88,18 @@ In containers, where none of these exist, the digest says so and explains
 where logs usually live instead. Priorities follow syslog: emergency,
 alert, critical, error, warning.
 
+Beside the errors, the digest carries the log rotation verdict: whether
+the rules in `/etc/logrotate.conf` and the snippets it includes still
+name log paths, includes, `olddir` folders, and rotate script programs
+that exist, read the way logrotate reads them (`missingok` allows a log
+to be absent, and the taboo suffixes logrotate skips in an included
+folder are never judged). A stale rule errors at every scheduled run
+and the log it names grows without bound, so each fault is named with
+its file and line. The checkup's `logrotate` check scores the same
+summary; the clinic never edits the rotation rules itself, because
+whether the rule or the missing path is the wrong side is the owner's
+call. Log contents are never read.
+
 ## `clinic net`
 
 What is listening, what is connected, and whether that looks expected.

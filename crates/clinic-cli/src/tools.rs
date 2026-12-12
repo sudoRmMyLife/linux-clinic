@@ -210,6 +210,43 @@ pub fn render_logs(digest: &LogDigest) -> String {
         }
     }
 
+    let rotation = &digest.logrotate;
+    if rotation.detail != clinic_core::logrotate::NOT_COLLECTED
+        && !(rotation.state == clinic_core::logrotate::LogrotateState::Healthy
+            && rotation.files_total == 0)
+    {
+        out.push_str(&format!(
+            "Log rotation: {} ({} log path(s) in {} block(s) across {} configuration file(s){}{}).\n",
+            rotation.state.label(),
+            rotation.paths_total,
+            rotation.blocks_total,
+            rotation.files_total,
+            if rotation.paths_may_be_absent > 0 {
+                format!(
+                    ", {} allowed to be absent by missingok",
+                    rotation.paths_may_be_absent
+                )
+            } else {
+                String::new()
+            },
+            if rotation.unjudgeable > 0 {
+                format!(", {} could not be judged", rotation.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &rotation.faults {
+            out.push_str(&format!("  - {}\n", f.detail));
+        }
+        if rotation.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                rotation.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !digest.notes.is_empty() {
         out.push_str("Notes:\n");
         for n in &digest.notes {
@@ -3574,6 +3611,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
             bundle_count(busiest.count, "error", "errors")
         ));
     }
+    if e.logrotate_problems == 0 {
+        out.push_str("- Log rotation: no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Log rotation: {} problem(s); logs named by the rotation rules are not rotating as written\n",
+            e.logrotate_problems
+        ));
+    }
     if e.groups.is_empty() {
         out.push_str("- No error groups in the window.\n");
     }
@@ -3852,12 +3897,31 @@ mod tests {
                 message: "write failed: No space left on device".into(),
             },
         ];
-        let digest = build_digest(entries, LogSource::Journal, "test".into(), "w".into(), 12);
+        let mut digest = build_digest(entries, LogSource::Journal, "test".into(), "w".into(), 12);
+        // The log rotation summary rides beside the errors.
+        digest.logrotate = clinic_core::logrotate::LogrotateSummary {
+            state: clinic_core::logrotate::LogrotateState::Broken,
+            faults: vec![clinic_core::logrotate::LogrotateFault {
+                kind: clinic_core::logrotate::LogrotateFaultKind::MissingLogPath,
+                file: "/etc/logrotate.d/app".to_string(),
+                line: Some(1),
+                subject: Some("/var/log/gone.log".to_string()),
+                detail: "Line 1 of /etc/logrotate.d/app rotates /var/log/gone.log, which does not exist.".to_string(),
+            }],
+            files_total: 2,
+            blocks_total: 1,
+            paths_total: 1,
+            paths_checked: 1,
+            detail: "broken".to_string(),
+            ..clinic_core::logrotate::LogrotateSummary::default()
+        };
         let text = render_logs(&digest);
         assert!(text.contains("(x2)"));
         assert!(text.contains("hint:"));
         assert!(text.contains("try: clinic check"));
         assert!(text.contains("never runs them"));
+        assert!(text.contains("Log rotation: broken (1 log path(s) in 1 block(s)"));
+        assert!(text.contains("/var/log/gone.log, which does not exist"));
     }
 
     #[test]
@@ -5255,7 +5319,9 @@ mod tests {
                     }
                 ],
                 "hidden_groups": 2,
-                "busiest": {"unit": "sshd.service", "count": 7}
+                "busiest": {"unit": "sshd.service", "count": 7},
+                "logrotate_problems": 1,
+                "logrotate_broken": true
             },
             "trend": {
                 "verdict": "Declining",
@@ -5374,6 +5440,13 @@ mod tests {
             text
         );
         assert!(text.contains("## Recent errors"), "{}", text);
+        assert!(
+            text.contains(
+                "Log rotation: 1 problem(s); logs named by the rotation rules are not rotating as written"
+            ),
+            "{}",
+            text
+        );
         assert!(text.contains("Hint: Check disk space now."), "{}", text);
         assert!(text.contains("## Health trend"), "{}", text);
         assert!(text.contains("97 -> 87 (-10)"), "{}", text);

@@ -812,6 +812,14 @@ pub struct BundleErrors {
     pub groups: Vec<BundleLogGroup>,
     pub hidden_groups: usize,
     pub busiest: Option<BundleBusiest>,
+    /// Log rotation faults: rules naming log paths,
+    /// includes, or script programs that do not
+    /// exist. Counts only; paths stay out.
+    #[serde(default)]
+    pub logrotate_problems: usize,
+    /// Whether log rotation is broken as written.
+    #[serde(default)]
+    pub logrotate_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1371,6 +1379,8 @@ pub fn build_bundle(
             unit: r(&b.unit),
             count: b.count,
         }),
+        logrotate_problems: l.logrotate.fault_count(),
+        logrotate_broken: l.logrotate.state == crate::logrotate::LogrotateState::Broken,
     };
 
     // Trend.
@@ -2436,6 +2446,22 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             unit: "sshd.service".to_string(),
             count: 7,
         }),
+        logrotate: crate::logrotate::LogrotateSummary {
+            state: crate::logrotate::LogrotateState::Broken,
+            faults: vec![crate::logrotate::LogrotateFault {
+                kind: crate::logrotate::LogrotateFaultKind::MissingLogPath,
+                file: "/etc/logrotate.d/app".to_string(),
+                line: Some(1),
+                subject: Some("/var/log/gone.log".to_string()),
+                detail: "missing".to_string(),
+            }],
+            files_total: 2,
+            blocks_total: 1,
+            paths_total: 1,
+            paths_checked: 1,
+            detail: "broken".to_string(),
+            ..crate::logrotate::LogrotateSummary::default()
+        },
         notes: vec![],
         unavailable: vec![],
     };
@@ -2717,6 +2743,8 @@ mod tests {
         assert_eq!(b.boot.failed_total, 2);
         assert_eq!(b.boot.crypttab_problems, 2);
         assert!(b.boot.crypttab_broken);
+        assert_eq!(b.errors.logrotate_problems, 1);
+        assert!(b.errors.logrotate_broken);
         assert_eq!(b.services.failed_total, 2);
         assert_eq!(b.services.failed[0], "sshd.service");
     }

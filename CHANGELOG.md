@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- New `logrotate` check: the journal check weighed the journal the machine keeps, but nothing judged the rotation rules for the plain log files beside it, so a machine whose logrotate snippet still named a removed service's log scored clean while logrotate errored on the stale path at every scheduled run and the log that replaced it grew without bound. The check reads /etc/logrotate.conf and the snippets it includes the way logrotate reads them (include lines followed into files and folders, the taboo suffixes logrotate skips in an included folder never judged, global rules inherited by blocks and overridden per block) and judges every named path against the files that exist: a log path or glob pattern naming nothing that exists with no `missingok` to excuse it, an `include` naming a file or folder that is gone, an absolute `olddir` folder that does not exist, the same log path claimed by two blocks, a rotate script naming an absolute helper program that is missing or cannot run, a block or script never closed, and snippets waiting in /etc/logrotate.d with no main configuration to include them. Faults score Medium in Disk pressure with points growing per extra fault and capped. Deliberate states stay quiet: `missingok` allows a log to be absent, and paths on removable mounts, relative paths, globs in a folder component, and bare program names in scripts count as unjudgeable rather than faults, with script arguments never carried and log contents never read. Report only with the exact repair routes (repoint the block, add `missingok`, remove a gone service's snippet, restore the include, olddir, helper, or main configuration, keep one block per log path, then prove it with `logrotate --debug`), because whether the rule or the missing path is the wrong side is the owner's call. `clinic logs` carries the same summary beside the error digest as an additive `logrotate` object in its JSON document under schema_version 1, and the support bundle carries the fault count.
+
 ## 0.9.0 - 2026-12-12
 
 ### Added

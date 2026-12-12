@@ -212,7 +212,14 @@ Milliseconds between the two processor samples. Default 250.
 Digest recent system errors from the journal (falling back to log
 files, then dmesg), grouped so repeats count once. Each group shows a
 sample line, a plain-language hint, and a suggested command that is
-printed, never run.
+printed, never run. Beside the errors, the digest carries the log
+rotation verdict: whether the rules in /etc/logrotate.conf and the
+snippets it includes still name log paths, includes, olddir folders,
+and rotate script programs that exist, with missingok allowing a log
+to be absent. The checkup scores the same faults (the logrotate
+check); the clinic never edits the rotation rules itself, because
+whether the rule or the missing path is the wrong side is the owner's
+call. Log contents are never read.
 .TP
 .B \-\-json
 Print the digest as JSON. Carries a

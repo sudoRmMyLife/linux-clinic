@@ -234,6 +234,7 @@ Nested objects:
 | `groups` | array | Grouped errors, most severe first |
 | `hidden_groups` | integer | Groups beyond the `--limit` display cap |
 | `busiest_unit` | object or null | `unit` and `count` of the unit with the most entries; null when there are no entries |
+| `logrotate` | object | The log rotation rules, judged against the files that exist. The logrotate check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary (`state` `unknown`) |
 | `notes` | array of strings | Reading guidance, prose |
 | `unavailable` | array of strings | Sources that could not be read, prose |
 
@@ -251,6 +252,35 @@ descending, then by recency. Each group:
 | `sample` | string | One real message from the group, unmodified |
 | `hint` | string | What this usually means, prose |
 | `suggested_command` | string or null | A command the reader can run to dig deeper. Printed for the user; the clinic never runs it |
+
+The `logrotate` object:
+
+- `logrotate`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (at most 10), `hidden_faults`,
+  `files_total` (configuration files read, includes
+  counted), `blocks_total`, `paths_total` (log paths
+  named in blocks), `paths_checked` (judged by
+  existence or excused by `missingok`),
+  `paths_may_be_absent` (allowed to be absent by
+  `missingok`), `unjudgeable` (paths that could not
+  be judged either way: removable mounts, relative
+  paths, folder globs), `detail` (prose). No main
+  configuration and no snippets reads `healthy` with
+  `files_total` 0; snippets with no main configuration
+  to include them read `broken`. A container and an
+  unreadable configuration file read `unknown` with
+  the reason in `detail`.
+- `logrotate.faults[]`: `kind` (`missing-main-config`,
+  `missing-log-path`, `missing-include`,
+  `missing-olddir`, `duplicate-log-path`,
+  `missing-script-program`,
+  `script-program-not-executable`, or
+  `unreadable-config`), `file` (the configuration
+  file the fault sits in), `line` (1-based line
+  number, or null when the fault sits on no one
+  line), `subject` (the path the fault is about, as
+  written, or null), `detail` (prose). Script
+  arguments and log contents are never carried.
 
 ## The network report (`clinic net --json`)
 
@@ -1639,7 +1669,13 @@ Nested objects:
   `last_seen_unix`, `hint`. No message text: the log
   digest's `sample` and `signature` never enter the
   bundle), `hidden_groups`, `busiest` (`unit`, `count`;
-  null when no errors were grouped).
+  null when no errors were grouped),
+  `logrotate_problems` (integer; log rotation faults,
+  counted only, log paths and rule file paths stay
+  out), `logrotate_broken` (boolean; logs named by
+  the rotation rules are not rotating as written).
+  Reports written before these fields existed load
+  with zero and false.
 - `trend`: `verdict` (prose), `checkups`,
   `first_score`, `latest_score`, `score_change`,
   `best_score`, `worst_score`, `average_score`,

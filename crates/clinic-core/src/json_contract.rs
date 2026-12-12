@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn logs_shape() {
-        let digest = build_digest(
+        let mut digest = build_digest(
             vec![
                 log_entry(
                     "sshd.service",
@@ -666,6 +666,24 @@ mod tests {
             "since test".into(),
             12,
         );
+        // The log rotation summary rides beside the
+        // errors, from the same judge the check scores.
+        digest.logrotate = crate::logrotate::LogrotateSummary {
+            state: crate::logrotate::LogrotateState::Broken,
+            faults: vec![crate::logrotate::LogrotateFault {
+                kind: crate::logrotate::LogrotateFaultKind::MissingLogPath,
+                file: "/etc/logrotate.d/app".to_string(),
+                line: Some(1),
+                subject: Some("/var/log/gone.log".to_string()),
+                detail: "missing".to_string(),
+            }],
+            files_total: 2,
+            blocks_total: 1,
+            paths_total: 1,
+            paths_checked: 1,
+            detail: "broken".to_string(),
+            ..crate::logrotate::LogrotateSummary::default()
+        };
         let v = value(&digest);
         expect_keys(
             &v,
@@ -681,10 +699,37 @@ mod tests {
                 "groups",
                 "hidden_groups",
                 "busiest_unit",
+                "logrotate",
                 "notes",
                 "unavailable",
             ],
         );
+        expect_keys(
+            &v["logrotate"],
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "files_total",
+                "blocks_total",
+                "paths_total",
+                "paths_checked",
+                "paths_may_be_absent",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(v["logrotate"]["state"], "broken");
+        assert_eq!(v["logrotate"]["paths_total"], 1);
+        let rotation_faults = v["logrotate"]["faults"].as_array().unwrap();
+        assert_eq!(rotation_faults.len(), 1);
+        expect_keys(
+            &rotation_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(rotation_faults[0]["kind"], "missing-log-path");
+        assert_eq!(rotation_faults[0]["line"], 1);
+        assert_eq!(rotation_faults[0]["subject"], "/var/log/gone.log");
         assert_eq!(v["schema_version"], 1);
         assert_timestamp(&v);
         assert_eq!(v["source"], "journal");
@@ -758,6 +803,8 @@ mod tests {
         let mut v = value(&digest);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        // Same for the log rotation summary.
+        obj.remove("logrotate");
         obj.insert("future_field".into(), serde_json::json!([]));
         for g in obj["groups"].as_array_mut().unwrap() {
             let g = g.as_object_mut().unwrap();
@@ -767,6 +814,11 @@ mod tests {
         let back: LogDigest = serde_json::from_value(v).expect("old logs JSON must load");
         assert_eq!(back.schema_version, 1);
         assert_eq!(back.groups[0].first_seen_unix, None);
+        assert_eq!(
+            back.logrotate.state,
+            crate::logrotate::LogrotateState::Unknown
+        );
+        assert_eq!(back.logrotate.detail, crate::logrotate::NOT_COLLECTED);
     }
 
     // ---- net --------------------------------------------------------------
@@ -4563,9 +4615,13 @@ mod tests {
                 "groups",
                 "hidden_groups",
                 "busiest",
+                "logrotate_problems",
+                "logrotate_broken",
             ],
         );
         assert_eq!(errors["source"], "journal");
+        assert_eq!(errors["logrotate_problems"], 1);
+        assert_eq!(errors["logrotate_broken"], true);
         // Groups carry no message text: no sample, no signature.
         expect_keys(
             &errors["groups"][0],
@@ -4725,6 +4781,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("pam_config_faults");
+        // Same for the log rotation fields.
+        obj["errors"]
+            .as_object_mut()
+            .unwrap()
+            .remove("logrotate_problems");
+        obj["errors"]
+            .as_object_mut()
+            .unwrap()
+            .remove("logrotate_broken");
         // Same for the enabled service program fields.
         obj["services"]
             .as_object_mut()
@@ -4770,6 +4835,8 @@ mod tests {
         assert!(!back.boot.modules_load_broken);
         assert_eq!(back.boot.crypttab_problems, 0);
         assert!(!back.boot.crypttab_broken);
+        assert_eq!(back.errors.logrotate_problems, 0);
+        assert!(!back.errors.logrotate_broken);
         assert_eq!(
             back.services.unit_programs_state,
             crate::unit_programs::UnitProgramsState::Unknown

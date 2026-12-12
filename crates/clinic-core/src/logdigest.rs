@@ -16,13 +16,17 @@
 //!
 //! When none of these are available (common in containers), the digest
 //! says so plainly and explains what would make logs readable. Nothing
-//! here makes network calls or changes the system.
+//! here makes network calls or changes the system. The digest also
+//! carries the log rotation summary beside the errors, because
+//! unrotated logs are where errors pile up; the logrotate check
+//! scores the same summary.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::logrotate::LogrotateSummary;
 use crate::sys;
 
 const MAX_JOURNAL_LINES: usize = 10_000;
@@ -139,6 +143,12 @@ pub struct LogDigest {
     /// Groups beyond the display limit.
     pub hidden_groups: usize,
     pub busiest_unit: Option<BusiestUnit>,
+    /// Whether the log rotation rules name paths that
+    /// exist. Additive in schema version 1: reports
+    /// written before this section existed load with
+    /// the not-collected summary.
+    #[serde(default)]
+    pub logrotate: LogrotateSummary,
     pub notes: Vec<String>,
     pub unavailable: Vec<String>,
 }
@@ -168,6 +178,12 @@ pub fn priority_label(priority: u8) -> &'static str {
 
 /// Collect the digest from the real system.
 pub fn collect_logs(options: &LogOptions) -> LogDigest {
+    let mut digest = collect_digest(options);
+    digest.logrotate = crate::logrotate::collect_logrotate();
+    digest
+}
+
+fn collect_digest(options: &LogOptions) -> LogDigest {
     let mut unavailable: Vec<String> = Vec::new();
 
     if let Some((entries, detail)) = read_journal(options) {
@@ -224,6 +240,7 @@ pub fn collect_logs(options: &LogOptions) -> LogDigest {
         groups: Vec::new(),
         hidden_groups: 0,
         busiest_unit: None,
+        logrotate: LogrotateSummary::default(),
         notes: vec![
             "No logs could be read, so there is nothing to digest. This is common in containers, which usually send logs to the container runtime instead of keeping them inside. On a regular install, `journalctl -p err` or the files in /var/log hold this information; some need sudo to read."
                 .to_string(),
@@ -258,6 +275,7 @@ pub fn build_digest(
         groups,
         hidden_groups,
         busiest_unit,
+        logrotate: LogrotateSummary::default(),
         notes,
         unavailable: Vec::new(),
     }

@@ -63,6 +63,11 @@
 //!   list (/etc/crypttab) the crypttab check scores
 //!   and the boot tool carries, judging each line
 //!   against the devices and key paths that exist.
+//!   `logrotate` reads the log rotation rules the
+//!   logrotate check scores and the logs tool
+//!   carries, judging each named log path, include,
+//!   and rotate script program against the files
+//!   that exist.
 //!   `udev_rules` reads the admin-written device
 //!   rules the udev-rules check scores and the
 //!   hardware tool carries, judging each named
@@ -99,6 +104,7 @@ pub mod jobs;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
+pub mod logrotate;
 pub mod modules_load;
 pub mod mount_table;
 pub mod name_lookups;
@@ -146,6 +152,7 @@ pub use hwhealth::{
 pub use initramfs::{collect_initramfs, InitramfsFaultKind, InitramfsState, InitramfsSummary};
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
+pub use logrotate::{collect_logrotate, LogrotateFaultKind, LogrotateState, LogrotateSummary};
 pub use modules_load::{
     collect_modules_load, ModulesLoadFaultKind, ModulesLoadState, ModulesLoadSummary,
 };

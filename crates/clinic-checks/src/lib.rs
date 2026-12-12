@@ -39,6 +39,7 @@ pub mod kernel_modules;
 pub mod kernel_settings;
 pub(crate) mod kernel_versions;
 pub mod kernels;
+pub mod logrotate;
 pub mod memory_errors;
 pub mod modules_load;
 pub mod name_lookups;
@@ -97,6 +98,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(disk_pressure::DiskPressureCheck),
         Box::new(deleted_open::DeletedOpenCheck),
         Box::new(journal::JournalCheck),
+        Box::new(logrotate::LogrotateCheck),
         Box::new(docker::DockerCheck),
         Box::new(artifacts::ArtifactsCheck),
         Box::new(cache_hogs::CacheHogsCheck),
