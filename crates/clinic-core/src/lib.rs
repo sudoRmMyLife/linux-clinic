@@ -59,6 +59,10 @@
 //!   requested at boot the modules-load check scores
 //!   and the boot tool carries, judging each named
 //!   module against the running kernel's index.
+//!   `udev_rules` reads the admin-written device
+//!   rules the udev-rules check scores and the
+//!   hardware tool carries, judging each named
+//!   helper program against the files that exist.
 //!   `unit_programs` reads the enabled services the
 //!   unit-programs check scores and the services tool
 //!   carries, judging each command against the
@@ -108,6 +112,7 @@ pub mod startup;
 pub mod sudo_config;
 pub mod sys;
 pub mod sysctl_config;
+pub mod udev_rules;
 pub mod unit_programs;
 pub mod users;
 pub mod vitals;
@@ -153,6 +158,7 @@ pub use sudo_config::{collect_sudo_config, SudoConfigState, SudoConfigSummary, S
 pub use sysctl_config::{
     collect_sysctl_config, SysctlConfigState, SysctlConfigSummary, SysctlFaultKind,
 };
+pub use udev_rules::{collect_udev_rules, UdevRulesFaultKind, UdevRulesState, UdevRulesSummary};
 pub use unit_programs::{
     collect_unit_programs, UnitProgramFaultKind, UnitProgramScope, UnitProgramsState,
     UnitProgramsSummary,

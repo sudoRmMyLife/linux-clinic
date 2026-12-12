@@ -442,6 +442,16 @@ pub struct BundleMachine {
     /// version 1.
     #[serde(default)]
     pub disk_encryption: Option<String>,
+    /// Admin-written udev device rule faults,
+    /// counted only: helper paths and rule file
+    /// paths stay out of the bundle. Additive in
+    /// schema version 1.
+    #[serde(default)]
+    pub udev_rules_problems: usize,
+    /// True when admin-written device rules
+    /// quietly never take effect.
+    #[serde(default)]
+    pub udev_rules_broken: bool,
 }
 
 /// One drive's health verdict for the bundle: the verdict
@@ -1088,6 +1098,8 @@ pub fn build_bundle(
         } else {
             Some(hw.disk_encryption.state.label().to_string())
         },
+        udev_rules_problems: hw.udev_rules.fault_count(),
+        udev_rules_broken: hw.udev_rules.state == crate::udev_rules::UdevRulesState::Broken,
     };
 
     // Right now.
@@ -1876,6 +1888,30 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             container: false,
             detail: "the system filesystem is encrypted".to_string(),
         },
+        udev_rules: crate::udev_rules::UdevRulesSummary {
+            state: crate::udev_rules::UdevRulesState::Broken,
+            faults: vec![
+                crate::udev_rules::UdevRulesFault {
+                    kind: crate::udev_rules::UdevRulesFaultKind::ProgramMissing,
+                    file: "/etc/udev/rules.d/99-device.rules".to_string(),
+                    line: Some(2),
+                    subject: Some("/usr/local/bin/gone-helper".to_string()),
+                    detail: "runs a helper program that does not exist.".to_string(),
+                },
+                crate::udev_rules::UdevRulesFault {
+                    kind: crate::udev_rules::UdevRulesFaultKind::IgnoredFile,
+                    file: "/etc/udev/rules.d/98-device".to_string(),
+                    line: Some(1),
+                    subject: Some("SUBSYSTEM".to_string()),
+                    detail: "the loader never reads this file.".to_string(),
+                },
+            ],
+            hidden_faults: 0,
+            helpers_checked: 3,
+            files_checked: 2,
+            unjudgeable: 0,
+            detail: "broken".to_string(),
+        },
     };
 
     let boot = BootReport {
@@ -2655,6 +2691,8 @@ mod tests {
         assert!(b.machine.disks[0].holds_system);
         assert_eq!(b.machine.secure_boot.as_deref(), Some("on"));
         assert_eq!(b.machine.disk_encryption.as_deref(), Some("encrypted"));
+        assert_eq!(b.machine.udev_rules_problems, 2);
+        assert!(b.machine.udev_rules_broken);
         assert_eq!(b.machine.graphics.len(), 4);
         assert_eq!(b.machine.hidden_graphics, 2);
         assert_eq!(b.machine.threads, Some(8));

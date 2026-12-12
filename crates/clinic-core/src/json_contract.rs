@@ -2688,6 +2688,37 @@ mod tests {
                 detail: "the system filesystem is encrypted (storage chain: dm-0 over sda2)"
                     .to_string(),
             },
+            udev_rules: crate::udev_rules::UdevRulesSummary {
+                state: crate::udev_rules::UdevRulesState::Broken,
+                faults: vec![
+                    crate::udev_rules::UdevRulesFault {
+                        kind: crate::udev_rules::UdevRulesFaultKind::ProgramMissing,
+                        file: "/etc/udev/rules.d/99-device.rules".to_string(),
+                        line: Some(2),
+                        subject: Some("/usr/local/bin/gone-helper".to_string()),
+                        detail: "runs a helper program that does not exist.".to_string(),
+                    },
+                    crate::udev_rules::UdevRulesFault {
+                        kind: crate::udev_rules::UdevRulesFaultKind::ProgramNotExecutable,
+                        file: "/etc/udev/rules.d/99-device.rules".to_string(),
+                        line: Some(3),
+                        subject: Some("my-helper".to_string()),
+                        detail: "the helper exists but is not executable.".to_string(),
+                    },
+                    crate::udev_rules::UdevRulesFault {
+                        kind: crate::udev_rules::UdevRulesFaultKind::IgnoredFile,
+                        file: "/etc/udev/rules.d/98-device".to_string(),
+                        line: Some(1),
+                        subject: Some("SUBSYSTEM".to_string()),
+                        detail: "the loader never reads this file.".to_string(),
+                    },
+                ],
+                hidden_faults: 0,
+                helpers_checked: 3,
+                files_checked: 2,
+                unjudgeable: 1,
+                detail: "broken".to_string(),
+            },
             ..Default::default()
         });
         let v = value(&report);
@@ -2711,11 +2742,14 @@ mod tests {
                 "health",
                 "secure_boot",
                 "disk_encryption",
+                "udev_rules",
             ],
         );
         assert_eq!(v["schema_version"], 1);
         assert_timestamp(&v);
-        assert_eq!(v["verdict"], "All quiet");
+        // The broken device rules raise a look note,
+        // so the verdict is worth a look.
+        assert_eq!(v["verdict"], "Worth a look");
         assert_eq!(v["hidden_disks"], 0);
         assert_eq!(v["hidden_graphics"], 0);
 
@@ -2942,6 +2976,39 @@ mod tests {
         assert_eq!(disk_encryption["virtual_machine"], false);
         assert_eq!(disk_encryption["container"], false);
 
+        // The device rules section: state and fault
+        // kinds are enum spellings, counts are
+        // integers, a fault line is an integer.
+        let udev_rules = &v["udev_rules"];
+        expect_keys(
+            udev_rules,
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "helpers_checked",
+                "files_checked",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(udev_rules["state"], "broken");
+        assert_eq!(udev_rules["hidden_faults"], 0);
+        assert_eq!(udev_rules["helpers_checked"], 3);
+        assert_eq!(udev_rules["files_checked"], 2);
+        assert_eq!(udev_rules["unjudgeable"], 1);
+        let rule_faults = udev_rules["faults"].as_array().unwrap();
+        assert_eq!(rule_faults.len(), 3);
+        expect_keys(
+            &rule_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(rule_faults[0]["kind"], "program-missing");
+        assert_eq!(rule_faults[0]["line"], 2);
+        assert_eq!(rule_faults[0]["subject"], "/usr/local/bin/gone-helper");
+        assert_eq!(rule_faults[1]["kind"], "program-not-executable");
+        assert_eq!(rule_faults[2]["kind"], "ignored-file");
+
         assert_round_trip::<HardwareReport>(&v);
 
         // Without records the objects are null, never
@@ -3027,6 +3094,27 @@ mod tests {
             value(&crate::disk_encryption::SwapEncryption::Unknown),
             "unknown"
         );
+        assert_eq!(
+            value(&crate::udev_rules::UdevRulesState::Healthy),
+            "healthy"
+        );
+        assert_eq!(value(&crate::udev_rules::UdevRulesState::Broken), "broken");
+        assert_eq!(
+            value(&crate::udev_rules::UdevRulesState::Unknown),
+            "unknown"
+        );
+        assert_eq!(
+            value(&crate::udev_rules::UdevRulesFaultKind::ProgramMissing),
+            "program-missing"
+        );
+        assert_eq!(
+            value(&crate::udev_rules::UdevRulesFaultKind::ProgramNotExecutable),
+            "program-not-executable"
+        );
+        assert_eq!(
+            value(&crate::udev_rules::UdevRulesFaultKind::IgnoredFile),
+            "ignored-file"
+        );
     }
 
     #[test]
@@ -3041,6 +3129,7 @@ mod tests {
         obj.remove("health");
         obj.remove("secure_boot");
         obj.remove("disk_encryption");
+        obj.remove("udev_rules");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: HardwareReport = serde_json::from_value(v).expect("old hardware JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -3058,6 +3147,12 @@ mod tests {
             back.disk_encryption.detail,
             crate::disk_encryption::NOT_COLLECTED
         );
+        assert_eq!(
+            back.udev_rules.state,
+            crate::udev_rules::UdevRulesState::Unknown
+        );
+        assert_eq!(back.udev_rules.detail, crate::udev_rules::NOT_COLLECTED);
+        assert_eq!(back.udev_rules.fault_count(), 0);
     }
 
     // ---- history ----------------------------------------------------------
@@ -4143,6 +4238,8 @@ mod tests {
                 "ecc_uncorrected",
                 "secure_boot",
                 "disk_encryption",
+                "udev_rules_problems",
+                "udev_rules_broken",
             ],
         );
         expect_keys(
@@ -4171,6 +4268,8 @@ mod tests {
         assert_eq!(machine["ecc_uncorrected"], 0);
         assert_eq!(machine["secure_boot"], "on");
         assert_eq!(machine["disk_encryption"], "encrypted");
+        assert_eq!(machine["udev_rules_problems"], 2);
+        assert_eq!(machine["udev_rules_broken"], true);
         expect_keys(
             &machine["system"],
             &[
@@ -4484,6 +4583,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("disk_encryption");
+        // Same for the device rule fields.
+        obj["machine"]
+            .as_object_mut()
+            .unwrap()
+            .remove("udev_rules_problems");
+        obj["machine"]
+            .as_object_mut()
+            .unwrap()
+            .remove("udev_rules_broken");
         // JSON written before the package trust fields
         // existed loads with the unknown defaults.
         obj["packages"]
@@ -4563,6 +4671,8 @@ mod tests {
         assert_eq!(back.schema_version, 1);
         assert!(back.machine.secure_boot.is_none());
         assert!(back.machine.disk_encryption.is_none());
+        assert_eq!(back.machine.udev_rules_problems, 0);
+        assert!(!back.machine.udev_rules_broken);
         assert_eq!(
             back.packages.trust_state,
             crate::package_trust::TrustState::Unknown

@@ -586,6 +586,19 @@ first on an unfamiliar machine: what is in here? It reports:
   hardware exposes them (mostly ECC machines).
 - **Graphics health**: temperature and busy percentage where
   the driver exposes them.
+- **Device rules (udev)**: the admin-written device rules
+  (the `*.rules` files in /etc/udev/rules.d,
+  /run/udev/rules.d, and /usr/local/lib/udev/rules.d)
+  judged on the helper programs they name: a rule whose
+  `RUN`, `PROGRAM`, or `IMPORT{program}` helper was
+  uninstalled, moved, or lost its execute permission
+  quietly never takes effect, and so does a rule file
+  whose name does not end in .rules, which the loader
+  never reads. Vendor rules are not judged, because
+  they ship for hardware and software that may not be
+  installed. Broken rules also raise a look note at the
+  top, and `clinic check` scores the same evidence with
+  the repair routes.
 
 Every verdict names its reasons and numbers. Sections
 appear only when their readings exist, so desktops show no

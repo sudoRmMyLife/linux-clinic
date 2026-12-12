@@ -63,6 +63,7 @@ pub mod temp_folders;
 pub mod time_locale;
 pub mod timers;
 pub mod trash_check;
+pub mod udev_rules;
 pub mod unit_programs;
 pub mod world_writable;
 
@@ -126,6 +127,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(battery::BatteryHealthCheck),
         Box::new(hardware_heat::HardwareHeatCheck),
         Box::new(memory_errors::MemoryErrorsCheck),
+        Box::new(udev_rules::UdevRulesCheck),
         Box::new(time_locale::TimeLocaleCheck),
         Box::new(ssh_perms::SshPermsCheck),
         Box::new(gnupg_perms::GnupgPermsCheck),

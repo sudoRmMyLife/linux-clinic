@@ -496,9 +496,13 @@ memory and swap; every storage device with its model, size,
 and kind (NVMe, SSD, spinning hard drive, flash, or virtual
 disk), marking the disk that holds the system; the graphics
 devices with the kernel driver in use and a plain note on
-what that driver means; and the kernel version and
-architecture. The read names the parts that decide how the
-machine feels: a spinning system disk, a tight memory size,
+what that driver means; the admin-written udev device
+rules, judged on the helper programs they name and
+whether the loader reads the files at all (vendor rules
+are not judged, because they ship for hardware and
+software that may not be installed); and the kernel
+version and architecture. The read names the parts that
+decide how the machine feels: a spinning system disk, a tight memory size,
 firmware older than five years, a graphics device running
 on a basic framebuffer driver or with no driver at all, and
 a virtual machine, whose hardware is what the host chose to

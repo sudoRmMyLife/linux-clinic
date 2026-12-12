@@ -1595,6 +1595,35 @@ pub fn render_hardware(report: &HardwareReport) -> String {
         out.push('\n');
     }
 
+    let rules = &report.udev_rules;
+    if rules.detail != clinic_core::udev_rules::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Device rules (udev): {} ({} helper program(s) checked in {} admin rule file(s){}).\n",
+            rules.state.label(),
+            rules.helpers_checked,
+            rules.files_checked,
+            if rules.unjudgeable > 0 {
+                format!(", {} could not be judged", rules.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &rules.faults {
+            let at = match f.line {
+                Some(line) => format!("{} line {}", f.file, line),
+                None => f.file.clone(),
+            };
+            out.push_str(&format!("  - {}: {}\n", at, f.detail));
+        }
+        if rules.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                rules.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     render_health_sections(report, &mut out);
 
     if !report.unavailable.is_empty() {
@@ -2879,7 +2908,8 @@ pub fn render_bundle(report: &BundleReport) -> String {
         && m.disks.is_empty()
         && m.graphics.is_empty()
         && m.secure_boot.is_none()
-        && m.disk_encryption.is_none();
+        && m.disk_encryption.is_none()
+        && m.udev_rules_problems == 0;
     if machine_empty {
         out.push_str("- No hardware data could be read on this system.\n");
     }
@@ -2961,6 +2991,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
         out.push_str(&format!(
             "- Disk encryption: {}\n",
             md_text(disk_encryption)
+        ));
+    }
+    if m.udev_rules_problems == 0 {
+        out.push_str("- Device rules (udev): no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Device rules (udev): {} problem(s); admin-written device rules quietly never take effect\n",
+            m.udev_rules_problems
         ));
     }
     for disk in &m.disks {
@@ -4525,6 +4563,21 @@ mod tests {
                 container: false,
                 detail: "the system filesystem is encrypted".to_string(),
             },
+            udev_rules: clinic_core::udev_rules::UdevRulesSummary {
+                state: clinic_core::udev_rules::UdevRulesState::Broken,
+                faults: vec![clinic_core::udev_rules::UdevRulesFault {
+                    kind: clinic_core::udev_rules::UdevRulesFaultKind::ProgramMissing,
+                    file: "/etc/udev/rules.d/99-device.rules".to_string(),
+                    line: Some(2),
+                    subject: Some("/usr/local/bin/gone-helper".to_string()),
+                    detail: "runs the helper program /usr/local/bin/gone-helper, but no such program exists.".to_string(),
+                }],
+                hidden_faults: 1,
+                helpers_checked: 3,
+                files_checked: 2,
+                unjudgeable: 1,
+                detail: "the admin-written udev rules have 2 faults".to_string(),
+            },
             ..Default::default()
         });
         let text = render_hardware(&report);
@@ -4539,7 +4592,24 @@ mod tests {
             "{}",
             text
         );
-        assert!(text.contains("Overall: All quiet"), "{}", text);
+        assert!(text.contains("Overall: Worth a look"), "{}", text);
+        assert!(
+            text.contains("Device rules that never take effect"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Device rules (udev): broken (3 helper program(s) checked in 2 admin rule file(s), 1 could not be judged)"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("/etc/udev/rules.d/99-device.rules line 2"),
+            "{}",
+            text
+        );
         assert!(
             text.contains("LENOVO ThinkPad X1 Carbon Gen 11 (notebook)"),
             "{}",
@@ -4967,7 +5037,9 @@ mod tests {
                 ],
                 "hidden_graphics": 0,
                 "secure_boot": "on",
-                "disk_encryption": "encrypted"
+                "disk_encryption": "encrypted",
+                "udev_rules_problems": 2,
+                "udev_rules_broken": true
             },
             "now": {
                 "verdict": "Worth a look",
@@ -5147,6 +5219,13 @@ mod tests {
         assert!(text.contains("NVMe drive, holds the system"), "{}", text);
         assert!(text.contains("- Secure Boot: on"), "{}", text);
         assert!(text.contains("- Disk encryption: encrypted"), "{}", text);
+        assert!(
+            text.contains(
+                "Device rules (udev): 2 problem(s); admin-written device rules quietly never take effect"
+            ),
+            "{}",
+            text
+        );
         assert!(text.contains("## Right now"), "{}", text);
         assert!(text.contains("fixture (80% of one core)"), "{}", text);
         assert!(text.contains("## Boot"), "{}", text);

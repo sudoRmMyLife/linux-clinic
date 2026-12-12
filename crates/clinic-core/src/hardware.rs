@@ -222,6 +222,16 @@ pub struct HardwareReport {
     /// summary.
     #[serde(default)]
     pub disk_encryption: crate::disk_encryption::DiskEncryptionSummary,
+    /// The admin-written udev device rules, judged
+    /// on the helper programs they name and whether
+    /// the loader reads the files at all: device
+    /// permissions, symlinks, and renames quietly
+    /// never happen when a helper is gone. Additive
+    /// in schema version 1: reports written before
+    /// this section existed load with the
+    /// not-collected summary.
+    #[serde(default)]
+    pub udev_rules: crate::udev_rules::UdevRulesSummary,
 }
 
 fn default_schema_version() -> u32 {
@@ -294,6 +304,9 @@ pub struct HardwareInput {
     /// Disk encryption state, collected beside the
     /// storage records. Tests pass a fixture summary.
     pub disk_encryption: crate::disk_encryption::DiskEncryptionSummary,
+    /// Device rules state, collected beside the
+    /// device records. Tests pass a fixture summary.
+    pub udev_rules: crate::udev_rules::UdevRulesSummary,
 }
 
 pub fn collect_hardware() -> HardwareReport {
@@ -447,6 +460,7 @@ pub fn collect_hardware() -> HardwareReport {
         health: crate::hwhealth::collect_health(),
         secure_boot: crate::secure_boot::collect_secure_boot(),
         disk_encryption: crate::disk_encryption::collect_disk_encryption(),
+        udev_rules: crate::udev_rules::collect_udev_rules(),
         cpuinfo,
         meminfo,
         mounts,
@@ -651,6 +665,12 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         ));
     }
 
+    if input.udev_rules.state == crate::udev_rules::UdevRulesState::Unknown
+        && input.udev_rules.detail != crate::udev_rules::NOT_COLLECTED
+    {
+        unavailable.push(format!("Device rules (udev): {}", input.udev_rules.detail));
+    }
+
     let no_data = cpu.is_none()
         && memory.is_none()
         && kernel.is_none()
@@ -692,6 +712,11 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
             notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
         }
         notes.extend(disk_encryption_notes);
+        let udev_rules_notes = udev_rules_notes(&input.udev_rules);
+        if !udev_rules_notes.is_empty() {
+            notes.retain(|n| !n.text.starts_with("No hardware concerns stand out"));
+        }
+        notes.extend(udev_rules_notes);
         notes.sort_by_key(|n| match n.level {
             NoteLevel::Look => 0,
             NoteLevel::Watch => 1,
@@ -723,6 +748,7 @@ pub fn collect_from(input: HardwareInput) -> HardwareReport {
         health: input.health,
         secure_boot: input.secure_boot,
         disk_encryption: input.disk_encryption,
+        udev_rules: input.udev_rules,
     }
 }
 
@@ -921,6 +947,33 @@ fn disk_encryption_notes(
         });
     }
     notes
+}
+
+/// Notes from the device rules state: broken
+/// admin-written rules are a look note, so they
+/// lead the read, because the device setup they
+/// describe quietly never happens; healthy rules
+/// are a good note with the fact named, and an
+/// unjudgeable state stays quiet here (the JSON
+/// object and the unavailable list carry it). The
+/// scored version of the same evidence lives in
+/// `clinic check`.
+fn udev_rules_notes(udev_rules: &crate::udev_rules::UdevRulesSummary) -> Vec<Note> {
+    use crate::udev_rules::UdevRulesState;
+    match udev_rules.state {
+        UdevRulesState::Broken => vec![Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "Device rules that never take effect: {} `clinic check` scores the same evidence and names the repair routes.",
+                udev_rules.detail
+            ),
+        }],
+        UdevRulesState::Healthy => vec![Note {
+            level: NoteLevel::Good,
+            text: format!("Device rules (udev): {}", udev_rules.detail),
+        }],
+        UdevRulesState::Unknown => Vec::new(),
+    }
 }
 
 /// Notes from the health readings: a part the health module
@@ -1918,6 +1971,67 @@ mod tests {
             .unavailable
             .iter()
             .any(|u| u.starts_with("Disk encryption state:")));
+    }
+
+    #[test]
+    fn report_udev_rules_states_become_notes() {
+        use crate::udev_rules::{UdevRulesState, UdevRulesSummary};
+        let summary = |state: UdevRulesState, detail: &str| UdevRulesSummary {
+            state,
+            detail: detail.to_string(),
+            ..UdevRulesSummary::default()
+        };
+
+        // Broken: a look note leads the read, and the
+        // verdict follows it.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.udev_rules = summary(
+            UdevRulesState::Broken,
+            "the admin-written udev rules have 1 fault",
+        );
+        let report = collect_from(input);
+        assert_eq!(report.verdict, "Worth a look");
+        assert_eq!(report.notes[0].level, NoteLevel::Look);
+        assert!(
+            report.notes[0]
+                .text
+                .contains("Device rules that never take effect"),
+            "{}",
+            report.notes[0].text
+        );
+
+        // Healthy: a good note naming the fact.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.udev_rules = summary(
+            UdevRulesState::Healthy,
+            "no admin-written udev rules were found",
+        );
+        let report = collect_from(input);
+        assert!(report
+            .notes
+            .iter()
+            .any(|n| { n.level == NoteLevel::Good && n.text.contains("Device rules (udev):") }));
+
+        // Unknown with a real reason rides the
+        // unavailable list; the not-collected default
+        // stays silent.
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        input.udev_rules = summary(UdevRulesState::Unknown, "running in a container");
+        let report = collect_from(input);
+        assert!(report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Device rules (udev):")));
+        let mut input = base_input();
+        input.meminfo = Some("MemTotal: 16777216 kB\n".to_string());
+        let report = collect_from(input);
+        assert!(!report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("Device rules (udev):")));
     }
 
     #[test]

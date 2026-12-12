@@ -887,6 +887,8 @@ service (LDAP, SSSD) are not in /etc/passwd and are named in
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 | `health` | object | How the parts are holding up. Additive in schema version 1: reports written before this section existed load with an empty health picture |
 | `secure_boot` | object | Whether the firmware verifies the boot chain. Additive in schema version 1: reports written before this section existed load with the not-collected summary (`state` `unknown`) |
+| `disk_encryption` | object | Whether the storage chains under the system and home filesystems pass through an encryption layer, and whether swap is encrypted. Additive in schema version 1: reports written before this section existed load with the not-collected summary (`state` `unknown`) |
+| `udev_rules` | object | The admin-written udev device rules, judged on the helper programs they name and whether the loader reads the files at all. The udev-rules check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary (`state` `unknown`) |
 
 Nested objects:
 
@@ -1021,6 +1023,29 @@ Nested objects:
   encryption layer, and `partially-encrypted` means the
   proof splits across branches or filesystems. Key on the
   verdict fields, never on the prose.
+- `udev_rules`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (array of `kind`
+  (`program-missing`, `program-not-executable`, or
+  `ignored-file`), `file`, `line` (the fault line,
+  or the first rule-looking line of an ignored
+  file), `subject` (the helper program, or the
+  rule key that proves an ignored file holds
+  rules), and `detail` prose; at most 10),
+  `hidden_faults` (faults beyond the cap),
+  `helpers_checked` (helper programs judged),
+  `files_checked` (admin rule files read),
+  `unjudgeable` (helpers that could not be judged
+  either way, such as names written with
+  substitutions), `detail` (prose naming the state
+  or the reason it cannot be proven). Only the
+  admin folders (/etc/udev/rules.d,
+  /run/udev/rules.d, and /usr/local/lib/udev/rules.d)
+  are judged: vendor rules ship for hardware and
+  software that may not be installed, so a missing
+  vendor helper never scores. Arguments written
+  after a program name are never part of the
+  document. Key on `state` and `kind`, never on
+  the prose.
 
 The verdict is `Worth a look` when any note has level
 `look`: a spinning system disk, memory at or below 4 GiB,
@@ -1028,8 +1053,9 @@ a graphics device on the basic framebuffer driver
 (`simpledrm`), a drive, battery, or memory verdict of
 `replace-soon`, a sensor running `hot`, or a Secure Boot
 state of `off` or `setup-mode`, a disk encryption state
-of `not-encrypted` or `partially-encrypted`, or swap
-judged `not-encrypted`. Watch notes
+of `not-encrypted` or `partially-encrypted`, swap
+judged `not-encrypted`, or a `udev_rules` state of
+`broken`. Watch notes
 (memory at or below 8 GiB, firmware older than five
 years, two or fewer processor threads, a virtual machine,
 a graphics device with no driver, a `watch` health
@@ -1468,7 +1494,14 @@ Nested objects:
   `disk_encryption` (the disk encryption state in plain
   words: `encrypted`, `not encrypted`,
   `partially encrypted`, or `could not be verified`;
-  null when the state was not collected).
+  null when the state was not collected),
+  `udev_rules_problems` (integer; admin-written
+  device rule faults, counted only, helper paths
+  and rule file paths stay out), and
+  `udev_rules_broken` (boolean; admin-written
+  device rules quietly never take effect).
+  Reports written before these fields existed load
+  with zero and false.
 - `now`: `verdict` (the vitals verdict, prose),
   `cpu_busy_percent`, `cpu_cores` (null when the
   processor figures could not be read), `load` (`one`,
