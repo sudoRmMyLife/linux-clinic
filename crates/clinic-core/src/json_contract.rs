@@ -1308,6 +1308,21 @@ mod tests {
                 ],
                 esp_mounted: true,
             }),
+            crate::initramfs::evaluate(&crate::initramfs::InitramfsInput {
+                boot_readable: true,
+                entries: &[
+                    ("vmlinuz-6.8.0-45-generic".to_string(), Some(12_000_000)),
+                    ("vmlinuz-6.8.0-41-generic".to_string(), Some(12_000_000)),
+                    (
+                        "initrd.img-6.8.0-41-generic".to_string(),
+                        Some(90_000_000),
+                    ),
+                ],
+                builder_configured: true,
+                unified_images: false,
+                running_release: Some("6.8.0-41-generic"),
+                container: false,
+            }),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1331,6 +1346,7 @@ mod tests {
                 "failed_units",
                 "mount_table",
                 "boot_entries",
+                "initramfs",
                 "unavailable",
             ],
         );
@@ -1387,6 +1403,40 @@ mod tests {
             &problems[0],
             &["kind", "line", "device", "mount_point", "fs_type", "detail"],
         );
+        expect_keys(
+            &v["initramfs"],
+            &[
+                "state",
+                "kernels_total",
+                "kernels_paired",
+                "faults",
+                "hidden_faults",
+                "container",
+                "detail",
+            ],
+        );
+        assert_eq!(v["initramfs"]["state"], "broken");
+        assert_eq!(v["initramfs"]["kernels_total"], 2);
+        assert_eq!(v["initramfs"]["kernels_paired"], 1);
+        let faults = v["initramfs"]["faults"].as_array().unwrap();
+        assert_eq!(faults.len(), 1);
+        expect_keys(
+            &faults[0],
+            &[
+                "kind",
+                "kernel_file",
+                "kernel",
+                "image_file",
+                "running",
+                "newest",
+                "detail",
+            ],
+        );
+        assert_eq!(faults[0]["kind"], "missing-image");
+        assert_eq!(faults[0]["kernel"], "6.8.0-45-generic");
+        assert_eq!(faults[0]["image_file"], "initrd.img-6.8.0-45-generic");
+        assert_eq!(faults[0]["running"], false);
+        assert_eq!(faults[0]["newest"], true);
         assert_eq!(problems[0]["kind"], "missing-device");
         assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
@@ -1444,6 +1494,7 @@ mod tests {
             None,
             crate::mount_table::MountTableSummary::default(),
             crate::boot_entries::BootEntriesSummary::default(),
+            crate::initramfs::InitramfsSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1469,6 +1520,18 @@ mod tests {
             value(&crate::boot_entries::BootEntryStatus::Dangling),
             "dangling"
         );
+        assert_eq!(
+            value(&crate::initramfs::InitramfsState::Degraded),
+            "degraded"
+        );
+        assert_eq!(
+            value(&crate::initramfs::InitramfsFaultKind::TruncatedImage),
+            "truncated-image"
+        );
+        assert_eq!(
+            value(&crate::initramfs::InitramfsFaultKind::EmptyKernel),
+            "empty-kernel"
+        );
     }
 
     #[test]
@@ -1481,6 +1544,7 @@ mod tests {
             None,
             crate::mount_table::MountTableSummary::default(),
             crate::boot_entries::BootEntriesSummary::default(),
+            crate::initramfs::InitramfsSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
@@ -1488,6 +1552,7 @@ mod tests {
         obj.remove("schema_version");
         obj.remove("mount_table");
         obj.remove("boot_entries");
+        obj.remove("initramfs");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1498,6 +1563,10 @@ mod tests {
         assert_eq!(
             back.boot_entries.state,
             crate::boot_entries::BootEntriesState::Unknown
+        );
+        assert_eq!(
+            back.initramfs.state,
+            crate::initramfs::InitramfsState::Unknown
         );
     }
     // ---- services ---------------------------------------------------------
@@ -3986,12 +4055,16 @@ mod tests {
                 "mount_broken",
                 "boot_entry_problems",
                 "boot_entries_broken",
+                "initramfs_problems",
+                "initramfs_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
         assert_eq!(boot["mount_broken"], false);
         assert_eq!(boot["boot_entry_problems"], 0);
         assert_eq!(boot["boot_entries_broken"], false);
+        assert_eq!(boot["initramfs_problems"], 1);
+        assert_eq!(boot["initramfs_broken"], true);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(
@@ -4241,6 +4314,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("sudo_config_errors");
+        // Same for the early-boot image fields.
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("initramfs_problems");
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("initramfs_broken");
         // Same for the PAM configuration fields.
         obj["accounts"]
             .as_object_mut()
@@ -4276,5 +4358,7 @@ mod tests {
             crate::pam_config::PamConfigState::Unknown
         );
         assert_eq!(back.accounts.pam_config_faults, 0);
+        assert_eq!(back.boot.initramfs_problems, 0);
+        assert!(!back.boot.initramfs_broken);
     }
 }

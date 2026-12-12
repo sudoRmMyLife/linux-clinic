@@ -43,6 +43,10 @@
 //!   packages check counts with. `sudo_config` reads
 //!   visudo's verdict on the sudo rules the sudo-config
 //!   check scores and the users tool carries.
+//!   `initramfs` reads the kernel and early-boot
+//!   image pairing in /boot the initramfs check
+//!   scores and the boot tool carries, judging only
+//!   machines that provably boot with an image.
 //!   `pam_config` reads the sign-in stacks the
 //!   pam-config check scores and the users tool
 //!   carries, judging each named module and included
@@ -69,6 +73,7 @@ pub mod fix;
 pub mod hardware;
 pub mod history;
 pub mod hwhealth;
+pub mod initramfs;
 pub mod jobs;
 #[cfg(test)]
 mod json_contract;
@@ -112,6 +117,7 @@ pub use hwhealth::{
     collect_health, BatteryHealth, DriveHealthReport, GpuHealth, HardwareHealth, HealthVerdict,
     MemoryHealth, TempState, ThermalHealth,
 };
+pub use initramfs::{collect_initramfs, InitramfsFaultKind, InitramfsState, InitramfsSummary};
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
 pub use name_lookups::{collect_name_lookups, LookupState, NameLookupSummary};

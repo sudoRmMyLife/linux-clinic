@@ -277,12 +277,26 @@ time. It reports:
   check scores the same faults with the `efibootmgr` repair
   commands; the clinic never writes firmware variables
   itself.
+- **Early-boot images**: every kernel in /boot paired with
+  the early-boot image (initramfs) that mounts the root
+  disk. A kernel update whose image build failed, or a
+  truncated image, boots fine today and stops the next
+  reboot before the root disk is found, so boot names the
+  kernels whose image is missing, empty, or far too small.
+  A missing image counts only when the machine provably
+  boots with one (a sibling kernel has its image, or the
+  image builder is configured); a machine that may boot
+  without an image by design is named as unjudged, never
+  as sound. The checkup's `initramfs` check scores the
+  same faults with the rebuild command per family; the
+  clinic never writes into /boot itself.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system
 state), the startup mount list with the kernel's device
-listings, and the firmware boot variables with the mounted EFI
-system partitions. In containers and virtual machines systemd often reports
+listings, the firmware boot variables with the mounted EFI
+system partitions, and the kernel and early-boot image files
+in /boot. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.

@@ -775,6 +775,26 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let images = &report.initramfs;
+    if images.detail != clinic_core::initramfs::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Early-boot images: {} ({} kernel(s) in /boot, {} with an image beside them).\n",
+            images.state.label(),
+            images.kernels_total,
+            images.kernels_paired
+        ));
+        for f in &images.faults {
+            out.push_str(&format!("  - {}\n", f.detail));
+        }
+        if images.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                images.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -3051,6 +3071,19 @@ pub fn render_bundle(report: &BundleReport) -> String {
             boot.boot_entry_problems
         ));
     }
+    if boot.initramfs_problems == 0 {
+        out.push_str("- Early-boot images: no problems found\n");
+    } else if boot.initramfs_broken {
+        out.push_str(&format!(
+            "- Early-boot images: {} problem(s), including the kernel the next reboot most likely starts; that boot can stop before the root disk is found\n",
+            boot.initramfs_problems
+        ));
+    } else {
+        out.push_str(&format!(
+            "- Early-boot images: {} problem(s) on older kernels; the fallback boot is broken\n",
+            boot.initramfs_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -3831,6 +3864,21 @@ mod tests {
                     esp_mounted: true,
                 },
             ),
+            clinic_core::initramfs::evaluate(&clinic_core::initramfs::InitramfsInput {
+                boot_readable: true,
+                entries: &[
+                    ("vmlinuz-6.8.0-45-generic".to_string(), Some(12_000_000)),
+                    ("vmlinuz-6.8.0-41-generic".to_string(), Some(12_000_000)),
+                    (
+                        "initrd.img-6.8.0-41-generic".to_string(),
+                        Some(90_000_000),
+                    ),
+                ],
+                builder_configured: true,
+                unified_images: false,
+                running_release: Some("6.8.0-41-generic"),
+                container: false,
+            }),
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -3846,6 +3894,12 @@ mod tests {
             text
         );
         assert!(text.contains("not on its EFI system partition"), "{}", text);
+        assert!(text.contains("Early-boot images: broken"), "{}", text);
+        assert!(
+            text.contains("initrd.img-6.8.0-45-generic is missing"),
+            "{}",
+            text
+        );
         assert!(text.contains("how this boot went"));
         assert!(text.contains("Boot phases (total 24.5s)"));
         assert!(text.contains("Firmware"));

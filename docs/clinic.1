@@ -316,10 +316,20 @@ the next power-on can land in the firmware setup. Only
 entries whose partition is mounted are judged. The
 checkup scores the same faults (the boot-entries check)
 with the exact efibootmgr repair commands; the clinic
-never writes firmware variables itself. Unit start times overlap because units
+never writes firmware variables itself. Boot also pairs
+every kernel in /boot with its early-boot image (the
+initramfs that mounts the root disk): a kernel whose image
+is missing, empty, or far too small can stop the next
+reboot before the root disk is found, so boot names it. A
+missing image counts only when the machine provably boots
+with one; a machine that may boot without an image by
+design is named as unjudged. The checkup scores the same
+faults (the initramfs check) with the rebuild command per
+family; the clinic never writes into /boot itself. Unit start times overlap because units
 start in parallel, so the slowest list is a ranking, not slices
 of the total. Read-only: boot reads systemd's timing records,
-the startup mount list, and the firmware boot variables, and changes nothing. For the units that are safe to disable, with
+the startup mount list, the firmware boot variables, and
+the kernel and early-boot image files in /boot, and changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP

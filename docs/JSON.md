@@ -433,6 +433,7 @@ the checkup report's deleted-open finding.
 | `failed_units` | array of strings | Units in a failed state right now, at most 20 |
 | `mount_table` | object | The startup mount list (/etc/fstab) judged against the devices and folders that exist. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `boot_entries` | object | The firmware boot entries judged against the loader files on their mounted EFI system partitions. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `initramfs` | object | The kernel and early-boot image pairing in /boot. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -492,6 +493,27 @@ Nested objects:
   GUID matches a mounted EFI system partition are judged
   `ok` or `missing`; everything else is `unverifiable` or
   `inactive` and never scores.
+- `initramfs`: `state` (`sound`, `degraded`, `broken`, or
+  `unknown`; broken means the running or newest kernel, or
+  every kernel, has no working early-boot image, so the next
+  reboot can stop before the root disk is found; degraded
+  means only older kernels are affected), `kernels_total`
+  (integer; kernel images judged in /boot), `kernels_paired`
+  (integer; kernels with an image beside them), `faults`
+  (array, at most 10, running and newest first),
+  `hidden_faults` (integer), `container` (boolean), `detail`
+  (prose). A missing image is a fault only when the machine
+  provably boots with one (a sibling kernel has its image, or
+  the image builder is configured); a machine that may boot
+  without an image by design reads `unknown`, never `sound`.
+- `initramfs.faults[]`: `kind` (`missing-image`,
+  `empty-image`, `truncated-image`, or `empty-kernel`),
+  `kernel_file` (the /boot kernel file name), `kernel` (the
+  version or flavor it names), `image_file` (the expected or
+  found image file name, or null for an empty kernel),
+  `running` (boolean; this is the kernel running now),
+  `newest` (boolean; the newest versioned kernel in /boot),
+  `detail` (prose).
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1402,8 +1424,12 @@ Nested objects:
   `boot_entry_problems` (integer; firmware boot entry
   faults, counted only, entry labels and loader paths stay
   out), `boot_entries_broken` (boolean; no boot entry
-  points at a loader that exists). Reports written before
-  the boot entry fields existed load with zero and false.
+  points at a loader that exists), `initramfs_problems`
+  (integer; early-boot image faults, counted only, kernel
+  versions stay out), `initramfs_broken` (boolean; the
+  running or newest kernel has no working early-boot image).
+  Reports written before these fields existed load with zero
+  and false.
 - `services`: `verdict` (prose), `installed`,
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,

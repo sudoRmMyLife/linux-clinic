@@ -563,6 +563,16 @@ pub struct BundleBoot {
     /// land in the firmware setup.
     #[serde(default)]
     pub boot_entries_broken: bool,
+    /// Early-boot image faults, counted only: kernel
+    /// versions stay out of the bundle. Additive in
+    /// schema version 1.
+    #[serde(default)]
+    pub initramfs_problems: usize,
+    /// True when the running or newest kernel has no
+    /// working early-boot image, so the next reboot
+    /// can stop before the root disk is found.
+    #[serde(default)]
+    pub initramfs_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1146,6 +1156,8 @@ pub fn build_bundle(
             })
             .count(),
         boot_entries_broken: b.boot_entries.state == crate::boot_entries::BootEntriesState::Broken,
+        initramfs_problems: b.initramfs.fault_count(),
+        initramfs_broken: b.initramfs.state == crate::initramfs::InitramfsState::Broken,
     };
 
     // Services.
@@ -1886,6 +1898,23 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         failed_units: vec!["sshd.service".to_string(), "broken.service".to_string()],
         mount_table: crate::mount_table::MountTableSummary::default(),
         boot_entries: crate::boot_entries::BootEntriesSummary::default(),
+        initramfs: crate::initramfs::InitramfsSummary {
+            state: crate::initramfs::InitramfsState::Broken,
+            kernels_total: 2,
+            kernels_paired: 1,
+            faults: vec![crate::initramfs::InitramfsFault {
+                kind: crate::initramfs::InitramfsFaultKind::MissingImage,
+                kernel_file: "vmlinuz-6.8.0-45-generic".to_string(),
+                kernel: "6.8.0-45-generic".to_string(),
+                image_file: Some("initrd.img-6.8.0-45-generic".to_string()),
+                running: false,
+                newest: true,
+                detail: "missing".to_string(),
+            }],
+            hidden_faults: 0,
+            container: false,
+            detail: "broken".to_string(),
+        },
         unavailable: vec!["firmware phase: not reported".to_string()],
     };
 

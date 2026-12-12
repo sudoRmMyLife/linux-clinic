@@ -17,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::boot_entries::{BootEntriesState, BootEntriesSummary};
+use crate::initramfs::{InitramfsState, InitramfsSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
 use crate::vitals::{Note, NoteLevel};
@@ -180,6 +181,13 @@ pub struct BootReport {
     /// summary.
     #[serde(default)]
     pub boot_entries: BootEntriesSummary,
+    /// The kernel and early-boot image pairing in
+    /// /boot: the next reboot is where a missing
+    /// image lands. Additive in schema version 1;
+    /// older boot JSON loads with the not-collected
+    /// summary.
+    #[serde(default)]
+    pub initramfs: InitramfsSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -659,6 +667,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         failed_out.as_deref(),
         crate::mount_table::collect_mount_table(),
         crate::boot_entries::collect_boot_entries(),
+        crate::initramfs::collect_initramfs(),
         options,
     )
 }
@@ -681,6 +690,7 @@ pub fn collect_from(
     failed_out: Option<&str>,
     mount_table: MountTableSummary,
     boot_entries: BootEntriesSummary,
+    initramfs: InitramfsSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -814,6 +824,32 @@ pub fn collect_from(
         BootEntriesState::NotUefi => {}
     }
 
+    match initramfs.state {
+        InitramfsState::Broken => notes.push(Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "A kernel in /boot has no working early-boot image beside it, so the next reboot can stop before the root disk is found. {}",
+                initramfs.detail
+            ),
+        }),
+        InitramfsState::Degraded => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "An older kernel in /boot has no working early-boot image beside it, so the fallback boot is broken: {}.",
+                initramfs.detail
+            ),
+        }),
+        InitramfsState::Sound => notes.push(Note {
+            level: NoteLevel::Good,
+            text: "Every kernel in /boot has its early-boot image beside it, so the next reboot starts with the pair it needs to mount the root disk.".to_string(),
+        }),
+        InitramfsState::Unknown => {
+            if initramfs.detail != crate::initramfs::NOT_COLLECTED {
+                unavailable.push(format!("Early-boot images: {}", initramfs.detail));
+            }
+        }
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -833,6 +869,7 @@ pub fn collect_from(
         failed_units,
         mount_table,
         boot_entries,
+        initramfs,
         unavailable,
     }
 }
@@ -1129,6 +1166,7 @@ mod tests {
             Some(""),
             MountTableSummary::default(),
             BootEntriesSummary::default(),
+            InitramfsSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1173,6 +1211,7 @@ mod tests {
             Some("sshd.service loaded failed failed OpenSSH server\n"),
             MountTableSummary::default(),
             BootEntriesSummary::default(),
+            InitramfsSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1194,6 +1233,7 @@ mod tests {
             Some(""),
             MountTableSummary::default(),
             BootEntriesSummary::default(),
+            InitramfsSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1213,6 +1253,7 @@ mod tests {
             None,
             MountTableSummary::default(),
             BootEntriesSummary::default(),
+            InitramfsSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1232,6 +1273,7 @@ mod tests {
             Some(""),
             MountTableSummary::default(),
             BootEntriesSummary::default(),
+            InitramfsSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

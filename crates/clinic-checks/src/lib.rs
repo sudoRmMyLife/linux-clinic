@@ -32,6 +32,7 @@ pub mod fstab;
 pub mod giant_files;
 pub mod gnupg_perms;
 pub mod hardware_heat;
+pub mod initramfs;
 pub mod journal;
 pub mod kernel_modules;
 pub mod kernel_settings;
@@ -109,6 +110,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(boot_blame::BootBlameCheck),
         Box::new(boot_entries::BootEntriesCheck),
         Box::new(kernel_modules::KernelModulesCheck),
+        Box::new(initramfs::InitramfsCheck),
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(timers::TimersCheck),
