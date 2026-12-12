@@ -23,6 +23,7 @@ use crate::modules_load::{ModulesLoadState, ModulesLoadSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
 use crate::sysctl_config::{SysctlConfigState, SysctlConfigSummary};
+use crate::tmpfiles::{TmpfilesState, TmpfilesSummary};
 use crate::vitals::{Note, NoteLevel};
 
 /// Critical-chain steps kept in the report. Chains longer than
@@ -216,6 +217,16 @@ pub struct BootReport {
     /// with the not-collected summary.
     #[serde(default)]
     pub crypttab: CrypttabSummary,
+    /// The temporary file rules that create and
+    /// clean the runtime folders at boot and on a
+    /// cleanup timer, judged against the types,
+    /// modes, ages, and accounts that exist: a line
+    /// systemd skips leaves a folder a service needs
+    /// missing or wrongly owned. Additive in schema
+    /// version 1; older boot JSON loads with the
+    /// not-collected summary.
+    #[serde(default)]
+    pub tmpfiles: TmpfilesSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -699,6 +710,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         crate::sysctl_config::collect_sysctl_config(),
         crate::modules_load::collect_modules_load(),
         crate::crypttab::collect_crypttab(),
+        crate::tmpfiles::collect_tmpfiles(),
         options,
     )
 }
@@ -725,6 +737,7 @@ pub fn collect_from(
     sysctl_config: SysctlConfigSummary,
     modules_load: ModulesLoadSummary,
     crypttab: CrypttabSummary,
+    tmpfiles: TmpfilesSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -954,6 +967,32 @@ pub fn collect_from(
         }
     }
 
+    match tmpfiles.state {
+        TmpfilesState::Broken => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "Temporary file rules systemd should apply never run: {}.",
+                tmpfiles.detail
+            ),
+        }),
+        TmpfilesState::Healthy => {
+            // No configuration at all means nothing
+            // to note: most machines without systemd
+            // have no tmpfiles.d folders.
+            if tmpfiles.files_checked > 0 {
+                notes.push(Note {
+                    level: NoteLevel::Good,
+                    text: format!("Temporary files (tmpfiles): {}", tmpfiles.detail),
+                });
+            }
+        }
+        TmpfilesState::Unknown => {
+            if tmpfiles.detail != crate::tmpfiles::NOT_COLLECTED {
+                unavailable.push(format!("Temporary files (tmpfiles): {}", tmpfiles.detail));
+            }
+        }
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -977,6 +1016,7 @@ pub fn collect_from(
         sysctl_config,
         modules_load,
         crypttab,
+        tmpfiles,
         unavailable,
     }
 }
@@ -1277,6 +1317,7 @@ mod tests {
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
             CrypttabSummary::default(),
+            TmpfilesSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1325,6 +1366,7 @@ mod tests {
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
             CrypttabSummary::default(),
+            TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1350,6 +1392,7 @@ mod tests {
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
             CrypttabSummary::default(),
+            TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1373,6 +1416,7 @@ mod tests {
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
             CrypttabSummary::default(),
+            TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1396,6 +1440,7 @@ mod tests {
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
             CrypttabSummary::default(),
+            TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

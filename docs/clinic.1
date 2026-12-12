@@ -356,7 +356,22 @@ check) with the repair routes; the clinic never edits
 these files or loads modules itself, because whether
 the driver should be installed, rebuilt, renamed, or
 dropped is the owner's call. Boot also judges the
-encrypted drives set to unlock at boot in
+temporary file rules that create and clean the
+runtime folders in the tmpfiles.d folders line by
+line: a line naming a user or group that no longer
+exists, a mistyped type, mode, or age, a copy line
+whose source is gone, and a file in an admin folder
+whose name does not end in .conf are skipped by
+systemd in silence, so the folder a service needs
+stays missing or wrongly owned. Adjust-only lines
+naming paths that do not exist, symlink targets,
+and specifier paths stay quiet. The checkup scores
+the same faults (the tmpfiles check) with the
+repair routes; the clinic never edits these files
+itself, because they are mostly owned by packages
+and which side is wrong is the owner's call. Boot
+also judges the encrypted drives set to unlock at
+boot in
 /etc/crypttab against the devices and key paths
 that exist: a line naming a drive that was
 replaced, a key file that was deleted, or a
@@ -377,9 +392,11 @@ of the total. Read-only: boot reads systemd's timing records,
 the startup mount list, the firmware boot variables, the
 kernel and early-boot image files in /boot, the sysctl
 configuration files, the modules-load configuration
-files with the running kernel's module index, and
-the encrypted-drive unlock list with the kernel's
-device listings, and changes nothing. For the units that are safe to disable, with
+files with the running kernel's module index, the
+temporary file rules with the account files and
+the system account lookup, and the encrypted-drive
+unlock list with the kernel's device listings, and
+changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP

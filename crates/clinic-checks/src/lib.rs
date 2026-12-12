@@ -64,6 +64,7 @@ pub mod system_files;
 pub mod temp_folders;
 pub mod time_locale;
 pub mod timers;
+pub mod tmpfiles;
 pub mod trash_check;
 pub mod udev_rules;
 pub mod unit_programs;
@@ -119,6 +120,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(kernel_modules::KernelModulesCheck),
         Box::new(initramfs::InitramfsCheck),
         Box::new(modules_load::ModulesLoadCheck),
+        Box::new(tmpfiles::TmpfilesCheck),
         Box::new(fstab::FstabCheck),
         Box::new(crypttab::CrypttabCheck),
         Box::new(failed_units::FailedUnitsCheck),

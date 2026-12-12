@@ -1352,6 +1352,22 @@ mod tests {
             "root UUID=1111-aaaa none luks\ndata UUID=9999-zzzz /etc/luks/data.key luks\n",
         )
         .unwrap();
+        // The tmpfiles summary comes from the same
+        // fixture root: one entry naming an account
+        // that exists, one naming a user that does
+        // not.
+        std::fs::write(
+            sysctl_root.path().join("etc/passwd"),
+            "root:x:0:0:root:/root:/bin/sh\n",
+        )
+        .unwrap();
+        std::fs::write(sysctl_root.path().join("etc/group"), "root:x:0:\n").unwrap();
+        std::fs::create_dir_all(sysctl_root.path().join("etc/tmpfiles.d")).unwrap();
+        std::fs::write(
+            sysctl_root.path().join("etc/tmpfiles.d/10-app.conf"),
+            "d /run/app 0755 root root -\nd /run/gone 0755 goneuser root -\n",
+        )
+        .unwrap();
         let report = boot::collect_from(
             Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
             Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n  500ms dbus.service\n"),
@@ -1417,6 +1433,7 @@ mod tests {
             crate::sysctl_config::evaluate(sysctl_root.path(), false),
             crate::modules_load::evaluate(sysctl_root.path(), false, "6.12.1-test"),
             crate::crypttab::evaluate(sysctl_root.path(), false),
+            crate::tmpfiles::evaluate(sysctl_root.path(), false, &|_, _| Some(false)),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1444,6 +1461,7 @@ mod tests {
                 "sysctl_config",
                 "modules_load",
                 "crypttab",
+                "tmpfiles",
                 "unavailable",
             ],
         );
@@ -1617,6 +1635,32 @@ mod tests {
         assert_eq!(crypttab_faults[0]["target"], "data");
         assert_eq!(crypttab_faults[0]["subject"], "UUID=9999-zzzz");
         assert_eq!(crypttab_faults[1]["kind"], "missing-key-file");
+        expect_keys(
+            &v["tmpfiles"],
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "entries_checked",
+                "files_checked",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(v["tmpfiles"]["state"], "broken");
+        assert_eq!(v["tmpfiles"]["entries_checked"], 2);
+        assert_eq!(v["tmpfiles"]["files_checked"], 1);
+        assert_eq!(v["tmpfiles"]["unjudgeable"], 0);
+        let tmpfiles_faults = v["tmpfiles"]["faults"].as_array().unwrap();
+        assert_eq!(tmpfiles_faults.len(), 1);
+        expect_keys(
+            &tmpfiles_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(tmpfiles_faults[0]["kind"], "missing-user");
+        assert_eq!(tmpfiles_faults[0]["file"], "/etc/tmpfiles.d/10-app.conf");
+        assert_eq!(tmpfiles_faults[0]["line"], 2);
+        assert_eq!(tmpfiles_faults[0]["subject"], "goneuser");
         assert_eq!(problems[0]["kind"], "missing-device");
         assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
@@ -1678,6 +1722,7 @@ mod tests {
             crate::sysctl_config::SysctlConfigSummary::default(),
             crate::modules_load::ModulesLoadSummary::default(),
             crate::crypttab::CrypttabSummary::default(),
+            crate::tmpfiles::TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1748,6 +1793,19 @@ mod tests {
             value(&crate::crypttab::CrypttabFaultKind::DuplicateTarget),
             "duplicate-target"
         );
+        assert_eq!(value(&crate::tmpfiles::TmpfilesState::Healthy), "healthy");
+        assert_eq!(
+            value(&crate::tmpfiles::TmpfilesFaultKind::MissingUser),
+            "missing-user"
+        );
+        assert_eq!(
+            value(&crate::tmpfiles::TmpfilesFaultKind::MissingCopySource),
+            "missing-copy-source"
+        );
+        assert_eq!(
+            value(&crate::tmpfiles::TmpfilesFaultKind::IgnoredFile),
+            "ignored-file"
+        );
     }
 
     #[test]
@@ -1764,6 +1822,7 @@ mod tests {
             crate::sysctl_config::SysctlConfigSummary::default(),
             crate::modules_load::ModulesLoadSummary::default(),
             crate::crypttab::CrypttabSummary::default(),
+            crate::tmpfiles::TmpfilesSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
@@ -1775,6 +1834,7 @@ mod tests {
         obj.remove("sysctl_config");
         obj.remove("modules_load");
         obj.remove("crypttab");
+        obj.remove("tmpfiles");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1806,6 +1866,8 @@ mod tests {
         assert!(back.modules_load.kernel_release.is_none());
         assert_eq!(back.crypttab.state, crate::crypttab::CrypttabState::Unknown);
         assert_eq!(back.crypttab.detail, crate::crypttab::NOT_COLLECTED);
+        assert_eq!(back.tmpfiles.state, crate::tmpfiles::TmpfilesState::Unknown);
+        assert_eq!(back.tmpfiles.detail, crate::tmpfiles::NOT_COLLECTED);
     }
     // ---- services ---------------------------------------------------------
 
@@ -4459,6 +4521,8 @@ mod tests {
                 "modules_load_broken",
                 "crypttab_problems",
                 "crypttab_broken",
+                "tmpfiles_problems",
+                "tmpfiles_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
@@ -4473,6 +4537,8 @@ mod tests {
         assert_eq!(boot["modules_load_broken"], true);
         assert_eq!(boot["crypttab_problems"], 2);
         assert_eq!(boot["crypttab_broken"], true);
+        assert_eq!(boot["tmpfiles_problems"], 2);
+        assert_eq!(boot["tmpfiles_broken"], true);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(
@@ -4772,6 +4838,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("crypttab_broken");
+        // Same for the temporary file rule fields.
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tmpfiles_problems");
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tmpfiles_broken");
         // Same for the PAM configuration fields.
         obj["accounts"]
             .as_object_mut()
@@ -4835,6 +4910,8 @@ mod tests {
         assert!(!back.boot.modules_load_broken);
         assert_eq!(back.boot.crypttab_problems, 0);
         assert!(!back.boot.crypttab_broken);
+        assert_eq!(back.boot.tmpfiles_problems, 0);
+        assert!(!back.boot.tmpfiles_broken);
         assert_eq!(back.errors.logrotate_problems, 0);
         assert!(!back.errors.logrotate_broken);
         assert_eq!(

@@ -611,6 +611,17 @@ pub struct BundleBoot {
     /// at boot will not unlock as written.
     #[serde(default)]
     pub crypttab_broken: bool,
+    /// Temporary file rule faults, counted only:
+    /// paths, account names, and file paths stay
+    /// out of the bundle. Additive in schema
+    /// version 1.
+    #[serde(default)]
+    pub tmpfiles_problems: usize,
+    /// True when temporary file rules systemd should
+    /// apply at boot or on its cleanup timer never
+    /// run.
+    #[serde(default)]
+    pub tmpfiles_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1224,6 +1235,8 @@ pub fn build_bundle(
         modules_load_broken: b.modules_load.state == crate::modules_load::ModulesLoadState::Broken,
         crypttab_problems: b.crypttab.fault_count(),
         crypttab_broken: b.crypttab.state == crate::crypttab::CrypttabState::Broken,
+        tmpfiles_problems: b.tmpfiles.fault_count(),
+        tmpfiles_broken: b.tmpfiles.state == crate::tmpfiles::TmpfilesState::Broken,
     };
 
     // Services.
@@ -2080,6 +2093,30 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             entries_total: 2,
             entries_checked: 2,
             entries_may_be_absent: 0,
+            unjudgeable: 0,
+            detail: "broken".to_string(),
+        },
+        tmpfiles: crate::tmpfiles::TmpfilesSummary {
+            state: crate::tmpfiles::TmpfilesState::Broken,
+            faults: vec![
+                crate::tmpfiles::TmpfilesFault {
+                    kind: crate::tmpfiles::TmpfilesFaultKind::MissingUser,
+                    file: "/etc/tmpfiles.d/app.conf".to_string(),
+                    line: Some(1),
+                    subject: Some("goneuser".to_string()),
+                    detail: "gives /run/app to a user that does not exist.".to_string(),
+                },
+                crate::tmpfiles::TmpfilesFault {
+                    kind: crate::tmpfiles::TmpfilesFaultKind::IgnoredFile,
+                    file: "/etc/tmpfiles.d/app".to_string(),
+                    line: Some(1),
+                    subject: Some("/run/app".to_string()),
+                    detail: "systemd never reads this file.".to_string(),
+                },
+            ],
+            hidden_faults: 0,
+            entries_checked: 3,
+            files_checked: 2,
             unjudgeable: 0,
             detail: "broken".to_string(),
         },

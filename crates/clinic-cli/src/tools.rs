@@ -927,6 +927,35 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let tmpfiles = &report.tmpfiles;
+    if tmpfiles.detail != clinic_core::tmpfiles::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Temporary files (tmpfiles): {} ({} entry(ies) checked in {} file(s){}).\n",
+            tmpfiles.state.label(),
+            tmpfiles.entries_checked,
+            tmpfiles.files_checked,
+            if tmpfiles.unjudgeable > 0 {
+                format!(", {} could not be judged", tmpfiles.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &tmpfiles.faults {
+            let at = match f.line {
+                Some(line) => format!("{} line {}", f.file, line),
+                None => f.file.clone(),
+            };
+            out.push_str(&format!("  - {}: {}\n", at, f.detail));
+        }
+        if tmpfiles.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                tmpfiles.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -3329,6 +3358,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
             boot.crypttab_problems
         ));
     }
+    if boot.tmpfiles_problems == 0 {
+        out.push_str("- Temporary files (tmpfiles): no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Temporary files (tmpfiles): {} problem(s); rules systemd should apply at boot or on its cleanup timer never run\n",
+            boot.tmpfiles_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -4208,6 +4245,21 @@ mod tests {
                 unjudgeable: 1,
                 detail: "broken".to_string(),
             },
+            clinic_core::tmpfiles::TmpfilesSummary {
+                state: clinic_core::tmpfiles::TmpfilesState::Broken,
+                faults: vec![clinic_core::tmpfiles::TmpfilesFault {
+                    kind: clinic_core::tmpfiles::TmpfilesFaultKind::MissingUser,
+                    file: "/etc/tmpfiles.d/10-app.conf".to_string(),
+                    line: Some(2),
+                    subject: Some("goneuser".to_string()),
+                    detail: "gives /run/app to the user goneuser, but no such user exists on this machine.".to_string(),
+                }],
+                hidden_faults: 0,
+                entries_checked: 5,
+                files_checked: 2,
+                unjudgeable: 1,
+                detail: "the tmpfiles configuration has 1 fault.".to_string(),
+            },
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -4249,6 +4301,18 @@ mod tests {
         assert!(
             text.contains(
                 "/etc/modules-load.d/10-net.conf line 2: requests the kernel module wiregaurd"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Temporary files (tmpfiles): broken (5 entry(ies) checked in 2 file(s), 1 could not be judged)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "/etc/tmpfiles.d/10-app.conf line 2: gives /run/app to the user goneuser"
             ),
             "{}",
             text
@@ -5218,7 +5282,9 @@ mod tests {
                 "modules_load_problems": 2,
                 "modules_load_broken": true,
                 "crypttab_problems": 2,
-                "crypttab_broken": true
+                "crypttab_broken": true,
+                "tmpfiles_problems": 2,
+                "tmpfiles_broken": true
             },
             "services": {
                 "verdict": "Worth a look",
@@ -5385,6 +5451,13 @@ mod tests {
         assert!(
             text.contains(
                 "Boot module requests: 2 problem(s); kernel modules requested at boot never load"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Temporary files (tmpfiles): 2 problem(s); rules systemd should apply at boot or on its cleanup timer never run"
             ),
             "{}",
             text

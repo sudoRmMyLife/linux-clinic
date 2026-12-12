@@ -333,6 +333,24 @@ time. It reports:
   modules itself, because whether the driver should
   be installed, rebuilt, renamed, or dropped is the
   owner's call.
+- **Temporary files (tmpfiles)**: the rules that
+  create and clean the runtime folders and files
+  in the tmpfiles.d folders, judged line by line.
+  A line naming a user or group that no longer
+  exists, a mistyped type, mode, or age, a copy
+  line whose source is gone, and a file in an
+  admin folder whose name does not end in `.conf`
+  are all skipped by systemd in silence, so boot
+  names them beside the timing they were meant to
+  run at. Adjust-only lines naming paths that do
+  not exist, symlink targets, and specifier paths
+  stay quiet, and an account nobody can answer
+  for counts as unjudgeable, never as a fault. The
+  checkup's `tmpfiles` check scores the same
+  faults with the repair routes; the clinic never
+  edits these files itself, because they are
+  mostly owned by packages and which side is wrong
+  is the owner's call.
 - **Encrypted drives (/etc/crypttab)**: the drives
   set to unlock at boot, judged against the devices
   and key paths that exist. A line naming a drive
@@ -359,8 +377,10 @@ system partitions, the kernel and early-boot image files
 in /boot, the sysctl configuration files with the
 kernel's own setting list under /proc/sys, and the
 modules-load configuration files with the running
-kernel's module index, and the encrypted-drive
-unlock list with the kernel's device listings. In containers and virtual machines systemd often reports
+kernel's module index, the temporary file rules
+with the account files and the system account
+lookup, and the encrypted-drive unlock list with
+the kernel's device listings. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.

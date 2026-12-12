@@ -467,6 +467,7 @@ the checkup report's deleted-open finding.
 | `sysctl_config` | object | The kernel settings written for boot, judged against the keys under /proc/sys. The sysctl-config check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `modules_load` | object | The kernel modules requested at boot, judged against the running kernel's module index. The modules-load check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `crypttab` | object | The encrypted drives set to unlock at boot (/etc/crypttab), judged against the devices and key paths that exist. The crypttab check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `tmpfiles` | object | The temporary file rules that create and clean the runtime folders, judged against the types, modes, ages, and accounts that exist. The tmpfiles check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -617,6 +618,33 @@ Nested objects:
   device or path the fault is about, as written, or
   null for an unreadable line), `detail` (prose).
   Key file contents are never read or carried.
+- `tmpfiles`: `state` (`healthy`, `broken`, or
+  `unknown`; broken means a temporary file rule
+  systemd should apply at boot or on its cleanup
+  timer never runs), `faults` (array, at most 10,
+  in file and line order), `hidden_faults`
+  (integer), `entries_checked` (integer; entries
+  judged in files systemd reads), `files_checked`
+  (integer; config files read and judged),
+  `unjudgeable` (integer; entries and fields that
+  could not be judged either way, such as a
+  specifier account or a copy source under a
+  runtime folder, counted and never faulted),
+  `detail` (prose). No configuration files at all
+  reads `healthy` with zero files; a container or
+  a config file that could not be read reads
+  `unknown`, never `healthy`.
+- `tmpfiles.faults[]`: `kind` (`unknown-type`,
+  `malformed-line`, `relative-path`, `bad-mode`,
+  `bad-age`, `missing-user`, `missing-group`,
+  `missing-copy-source`, or `ignored-file`),
+  `file` (the config file path), `line` (integer,
+  1-based; for an ignored file, its first
+  entry-shaped line), `subject` (the path or
+  account name the fault is about, or null for a
+  malformed line), `detail` (prose). The argument
+  a line carries is never carried, the copy
+  source path excepted.
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1601,7 +1629,12 @@ Nested objects:
   unlock faults, counted only, target names, device
   identifiers, and key paths stay out),
   `crypttab_broken` (boolean; an encrypted drive set
-  to unlock at boot will not unlock as written).
+  to unlock at boot will not unlock as written),
+  `tmpfiles_problems` (integer; temporary file rule
+  faults, counted only, paths, account names, and
+  file paths stay out), `tmpfiles_broken` (boolean;
+  temporary file rules systemd should apply at boot
+  or on its cleanup timer never run).
   Reports written before these fields existed load
   with zero and false.
 - `services`: `verdict` (prose), `installed`,
