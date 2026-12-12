@@ -1,17 +1,37 @@
 # Linux Clinic
 
-[![crates.io](https://img.shields.io/crates/v/clinic.svg)](https://crates.io/crates/clinic) [![downloads](https://img.shields.io/crates/d/clinic.svg)](https://crates.io/crates/clinic) [![docs.rs](https://docs.rs/clinic/badge.svg)](https://docs.rs/clinic) [![CI](https://github.com/sudoRmMyLife/linux-clinic/actions/workflows/ci.yml/badge.svg)](https://github.com/sudoRmMyLife/linux-clinic/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/clinic.svg)](https://crates.io/crates/clinic) [![downloads](https://img.shields.io/crates/d/clinic.svg)](https://crates.io/crates/clinic) [![docs.rs](https://docs.rs/clinic/badge.svg)](https://docs.rs/clinic) [![CI](https://github.com/sudoRmMyLife/linux-clinic/actions/workflows/ci.yml/badge.svg)](https://github.com/sudoRmMyLife/linux-clinic/actions/workflows/ci.yml) [![license](https://img.shields.io/crates/l/clinic.svg)](LICENSE)
 
 **Take your penguin to the vet.** 🐧
 
-Linux Clinic is a **Linux health check and system cleaner** tool that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is: every deducted point names its reason.
+Linux Clinic is a **Linux health check and system cleaner** that works like a doctor for your computer: it examines your system, explains every problem in plain language, and fixes it safely. Free up disk space on Linux, speed up your Linux boot, clean the systemd journal, prune Docker, find failed systemd services, and see exactly why your health score is what it is: every deducted point names its reason.
 
-![Linux Clinic demo: the TUI checkup at 54/100 with the header trend sparkline, two fixes previewed and applied so the score climbs to 59 and the trend climbs with it, one fix undone, then the tools browser lists the fourteen read-only tools and ends on clinic history](docs/demo.gif)
+![Linux Clinic demo: the checkup at 54/100, two fixes previewed with their exact commands and applied so the score climbs to 56, then 58, one fix undone, then the tools browser lists the fourteen read-only tools](docs/demo.gif)
+
+Install in one line, no sudo, then run `clinic`:
 
 ```bash
 curl -fsSL https://linux-clinic.vercel.app/install.sh | sh
 clinic
 ```
+
+Or with Cargo: `cargo install clinic`. More options under [Install](#install).
+
+Share your score. `clinic check --flex` prints one line:
+
+```text
+🐧 Linux Clinic 54/100 Sluggish on Arch Linux | Disk 15/25 Boot 12/20 Svc 16/20 Junk 0/15 Hyg 6/10 Fresh 5/10 | 25.6 GB reclaimable | linux-clinic.vercel.app
+```
+
+Put your score in your own README or dotfiles. `clinic card --badge` writes `clinic-badge.svg`, then paste:
+
+```markdown
+[![Linux Clinic health score](clinic-badge.svg)](https://github.com/sudoRmMyLife/linux-clinic)
+```
+
+Rerun the command after a checkup to refresh the badge. `clinic card` writes a full shareable report card instead.
+
+If it earns it, a star on the repo helps other Linux folks find it.
 
 One command gives you a full checkup: 59 checks, a 0-100 health score, findings ranked by impact, and safe fixes with dry-run previews and undo. Nothing is ever deleted without showing you the exact commands first, and deletions go to the trash, not the void.
 

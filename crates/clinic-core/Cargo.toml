@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Core engine for Linux Clinic: findings, scoring, safe fixes with undo"
+description = "Core engine for Linux Clinic, the Linux health check: findings, 0-100 scoring, safe fixes with undo"
+homepage.workspace = true
+keywords = ["linux", "diagnostics", "health", "cli"]
+categories = ["command-line-utilities", "os"]
 
 [dependencies]
 serde = { workspace = true }

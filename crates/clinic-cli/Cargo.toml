@@ -6,9 +6,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Linux doctor & system cleaner: health score, disk cleanup, boot-time fixes, failed-service diagnosis. Safe dry-run fixes with undo. Rust TUI."
-keywords = ["linux", "system-cleaner", "tui", "health-check", "maintenance"]
-categories = ["command-line-utilities"]
+description = "Linux health check and system cleaner: 0-100 health score, disk cleanup, boot-time fixes, failed-service diagnosis. Dry-run fixes with undo. Rust TUI."
+keywords = ["linux", "tui", "diagnostics", "health", "cli"]
+categories = ["command-line-utilities", "os"]
 readme = "../../README.md"
 
 [[bin]]

@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Diagnostic checks for Linux Clinic: disk, boot, services, hygiene"
+description = "Diagnostic checks for Linux Clinic, the Linux health check: disk, boot, services, hygiene, packages"
+homepage.workspace = true
+keywords = ["linux", "diagnostics", "health", "cli"]
+categories = ["command-line-utilities", "os"]
 
 [dependencies]
 clinic-core = { path = "../clinic-core", version = "0.9.0" }
