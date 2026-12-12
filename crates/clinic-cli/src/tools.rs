@@ -32,6 +32,7 @@ use clinic_core::ssh_server::SshServerSummary;
 use clinic_core::startup::{StartupEntry, StartupReport, StartupStatus};
 use clinic_core::sudo_config::{SudoConfigState, SudoConfigSummary};
 use clinic_core::sys;
+use clinic_core::sysusers::{SysusersState, SysusersSummary};
 use clinic_core::unit_programs::{UnitProgramsState, UnitProgramsSummary};
 use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
@@ -1328,6 +1329,47 @@ fn render_pam_config(pam: &PamConfigSummary) -> String {
     out
 }
 
+fn render_sysusers(sysusers: &SysusersSummary) -> String {
+    if sysusers.detail == clinic_core::sysusers::NOT_COLLECTED {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("System accounts (sysusers) (will the accounts services need be created?):\n");
+    let headline = match sysusers.state {
+        SysusersState::Healthy => "healthy".to_string(),
+        SysusersState::Broken => {
+            let count = sysusers.fault_count();
+            if count == 1 {
+                "1 proven fault; a system account or group is not created as written until it is repaired".to_string()
+            } else {
+                format!("{count} proven faults; system accounts or groups are not created as written until they are repaired")
+            }
+        }
+        SysusersState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for fault in &sysusers.faults {
+        let at = match fault.line {
+            Some(line) => format!("{} line {}", fault.file, line),
+            None => fault.file.clone(),
+        };
+        out.push_str(&format!("  - {}: {}\n", at, fault.detail));
+    }
+    if sysusers.hidden_faults > 0 {
+        out.push_str(&format!(
+            "  - and {} more in the same state\n",
+            sysusers.hidden_faults
+        ));
+    }
+    if sysusers.state == SysusersState::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair; these files are mostly owned by packages, so the clinic does not edit them itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", sysusers.detail));
+    out
+}
+
 fn render_package_state(state: &PackageStateSummary) -> String {
     let mut out = String::new();
     out.push_str("Package state (can the package manager still work?):\n");
@@ -1428,6 +1470,7 @@ pub fn render_users(report: &UsersReport) -> String {
 
     out.push_str(&render_sudo_config(&report.sudo_config));
     out.push_str(&render_pam_config(&report.pam_config));
+    out.push_str(&render_sysusers(&report.sysusers));
 
     if !report.users.is_empty() {
         out.push_str("Personal accounts (and root):\n");
@@ -3588,6 +3631,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
         )),
         PamConfigState::Unknown => {}
     }
+    if a.sysusers_problems == 0 {
+        out.push_str("- System accounts (sysusers): no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- System accounts (sysusers): {} problem(s); system accounts or groups systemd should create at boot are not created as written\n",
+            a.sysusers_problems
+        ));
+    }
     out.push('\n');
 
     // Scheduled jobs.
@@ -4557,6 +4608,21 @@ mod tests {
             hidden_faults: 0,
             detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
         };
+        report.sysusers = clinic_core::sysusers::SysusersSummary {
+            state: clinic_core::sysusers::SysusersState::Broken,
+            faults: vec![clinic_core::sysusers::SysusersFault {
+                kind: clinic_core::sysusers::SysusersFaultKind::MissingUser,
+                file: "/etc/sysusers.d/app.conf".to_string(),
+                line: Some(2),
+                subject: Some("goneuser".to_string()),
+                detail: "adds the user goneuser to the group adm, but no such user exists on this machine.".to_string(),
+            }],
+            hidden_faults: 0,
+            entries_checked: 4,
+            files_checked: 2,
+            unjudgeable: 0,
+            detail: "the sysusers configuration has 1 fault.".to_string(),
+        };
         let text = render_users(&report);
         assert!(
             text.contains("who can log in, and who holds the keys"),
@@ -4603,6 +4669,19 @@ mod tests {
             text
         );
         assert!(text.contains("/etc/pam.d/sshd line 3"), "{}", text);
+        assert!(
+            text.contains(
+                "System accounts (sysusers) (will the accounts services need be created?):"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("1 proven fault; a system account or group is not created"),
+            "{}",
+            text
+        );
+        assert!(text.contains("/etc/sysusers.d/app.conf line 2"), "{}", text);
     }
 
     #[test]
@@ -5347,7 +5426,9 @@ mod tests {
                 "sudo_config_state": "broken",
                 "sudo_config_errors": 1,
                 "pam_config_state": "broken",
-                "pam_config_faults": 2
+                "pam_config_faults": 2,
+                "sysusers_problems": 2,
+                "sysusers_broken": true
             },
             "scheduled": {
                 "verdict": "Worth a look",
@@ -5496,6 +5577,13 @@ mod tests {
         assert!(
             text.contains(
                 "Sign-in rules (PAM): 2 proven fault(s); sign-in steps that hit them fail"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "System accounts (sysusers): 2 problem(s); system accounts or groups systemd should create at boot are not created as written"
             ),
             "{}",
             text

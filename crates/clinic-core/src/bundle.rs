@@ -757,6 +757,18 @@ pub struct BundleAccounts {
     /// in schema version 1; older JSON loads as 0.
     #[serde(default)]
     pub pam_config_faults: usize,
+    /// System account rule faults, counted only:
+    /// account names and file paths stay out of the
+    /// bundle. Additive in schema version 1; older
+    /// JSON loads as 0.
+    #[serde(default)]
+    pub sysusers_problems: usize,
+    /// True when system account rules systemd should
+    /// apply at boot never create what they promise.
+    /// Additive in schema version 1; older JSON
+    /// loads as false.
+    #[serde(default)]
+    pub sysusers_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1326,6 +1338,8 @@ pub fn build_bundle(
         sudo_config_errors: u.sudo_config.error_count(),
         pam_config_state: u.pam_config.state,
         pam_config_faults: u.pam_config.fault_count(),
+        sysusers_problems: u.sysusers.fault_count(),
+        sysusers_broken: u.sysusers.state == crate::sysusers::SysusersState::Broken,
     };
 
     // Scheduled jobs.
@@ -2359,6 +2373,21 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             }],
             hidden_faults: 0,
             detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
+        },
+        sysusers: crate::sysusers::SysusersSummary {
+            state: crate::sysusers::SysusersState::Broken,
+            faults: vec![crate::sysusers::SysusersFault {
+                kind: crate::sysusers::SysusersFaultKind::MissingUser,
+                file: "/etc/sysusers.d/app.conf".to_string(),
+                line: Some(2),
+                subject: Some("goneuser".to_string()),
+                detail: "adds the user goneuser to the group adm, but no such user exists on this machine.".to_string(),
+            }],
+            hidden_faults: 1,
+            entries_checked: 4,
+            files_checked: 2,
+            unjudgeable: 0,
+            detail: "the sysusers configuration has 2 faults.".to_string(),
         },
         unavailable: vec![],
     };

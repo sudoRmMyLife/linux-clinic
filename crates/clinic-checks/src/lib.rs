@@ -61,6 +61,7 @@ pub mod suid;
 pub mod swap_perms;
 pub mod sysctl_config;
 pub mod system_files;
+pub mod sysusers;
 pub mod temp_folders;
 pub mod time_locale;
 pub mod timers;
@@ -147,6 +148,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(accounts::AccountsCheck),
         Box::new(sudo_config::SudoConfigCheck),
         Box::new(pam_config::PamConfigCheck),
+        Box::new(sysusers::SysusersCheck),
         Box::new(ssh_server::SshServerCheck),
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),

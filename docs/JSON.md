@@ -858,6 +858,7 @@ counts, with null size and version.
 | `sudoers_readable` | boolean | Whether /etc/sudoers could be read |
 | `sudo_config` | object | visudo's verdict on the sudo rules: whether sudo accepts its own configuration. The sudo-config check scores it. Reports written before the field existed load with the unknown default |
 | `pam_config` | object | Whether the PAM sign-in stacks name modules and included files that exist. The pam-config check scores it. Reports written before the field existed load with the unknown default |
+| `sysusers` | object | Whether the sysusers rules name types, accounts, ids, and shells systemd can apply. The sysusers check scores it. Additive in schema version 1: reports written before the field existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -936,6 +937,25 @@ Nested objects:
   module folder to resolve bare names against, a file
   that could not be read, an include cycle), and never
   claims a clean bill.
+- `sysusers`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (proven faults in file and line
+  order, at most 10), `hidden_faults` (faults beyond
+  the cap), `entries_checked`, `files_checked`,
+  `unjudgeable` (entries and fields that could not be
+  judged either way), `detail` (the verdict in plain
+  words). Each fault carries `kind` (`unknown-type`,
+  `malformed-line`, `invalid-name`, `bad-id`,
+  `missing-id-file`, `bad-range`, `missing-user`,
+  `missing-group`, `id-conflict`, `missing-shell`, or
+  `ignored-file`), `file`, `line` (or null), `subject`
+  (the account, path, or range the fault is about, or
+  null), and `detail`. `healthy` means every judged
+  entry names a type, account, id, and shell systemd
+  can apply, or no rules are written; `broken` means a
+  written line or file never takes effect; `unknown`
+  means the rules could not be judged (a container, a
+  config file that could not be read, or the summary
+  was not collected), and never claims a clean bill.
 - `failed_logins`: `sampled` (failed attempts in the records
   read), `sample_limit` (how many recent records are read at
   most), `top_user` (account the most failures aimed at, or
@@ -1684,7 +1704,10 @@ Nested objects:
   as 0), `pam_config_state` (`healthy`, `broken`, or
   `unknown`; reports written before the field existed
   load as `unknown`), `pam_config_faults` (proven PAM
-  faults, count only; older reports load as 0).
+  faults, count only; older reports load as 0),
+  `sysusers_problems` (proven sysusers faults, count
+  only; older reports load as 0), `sysusers_broken`
+  (boolean; older reports load as false).
   Counts only: no account name appears anywhere in the
   bundle.
 - `scheduled`: `verdict` (prose), `timers`,

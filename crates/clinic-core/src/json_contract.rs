@@ -2423,6 +2423,21 @@ mod tests {
             hidden_faults: 0,
             detail: "the sign-in stacks name 1 piece that does not exist.".to_string(),
         };
+        report.sysusers = crate::sysusers::SysusersSummary {
+            state: crate::sysusers::SysusersState::Broken,
+            faults: vec![crate::sysusers::SysusersFault {
+                kind: crate::sysusers::SysusersFaultKind::MissingUser,
+                file: "/etc/sysusers.d/app.conf".to_string(),
+                line: Some(2),
+                subject: Some("goneuser".to_string()),
+                detail: "adds the user goneuser to the group adm, but no such user exists on this machine.".to_string(),
+            }],
+            hidden_faults: 0,
+            entries_checked: 4,
+            files_checked: 2,
+            unjudgeable: 1,
+            detail: "the sysusers configuration has 1 fault.".to_string(),
+        };
         let v = value(&report);
         expect_keys(
             &v,
@@ -2451,6 +2466,7 @@ mod tests {
                 "sudoers_readable",
                 "sudo_config",
                 "pam_config",
+                "sysusers",
                 "unavailable",
             ],
         );
@@ -2501,6 +2517,39 @@ mod tests {
         assert_eq!(pam_faults[0]["file"], "/etc/pam.d/sshd");
         assert_eq!(pam_faults[0]["line"], 3);
         assert_eq!(pam_faults[0]["subject"], "pam_missing.so");
+
+        // The sysusers summary rides along the same
+        // way: state, the proven faults with file,
+        // line, and subject, the counts, and the
+        // detail line.
+        let sysusers = &v["sysusers"];
+        expect_keys(
+            sysusers,
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "entries_checked",
+                "files_checked",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(sysusers["state"], "broken");
+        assert_eq!(sysusers["hidden_faults"], 0);
+        assert_eq!(sysusers["entries_checked"], 4);
+        assert_eq!(sysusers["files_checked"], 2);
+        assert_eq!(sysusers["unjudgeable"], 1);
+        let sysusers_faults = sysusers["faults"].as_array().unwrap();
+        assert_eq!(sysusers_faults.len(), 1);
+        expect_keys(
+            &sysusers_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(sysusers_faults[0]["kind"], "missing-user");
+        assert_eq!(sysusers_faults[0]["file"], "/etc/sysusers.d/app.conf");
+        assert_eq!(sysusers_faults[0]["line"], 2);
+        assert_eq!(sysusers_faults[0]["subject"], "goneuser");
 
         // Users sort by user id, then name; optional fields
         // are null, never absent.
@@ -2635,6 +2684,15 @@ mod tests {
         );
         assert!(back.pam_config.faults.is_empty());
 
+        // Reports written before the sysusers field
+        // existed load with the unknown default.
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("sysusers");
+        let back: UsersReport = serde_json::from_value(old).unwrap();
+        assert_eq!(back.sysusers.state, crate::sysusers::SysusersState::Unknown);
+        assert!(back.sysusers.faults.is_empty());
+        assert_eq!(back.sysusers.detail, crate::sysusers::NOT_COLLECTED);
+
         // Without readable sudo rules the passwordless
         // fields are null, never absent, and rights come
         // from the administrator groups.
@@ -2715,6 +2773,21 @@ mod tests {
         assert_eq!(value(&PamFaultKind::MissingModule), "missing-module");
         assert_eq!(value(&PamFaultKind::MissingInclude), "missing-include");
         assert_eq!(value(&PamFaultKind::EmptyStack), "empty-stack");
+        use crate::sysusers::{SysusersFaultKind, SysusersState};
+        assert_eq!(value(&SysusersState::Healthy), "healthy");
+        assert_eq!(value(&SysusersState::Broken), "broken");
+        assert_eq!(value(&SysusersState::Unknown), "unknown");
+        assert_eq!(value(&SysusersFaultKind::UnknownType), "unknown-type");
+        assert_eq!(value(&SysusersFaultKind::MalformedLine), "malformed-line");
+        assert_eq!(value(&SysusersFaultKind::InvalidName), "invalid-name");
+        assert_eq!(value(&SysusersFaultKind::BadId), "bad-id");
+        assert_eq!(value(&SysusersFaultKind::MissingIdFile), "missing-id-file");
+        assert_eq!(value(&SysusersFaultKind::BadRange), "bad-range");
+        assert_eq!(value(&SysusersFaultKind::MissingUser), "missing-user");
+        assert_eq!(value(&SysusersFaultKind::MissingGroup), "missing-group");
+        assert_eq!(value(&SysusersFaultKind::IdConflict), "id-conflict");
+        assert_eq!(value(&SysusersFaultKind::MissingShell), "missing-shell");
+        assert_eq!(value(&SysusersFaultKind::IgnoredFile), "ignored-file");
     }
 
     // ---- hardware ---------------------------------------------------------
@@ -4630,6 +4703,8 @@ mod tests {
                 "sudo_config_errors",
                 "pam_config_state",
                 "pam_config_faults",
+                "sysusers_problems",
+                "sysusers_broken",
             ],
         );
         assert_eq!(v["accounts"]["administrators"], 2);
@@ -4638,6 +4713,8 @@ mod tests {
         assert_eq!(v["accounts"]["sudo_config_errors"], 1);
         assert_eq!(v["accounts"]["pam_config_state"], "broken");
         assert_eq!(v["accounts"]["pam_config_faults"], 1);
+        assert_eq!(v["accounts"]["sysusers_problems"], 2);
+        assert_eq!(v["accounts"]["sysusers_broken"], true);
         assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
 
         let scheduled = &v["scheduled"];
@@ -4856,6 +4933,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("pam_config_faults");
+        // Same for the system account rule fields.
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sysusers_problems");
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sysusers_broken");
         // Same for the log rotation fields.
         obj["errors"]
             .as_object_mut()
@@ -4902,6 +4988,8 @@ mod tests {
             crate::pam_config::PamConfigState::Unknown
         );
         assert_eq!(back.accounts.pam_config_faults, 0);
+        assert_eq!(back.accounts.sysusers_problems, 0);
+        assert!(!back.accounts.sysusers_broken);
         assert_eq!(back.boot.initramfs_problems, 0);
         assert!(!back.boot.initramfs_broken);
         assert_eq!(back.boot.sysctl_problems, 0);

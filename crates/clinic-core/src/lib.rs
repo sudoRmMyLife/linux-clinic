@@ -67,6 +67,10 @@
 //!   the tmpfiles check scores and the boot tool
 //!   carries, judging each line against the types,
 //!   modes, ages, and accounts that exist.
+//!   `sysusers` reads the system account rules
+//!   the sysusers check scores and the users tool
+//!   carries, judging each line against the types,
+//!   names, ids, and accounts that exist.
 //!   `logrotate` reads the log rotation rules the
 //!   logrotate check scores and the logs tool
 //!   carries, judging each named log path, include,
@@ -127,6 +131,7 @@ pub mod startup;
 pub mod sudo_config;
 pub mod sys;
 pub mod sysctl_config;
+pub mod sysusers;
 pub mod tmpfiles;
 pub mod udev_rules;
 pub mod unit_programs;
@@ -176,6 +181,7 @@ pub use sudo_config::{collect_sudo_config, SudoConfigState, SudoConfigSummary, S
 pub use sysctl_config::{
     collect_sysctl_config, SysctlConfigState, SysctlConfigSummary, SysctlFaultKind,
 };
+pub use sysusers::{collect_sysusers, SysusersFaultKind, SysusersState, SysusersSummary};
 pub use tmpfiles::{collect_tmpfiles, TmpfilesFaultKind, TmpfilesState, TmpfilesSummary};
 pub use udev_rules::{collect_udev_rules, UdevRulesFaultKind, UdevRulesState, UdevRulesSummary};
 pub use unit_programs::{

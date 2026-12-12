@@ -538,6 +538,14 @@ them can log in, and who can administer it. It reports:
   a stack with no module left that could pass fails
   sign-in even with a correct password; the pam-config
   check scores that state.
+- **System accounts (sysusers)**: whether the sysusers
+  rules that create the users and groups services run
+  as name types, accounts, ids, and shells systemd can
+  apply. A membership line naming an account that does
+  not exist, a fixed id disagreeing with the existing
+  account, a missing login shell, or a rules file
+  systemd never reads mean the account is not created
+  as written; the sysusers check scores that state.
 
 Password hashes are never read into the report. Each account
 carries only a status (set, locked, empty, or unknown), from

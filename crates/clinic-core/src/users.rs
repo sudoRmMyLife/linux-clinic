@@ -35,12 +35,14 @@
 //! login) are explained here and stay unscored.
 //!
 //! The report also carries visudo's verdict on the sudo
-//! rules themselves (the sudo_config summary) and whether
+//! rules themselves (the sudo_config summary), whether
 //! the PAM sign-in stacks name pieces that exist (the
-//! pam_config summary): rights read
+//! pam_config summary), and whether the system account
+//! rules create the accounts they promise (the sysusers
+//! summary): rights read
 //! from rules sudo refuses to parse are rights nobody can
 //! use, so a broken configuration is named here and scored
-//! by the sudo-config check.
+//! by the matching check.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use crate::pam_config::{PamConfigState, PamConfigSummary};
 use crate::sudo_config::{SudoConfigState, SudoConfigSummary};
 use crate::sys;
+use crate::sysusers::{SysusersState, SysusersSummary};
 use crate::vitals::{Note, NoteLevel};
 
 /// Personal accounts kept in the report at most. A shared
@@ -295,6 +298,13 @@ pub struct UsersReport {
     /// with the unknown default.
     #[serde(default)]
     pub pam_config: PamConfigSummary,
+    /// Whether the system account rules name types,
+    /// accounts, ids, and shells systemd can apply.
+    /// The sysusers check scores it. Older reports
+    /// without the field load with the unknown
+    /// default.
+    #[serde(default)]
+    pub sysusers: SysusersSummary,
     /// Parts that could not be read on this system, with the
     /// reason.
     pub unavailable: Vec<String>,
@@ -464,6 +474,27 @@ pub fn collect_users() -> UsersReport {
                 text: format!(
                     "Sign-in rules (PAM) name pieces that do not exist: {} The accounts below may be in perfect order, but sign-in steps that hit the missing pieces fail until the rules are repaired.",
                     report.pam_config.detail
+                ),
+            },
+        );
+        if report.verdict != "No account data" {
+            report.verdict = "Worth a look".to_string();
+        }
+    }
+
+    // The sysusers verdict rides along the same way:
+    // the system accounts below come from these
+    // rules, so a rule systemd skips means an
+    // account a service needs is never created.
+    report.sysusers = crate::sysusers::collect_sysusers();
+    if report.sysusers.state == SysusersState::Broken {
+        report.notes.insert(
+            0,
+            Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "System account rules (sysusers) do not create what they promise: {} The accounts below may look complete, but accounts these rules should create at boot are not created as written until the rules are repaired.",
+                    report.sysusers.detail
                 ),
             },
         );
@@ -1665,6 +1696,7 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         // default.
         sudo_config: SudoConfigSummary::default(),
         pam_config: PamConfigSummary::default(),
+        sysusers: SysusersSummary::default(),
         unavailable,
     }
 }

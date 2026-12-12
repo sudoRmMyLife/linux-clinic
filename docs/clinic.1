@@ -506,6 +506,15 @@ sign-in stacks: a required module or an included file
 that does not exist fails sign-in even with a correct
 password, and the pam-config check in
 .BR "clinic check"
+scores that state. The report also judges the
+sysusers rules that create the system users and
+groups services run as: a membership line naming an
+account that does not exist, a fixed id disagreeing
+with the account already on the machine, a login
+shell that is gone, or a rules file systemd never
+reads mean the account is not created as written,
+and the sysusers check in
+.BR "clinic check"
 scores that state. Read-only: users reads the local
 account files (/etc/passwd, /etc/group, /etc/shadow,
 /etc/login.defs, the sudo rules, the PAM files under
