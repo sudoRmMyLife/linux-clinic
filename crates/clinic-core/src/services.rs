@@ -9,6 +9,14 @@
 //! `systemctl` output only, changes nothing, and makes no network
 //! calls.
 //!
+//! The report also judges the enabled services: whether the
+//! program each one will run at boot or login still exists and
+//! can run, read from the unit files the way systemd reads
+//! them. A program uninstalled under a unit file that stayed
+//! enabled fails only at the next start, so the services list
+//! can look quiet while the next boot is already broken; the
+//! unit-programs check scores the same summary.
+//!
 //! Memory figures come from systemd's own accounting, which is off
 //! for many services by default. Where systemd reports no number,
 //! the report says so instead of guessing: a missing size is a
@@ -20,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::boot::unit_note;
 use crate::sys;
+use crate::unit_programs::{UnitProgramsState, UnitProgramsSummary};
 use crate::vitals::{Note, NoteLevel};
 
 /// Running services kept in the report at most. The `--top` option
@@ -169,6 +178,12 @@ pub struct ServicesReport {
     pub failed: Vec<ServiceEntry>,
     /// Failed services beyond the cap.
     pub hidden_failed: usize,
+    /// Whether the enabled services name programs that
+    /// exist and can run. The unit-programs check scores
+    /// it. Older reports without the field load with the
+    /// unknown default.
+    #[serde(default)]
+    pub unit_programs: UnitProgramsSummary,
     /// Parts that could not be read on this system, with the
     /// reason.
     pub unavailable: Vec<String>,
@@ -237,7 +252,7 @@ impl Facts {
 pub fn collect_services(options: &ServicesOptions) -> ServicesReport {
     let (s_files, s_units, s_show) = scope_texts(false);
     let (u_files, u_units, u_show) = scope_texts(true);
-    collect_from(
+    let mut report = collect_from(
         ScopeInput {
             unit_files: s_files.as_deref(),
             units: s_units.as_deref(),
@@ -250,7 +265,29 @@ pub fn collect_services(options: &ServicesOptions) -> ServicesReport {
         },
         total_memory_bytes(),
         options,
-    )
+    );
+
+    // The enabled-program verdict rides along: a service
+    // set to start at boot whose program is gone fails at
+    // the next start even while the running list looks
+    // quiet, so a broken summary leads the read.
+    report.unit_programs = crate::unit_programs::collect_unit_programs();
+    if report.unit_programs.state == UnitProgramsState::Broken {
+        report.notes.insert(
+            0,
+            Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "Enabled services cannot start as they stand: {} The list below is what systemd reports now; these services fail at the next boot, login, or restart until the program is restored, the unit file is pointed at the right program, or the service is disabled.",
+                    report.unit_programs.detail
+                ),
+            },
+        );
+        if report.verdict != "No service data" {
+            report.verdict = "Worth a look".to_string();
+        }
+    }
+    report
 }
 
 fn scope_texts(user: bool) -> (Option<String>, Option<String>, Option<String>) {
@@ -700,6 +737,7 @@ pub fn collect_from(
         hidden_enabled_not_running,
         failed,
         hidden_failed,
+        unit_programs: UnitProgramsSummary::default(),
         unavailable,
     }
 }

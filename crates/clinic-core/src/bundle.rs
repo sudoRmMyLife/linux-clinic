@@ -589,6 +589,18 @@ pub struct BundleServices {
     pub failed: Vec<String>,
     pub failed_total: usize,
     pub masked: usize,
+    /// Whether the enabled services name programs that
+    /// exist and can run (the unit-programs check scores
+    /// it). Additive in schema version 1; older JSON
+    /// loads as unknown.
+    #[serde(default)]
+    pub unit_programs_state: crate::unit_programs::UnitProgramsState,
+    /// Proven enabled-service faults, listed plus
+    /// hidden, counted only: unit names and program
+    /// paths stay out of the bundle. Additive in schema
+    /// version 1; older JSON loads as 0.
+    #[serde(default)]
+    pub unit_programs_faults: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1179,6 +1191,8 @@ pub fn build_bundle(
             .collect(),
         failed_total: s.summary.failed,
         masked: s.summary.masked,
+        unit_programs_state: s.unit_programs.state,
+        unit_programs_faults: s.unit_programs.fault_count(),
     };
 
     // Packages.
@@ -1955,6 +1969,20 @@ pub(crate) fn fixture_reports() -> FixtureReports {
         hidden_enabled_not_running: 0,
         failed: vec![failed_entry("sshd.service"), failed_entry("broken.service")],
         hidden_failed: 0,
+        unit_programs: crate::unit_programs::UnitProgramsSummary {
+            state: crate::unit_programs::UnitProgramsState::Broken,
+            faults: vec![crate::unit_programs::UnitProgramFault {
+                unit: "backup.service".to_string(),
+                scope: crate::unit_programs::UnitProgramScope::System,
+                kind: crate::unit_programs::UnitProgramFaultKind::ProgramMissing,
+                program: Some("/opt/backup/run".to_string()),
+                unit_file: Some("/etc/systemd/system/backup.service".to_string()),
+                detail: "the program it runs, /opt/backup/run, does not exist.".to_string(),
+            }],
+            hidden_faults: 0,
+            container: false,
+            detail: "1 enabled service cannot start as it stands.".to_string(),
+        },
         unavailable: vec!["user session: no bus".to_string()],
     };
 

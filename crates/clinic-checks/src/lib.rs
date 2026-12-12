@@ -61,6 +61,7 @@ pub mod temp_folders;
 pub mod time_locale;
 pub mod timers;
 pub mod trash_check;
+pub mod unit_programs;
 pub mod world_writable;
 
 use clinic_core::Check;
@@ -113,6 +114,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(initramfs::InitramfsCheck),
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
+        Box::new(unit_programs::UnitProgramsCheck),
         Box::new(timers::TimersCheck),
         Box::new(autostart::AutostartCheck),
         Box::new(dead_jobs::DeadJobsCheck),

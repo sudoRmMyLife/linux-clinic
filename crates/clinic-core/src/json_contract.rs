@@ -1573,7 +1573,7 @@ mod tests {
 
     #[test]
     fn services_shape() {
-        let report = services::collect_from(
+        let mut report = services::collect_from(
             ScopeInput {
                 unit_files: Some("docker.service enabled enabled\ncups.service enabled enabled\nsshd.service enabled enabled\nsystemd-journald.service static -\n"),
                 units: Some("docker.service loaded active running Docker Application Container Engine\ncups.service loaded inactive dead CUPS Scheduler\nsshd.service loaded failed failed OpenSSH server daemon\nsystemd-journald.service loaded active running Journal Service\n"),
@@ -1583,6 +1583,20 @@ mod tests {
             Some(16 * 1024 * 1024 * 1024),
             &ServicesOptions { top: 1 },
         );
+        report.unit_programs = crate::unit_programs::UnitProgramsSummary {
+            state: crate::unit_programs::UnitProgramsState::Broken,
+            faults: vec![crate::unit_programs::UnitProgramFault {
+                unit: "backup.service".to_string(),
+                scope: crate::unit_programs::UnitProgramScope::System,
+                kind: crate::unit_programs::UnitProgramFaultKind::ProgramMissing,
+                program: Some("/opt/backup/run".to_string()),
+                unit_file: Some("/etc/systemd/system/backup.service".to_string()),
+                detail: "the program it runs, /opt/backup/run, does not exist.".to_string(),
+            }],
+            hidden_faults: 0,
+            container: false,
+            detail: "1 enabled service cannot start as it stands.".to_string(),
+        };
         let v = value(&report);
         expect_keys(
             &v,
@@ -1599,6 +1613,7 @@ mod tests {
                 "hidden_enabled_not_running",
                 "failed",
                 "hidden_failed",
+                "unit_programs",
                 "unavailable",
             ],
         );
@@ -1670,6 +1685,24 @@ mod tests {
         assert_eq!(failed[0]["unit"], "sshd.service");
         assert_eq!(failed[0]["state"], "failed");
 
+        let programs = &v["unit_programs"];
+        expect_keys(
+            programs,
+            &["state", "faults", "hidden_faults", "container", "detail"],
+        );
+        assert_eq!(programs["state"], "broken");
+        assert_eq!(programs["container"], false);
+        let program_faults = programs["faults"].as_array().unwrap();
+        assert_eq!(program_faults.len(), 1);
+        expect_keys(
+            &program_faults[0],
+            &["unit", "scope", "kind", "program", "unit_file", "detail"],
+        );
+        assert_eq!(program_faults[0]["unit"], "backup.service");
+        assert_eq!(program_faults[0]["scope"], "system");
+        assert_eq!(program_faults[0]["kind"], "program-missing");
+        assert_eq!(program_faults[0]["program"], "/opt/backup/run");
+
         assert_round_trip::<ServicesReport>(&v);
 
         // Without systemd the totals are null, never absent.
@@ -1690,6 +1723,24 @@ mod tests {
         assert_eq!(value(&services::ServiceState::Running), "running");
         assert_eq!(value(&services::ServiceState::Stopped), "stopped");
         assert_eq!(value(&services::ServiceState::Failed), "failed");
+        use crate::unit_programs::{UnitProgramFaultKind, UnitProgramScope, UnitProgramsState};
+        assert_eq!(value(&UnitProgramsState::Healthy), "healthy");
+        assert_eq!(value(&UnitProgramsState::Broken), "broken");
+        assert_eq!(value(&UnitProgramsState::Unknown), "unknown");
+        assert_eq!(value(&UnitProgramScope::System), "system");
+        assert_eq!(value(&UnitProgramScope::User), "user");
+        assert_eq!(
+            value(&UnitProgramFaultKind::ProgramMissing),
+            "program-missing"
+        );
+        assert_eq!(
+            value(&UnitProgramFaultKind::ProgramNotExecutable),
+            "program-not-executable"
+        );
+        assert_eq!(
+            value(&UnitProgramFaultKind::UnitFileMissing),
+            "unit-file-missing"
+        );
     }
 
     #[test]
@@ -1703,9 +1754,17 @@ mod tests {
         let mut v = value(&report);
         let obj = v.as_object_mut().unwrap();
         obj.remove("schema_version");
+        // Reports written before the unit_programs field
+        // existed load with the unknown default.
+        obj.remove("unit_programs");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: ServicesReport = serde_json::from_value(v).expect("old services JSON must load");
         assert_eq!(back.schema_version, 1);
+        assert_eq!(
+            back.unit_programs.state,
+            crate::unit_programs::UnitProgramsState::Unknown
+        );
+        assert!(back.unit_programs.faults.is_empty());
     }
 
     // ---- packages ---------------------------------------------------------
@@ -4088,9 +4147,13 @@ mod tests {
                 "failed",
                 "failed_total",
                 "masked",
+                "unit_programs_state",
+                "unit_programs_faults",
             ],
         );
         assert_eq!(v["services"]["failed"][0], "sshd.service");
+        assert_eq!(v["services"]["unit_programs_state"], "broken");
+        assert_eq!(v["services"]["unit_programs_faults"], 1);
 
         let packages = &v["packages"];
         expect_keys(
@@ -4332,6 +4395,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("pam_config_faults");
+        // Same for the enabled service program fields.
+        obj["services"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unit_programs_state");
+        obj["services"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unit_programs_faults");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BundleReport = serde_json::from_value(v).expect("old bundle JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -4360,5 +4432,10 @@ mod tests {
         assert_eq!(back.accounts.pam_config_faults, 0);
         assert_eq!(back.boot.initramfs_problems, 0);
         assert!(!back.boot.initramfs_broken);
+        assert_eq!(
+            back.services.unit_programs_state,
+            crate::unit_programs::UnitProgramsState::Unknown
+        );
+        assert_eq!(back.services.unit_programs_faults, 0);
     }
 }

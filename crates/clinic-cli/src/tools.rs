@@ -32,6 +32,7 @@ use clinic_core::ssh_server::SshServerSummary;
 use clinic_core::startup::{StartupEntry, StartupReport, StartupStatus};
 use clinic_core::sudo_config::{SudoConfigState, SudoConfigSummary};
 use clinic_core::sys;
+use clinic_core::unit_programs::{UnitProgramsState, UnitProgramsSummary};
 use clinic_core::users::{PasswordStatus, UserEntry, UsersReport};
 use clinic_core::vitals::{human_uptime, state_label, ProcessInfo, VitalsReport};
 use clinic_core::{Config, ScoreCategory};
@@ -857,6 +858,8 @@ pub fn render_services(report: &ServicesReport) -> String {
         s.masked
     ));
 
+    out.push_str(&render_unit_programs(&report.unit_programs));
+
     if !report.running.is_empty() {
         let order = if s.memory_known > 0 {
             "heaviest first where memory is known"
@@ -921,7 +924,7 @@ pub fn render_services(report: &ServicesReport) -> String {
         out.push('\n');
     }
 
-    out.push_str("Services only reads systemd's service records; it changes nothing. For failed services with restart fixes, and timers that never fire, run `clinic check`.\n");
+    out.push_str("Services only reads systemd's service records and the enabled unit files; it changes nothing. For failed services with restart fixes, enabled services whose program is gone, and timers that never fire, run `clinic check`.\n");
     out
 }
 
@@ -1036,6 +1039,50 @@ pub fn render_packages(report: &PackagesReport) -> String {
     }
 
     out.push_str("Packages only reads the package manager's local records, its own state audit, and the package source configuration; it changes nothing and refreshes nothing. For the cache cleanup and the orphan removal commands, with previews and undo where they apply, run `clinic check`.\n");
+    out
+}
+
+fn render_unit_programs(programs: &UnitProgramsSummary) -> String {
+    if programs.detail == clinic_core::unit_programs::NOT_COLLECTED {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("Enabled service programs (will what starts at boot still run?):\n");
+    let headline = match programs.state {
+        UnitProgramsState::Healthy => "healthy".to_string(),
+        UnitProgramsState::Broken => {
+            let count = programs.fault_count();
+            if count == 1 {
+                "1 proven fault; that service cannot start until it is repaired".to_string()
+            } else {
+                format!(
+                    "{count} proven faults; those services cannot start until they are repaired"
+                )
+            }
+        }
+        UnitProgramsState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for fault in &programs.faults {
+        out.push_str(&format!(
+            "  - {} ({}): {}\n",
+            fault.unit,
+            fault.scope.label(),
+            fault.detail
+        ));
+    }
+    if programs.hidden_faults > 0 {
+        out.push_str(&format!(
+            "  - and {} more in the same state\n",
+            programs.hidden_faults
+        ));
+    }
+    if programs.state == UnitProgramsState::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair; whether the program comes back or the service is disabled is the owner's call, so the clinic does not edit these files itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", programs.detail));
     out
 }
 
@@ -3134,6 +3181,16 @@ pub fn render_bundle(report: &BundleReport) -> String {
     if s.masked > 0 {
         out.push_str(&format!("- Masked (blocked from starting): {}\n", s.masked));
     }
+    match s.unit_programs_state {
+        UnitProgramsState::Healthy => {
+            out.push_str("- Enabled service programs: every judged program exists and can run\n")
+        }
+        UnitProgramsState::Broken => out.push_str(&format!(
+            "- Enabled service programs: {} proven fault(s); those services cannot start until the program is restored, the unit file is fixed, or the service is disabled. Watch: the failure lands at the next boot, login, or restart\n",
+            s.unit_programs_faults
+        )),
+        UnitProgramsState::Unknown => {}
+    }
     out.push('\n');
 
     // Packages.
@@ -3916,7 +3973,7 @@ mod tests {
         use clinic_core::services::{
             collect_from as services_collect_from, ScopeInput, ServicesOptions,
         };
-        let report = services_collect_from(
+        let mut report = services_collect_from(
             ScopeInput {
                 unit_files: Some("docker.service enabled enabled\ncups.service enabled enabled\nsshd.service enabled enabled\n"),
                 units: Some("docker.service loaded active running Docker Application Container Engine\ncups.service loaded inactive dead CUPS Scheduler\nsshd.service loaded failed failed OpenSSH server daemon\n"),
@@ -3926,6 +3983,20 @@ mod tests {
             Some(16 * 1024 * 1024 * 1024),
             &ServicesOptions::default(),
         );
+        report.unit_programs = clinic_core::unit_programs::UnitProgramsSummary {
+            state: UnitProgramsState::Broken,
+            faults: vec![clinic_core::unit_programs::UnitProgramFault {
+                unit: "backup.service".to_string(),
+                scope: clinic_core::unit_programs::UnitProgramScope::System,
+                kind: clinic_core::unit_programs::UnitProgramFaultKind::ProgramMissing,
+                program: Some("/opt/backup/run".to_string()),
+                unit_file: Some("/etc/systemd/system/backup.service".to_string()),
+                detail: "the program it runs, /opt/backup/run, does not exist, so systemd cannot start this service.".to_string(),
+            }],
+            hidden_faults: 0,
+            container: false,
+            detail: "1 enabled service cannot start as it stands.".to_string(),
+        };
         let text = render_services(&report);
         assert!(text.contains("what is running"));
         assert!(text.contains("Overall: Worth a look"));
@@ -3936,6 +4007,12 @@ mod tests {
         assert!(text.contains("the printing system"));
         assert!(text.contains("Failed services (1):"));
         assert!(text.contains("sshd.service"));
+        assert!(text.contains("Enabled service programs"), "{}", text);
+        assert!(
+            text.contains("backup.service (system): the program it runs"),
+            "{}",
+            text
+        );
         assert!(text.contains("changes nothing"));
     }
 
@@ -4810,7 +4887,9 @@ mod tests {
                 "enabled_not_running": 5,
                 "failed": ["sshd.service"],
                 "failed_total": 1,
-                "masked": 1
+                "masked": 1,
+                "unit_programs_state": "broken",
+                "unit_programs_faults": 2
             },
             "packages": {
                 "verdict": "Worth a look",
@@ -4945,6 +5024,11 @@ mod tests {
         );
         assert!(text.contains("## Services"), "{}", text);
         assert!(text.contains("- Failed: sshd.service"), "{}", text);
+        assert!(
+            text.contains("Enabled service programs: 2 proven fault(s)"),
+            "{}",
+            text
+        );
         assert!(text.contains("## Packages"), "{}", text);
         assert!(text.contains("(2 security)"), "{}", text);
         assert!(

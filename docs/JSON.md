@@ -536,6 +536,7 @@ a scale, not a slice.
 | `hidden_enabled_not_running` | integer | Enabled-but-stopped services beyond the cap |
 | `failed` | array | Services in a failed state, by unit name, at most 20. Unit files systemd refused to load count as failed |
 | `hidden_failed` | integer | Failed services beyond the cap |
+| `unit_programs` | object | Whether the enabled services name programs that exist and can run. The unit-programs check scores it. Reports written before the field existed load with the unknown default |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 `summary` fields: `installed` (service files known; aliases and
@@ -561,6 +562,30 @@ Nested objects:
   main process), `memory_bytes` (integer, or null when systemd
   accounting is off for this service), `cpu_seconds` (number;
   CPU time used since the service started, or null).
+- `unit_programs`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (proven faults, system services
+  first, at most 10), `hidden_faults` (faults beyond the
+  cap), `container` (boolean; the summary was not judged
+  because the machine is a container), `detail` (the
+  verdict in plain words). Each fault carries `unit`,
+  `scope` (`system` or `user`), `kind`
+  (`program-missing`, `program-not-executable`, or
+  `unit-file-missing`), `program` (the program path
+  judged, inside the unit's `RootDirectory` when one is
+  set, or null when the unit file itself is missing),
+  `unit_file` (the file the command was read from, or
+  null when it is missing), and `detail`. `healthy`
+  means every judged command names a program that
+  exists and can run; commands that could not be judged
+  (a path built from a variable or specifier, a bare
+  name, a program inside a `RootImage`, a program that
+  could not be examined) are counted in `detail`, never
+  scored. `broken` means an enabled service cannot
+  start until the program is restored, the unit file is
+  fixed, or the service is disabled. `unknown` means
+  the enabled services could not be judged (a container,
+  no systemd unit folders, no enabled services, nothing
+  that could be judged), and never claims a clean bill.
 
 Memory and CPU figures come from systemd's accounting
 (`MemoryCurrent`, `CPUUsageNSec`). Accounting is off for many
@@ -1434,7 +1459,12 @@ Nested objects:
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,
   `failed` (failed unit names, at most 10),
-  `failed_total`, `masked`.
+  `failed_total`, `masked`, `unit_programs_state` (the
+  services report's enabled-program state; reports
+  written before the field existed load as `unknown`),
+  `unit_programs_faults` (proven enabled-service faults,
+  counted only, unit names and program paths stay out;
+  older reports load as zero).
 - `packages`: `verdict` (prose), `package_manager`,
   `installed`, `size_known`, `total_size_bytes`,
   `manual_count`, `dependency_count`, `foreign_count`,

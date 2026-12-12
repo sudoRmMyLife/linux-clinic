@@ -349,9 +349,17 @@ now, and any services in a failed state. Running services the
 clinic does not recognize are named as such; that is normal for
 software installed by hand. Memory figures are missing where
 systemd accounting is off, and the report says so instead of
-printing a zero. Read-only: services reads systemd's service
-records and changes nothing. For failed services with restart
-fixes, and timers that never fire, run
+printing a zero. The report also judges the enabled services:
+whether the program each one will run at boot or login still
+exists and can run, read from the enable links and unit files
+the way systemd reads them. A program uninstalled under a
+unit file that stayed enabled is named here before the next
+start fails on it, and the unit-programs check in
+.BR "clinic check"
+scores that state. Read-only: services reads systemd's service
+records and the enabled unit files, and changes nothing. For
+failed services with restart fixes, enabled services whose
+program is gone, and timers that never fire, run
 .BR "clinic check" .
 .TP
 .B \-\-json

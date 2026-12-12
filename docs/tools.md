@@ -333,15 +333,25 @@ running on this machine right now. It reports:
 - **Failed services**: services in a failed state, including
   unit files systemd refused to load, pointed at `clinic check`
   for the last error line and the restart fix.
+- **Enabled service programs**: whether the program each
+  enabled service will run at boot or login still exists and
+  can run, read from the enable links and unit files the way
+  systemd reads them, drop-ins included. A program
+  uninstalled under a unit file that stayed enabled is named
+  here before the next start fails on it; the unit-programs
+  check in `clinic check` scores the same summary. Masked
+  units and condition guards stay quiet, and commands that
+  cannot be judged (a path built from a variable, a program
+  inside an image) are counted, never scored.
 
 Memory figures come from systemd's accounting, which is off for
 many services by default. Where systemd reports no number, the
 report says so instead of printing a zero: a missing size is a
 reporting gap, not a problem. One-shot jobs that ran and
 finished cleanly are counted, not listed as stopped. Services
-reads `systemctl` output only (`list-unit-files`, `list-units`,
-and `show`); on systems without systemd it says so and explains
-why.
+reads `systemctl` output (`list-unit-files`, `list-units`, and
+`show`) and the enabled unit files; on systems without
+systemd it says so and explains why.
 
 ## `clinic packages`
 

@@ -50,7 +50,11 @@
 //!   `pam_config` reads the sign-in stacks the
 //!   pam-config check scores and the users tool
 //!   carries, judging each named module and included
-//!   file against the files that exist. `package_trust` reads the
+//!   file against the files that exist.
+//!   `unit_programs` reads the enabled services the
+//!   unit-programs check scores and the services tool
+//!   carries, judging each command against the
+//!   program files that exist. `package_trust` reads the
 //!   package source settings the package-trust check scores
 //!   and the packages tool carries. `hwhealth` reads how the
 //!   parts are holding up (drive wear, battery health,
@@ -94,6 +98,7 @@ pub mod ssh_server;
 pub mod startup;
 pub mod sudo_config;
 pub mod sys;
+pub mod unit_programs;
 pub mod users;
 pub mod vitals;
 
@@ -132,5 +137,9 @@ pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use ssh_server::{collect_ssh_server, RootLogin, SshServerState, SshServerSummary};
 pub use startup::{collect_startup, StartupOptions, StartupReport};
 pub use sudo_config::{collect_sudo_config, SudoConfigState, SudoConfigSummary, SudoErrorKind};
+pub use unit_programs::{
+    collect_unit_programs, UnitProgramFaultKind, UnitProgramScope, UnitProgramsState,
+    UnitProgramsSummary,
+};
 pub use users::{collect_users, AccountFault, AccountFaultKind, PasswordStatus, UsersReport};
 pub use vitals::{collect_vitals, VitalsOptions, VitalsReport};
