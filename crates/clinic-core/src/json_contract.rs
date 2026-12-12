@@ -1261,6 +1261,17 @@ mod tests {
 
     #[test]
     fn boot_shape() {
+        // The sysctl summary comes from a fixture root:
+        // one setting this kernel has, one it does not.
+        let sysctl_root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(sysctl_root.path().join("proc/sys/kernel")).unwrap();
+        std::fs::write(sysctl_root.path().join("proc/sys/kernel/hostname"), "0\n").unwrap();
+        std::fs::create_dir_all(sysctl_root.path().join("etc/sysctl.d")).unwrap();
+        std::fs::write(
+            sysctl_root.path().join("etc/sysctl.d/10-tuning.conf"),
+            "kernel.hostname = clinic\nkernel.hostnme = clinic\n",
+        )
+        .unwrap();
         let report = boot::collect_from(
             Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
             Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n  500ms dbus.service\n"),
@@ -1323,6 +1334,7 @@ mod tests {
                 running_release: Some("6.8.0-41-generic"),
                 container: false,
             }),
+            crate::sysctl_config::evaluate(sysctl_root.path(), false),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1347,6 +1359,7 @@ mod tests {
                 "mount_table",
                 "boot_entries",
                 "initramfs",
+                "sysctl_config",
                 "unavailable",
             ],
         );
@@ -1437,6 +1450,32 @@ mod tests {
         assert_eq!(faults[0]["image_file"], "initrd.img-6.8.0-45-generic");
         assert_eq!(faults[0]["running"], false);
         assert_eq!(faults[0]["newest"], true);
+        expect_keys(
+            &v["sysctl_config"],
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "settings_checked",
+                "files_checked",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(v["sysctl_config"]["state"], "broken");
+        assert_eq!(v["sysctl_config"]["settings_checked"], 2);
+        assert_eq!(v["sysctl_config"]["files_checked"], 1);
+        assert_eq!(v["sysctl_config"]["unjudgeable"], 0);
+        let sysctl_faults = v["sysctl_config"]["faults"].as_array().unwrap();
+        assert_eq!(sysctl_faults.len(), 1);
+        expect_keys(
+            &sysctl_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(sysctl_faults[0]["kind"], "unknown-key");
+        assert_eq!(sysctl_faults[0]["file"], "/etc/sysctl.d/10-tuning.conf");
+        assert_eq!(sysctl_faults[0]["line"], 2);
+        assert_eq!(sysctl_faults[0]["subject"], "kernel.hostnme");
         assert_eq!(problems[0]["kind"], "missing-device");
         assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
@@ -1495,6 +1534,7 @@ mod tests {
             crate::mount_table::MountTableSummary::default(),
             crate::boot_entries::BootEntriesSummary::default(),
             crate::initramfs::InitramfsSummary::default(),
+            crate::sysctl_config::SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1532,6 +1572,18 @@ mod tests {
             value(&crate::initramfs::InitramfsFaultKind::EmptyKernel),
             "empty-kernel"
         );
+        assert_eq!(
+            value(&crate::sysctl_config::SysctlConfigState::Healthy),
+            "healthy"
+        );
+        assert_eq!(
+            value(&crate::sysctl_config::SysctlFaultKind::MalformedLine),
+            "malformed-line"
+        );
+        assert_eq!(
+            value(&crate::sysctl_config::SysctlFaultKind::IgnoredFile),
+            "ignored-file"
+        );
     }
 
     #[test]
@@ -1545,6 +1597,7 @@ mod tests {
             crate::mount_table::MountTableSummary::default(),
             crate::boot_entries::BootEntriesSummary::default(),
             crate::initramfs::InitramfsSummary::default(),
+            crate::sysctl_config::SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
@@ -1553,6 +1606,7 @@ mod tests {
         obj.remove("mount_table");
         obj.remove("boot_entries");
         obj.remove("initramfs");
+        obj.remove("sysctl_config");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1567,6 +1621,14 @@ mod tests {
         assert_eq!(
             back.initramfs.state,
             crate::initramfs::InitramfsState::Unknown
+        );
+        assert_eq!(
+            back.sysctl_config.state,
+            crate::sysctl_config::SysctlConfigState::Unknown
+        );
+        assert_eq!(
+            back.sysctl_config.detail,
+            crate::sysctl_config::NOT_COLLECTED
         );
     }
     // ---- services ---------------------------------------------------------
@@ -4116,6 +4178,8 @@ mod tests {
                 "boot_entries_broken",
                 "initramfs_problems",
                 "initramfs_broken",
+                "sysctl_problems",
+                "sysctl_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
@@ -4124,6 +4188,8 @@ mod tests {
         assert_eq!(boot["boot_entries_broken"], false);
         assert_eq!(boot["initramfs_problems"], 1);
         assert_eq!(boot["initramfs_broken"], true);
+        assert_eq!(boot["sysctl_problems"], 2);
+        assert_eq!(boot["sysctl_broken"], true);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(
@@ -4386,6 +4452,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("initramfs_broken");
+        // Same for the kernel setting fields.
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sysctl_problems");
+        obj["boot"].as_object_mut().unwrap().remove("sysctl_broken");
         // Same for the PAM configuration fields.
         obj["accounts"]
             .as_object_mut()
@@ -4432,6 +4504,8 @@ mod tests {
         assert_eq!(back.accounts.pam_config_faults, 0);
         assert_eq!(back.boot.initramfs_problems, 0);
         assert!(!back.boot.initramfs_broken);
+        assert_eq!(back.boot.sysctl_problems, 0);
+        assert!(!back.boot.sysctl_broken);
         assert_eq!(
             back.services.unit_programs_state,
             crate::unit_programs::UnitProgramsState::Unknown

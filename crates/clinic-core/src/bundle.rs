@@ -573,6 +573,15 @@ pub struct BundleBoot {
     /// can stop before the root disk is found.
     #[serde(default)]
     pub initramfs_broken: bool,
+    /// Kernel setting faults, counted only: setting
+    /// names and file paths stay out of the bundle.
+    /// Additive in schema version 1.
+    #[serde(default)]
+    pub sysctl_problems: usize,
+    /// True when kernel settings written for boot
+    /// never take effect.
+    #[serde(default)]
+    pub sysctl_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1170,6 +1179,8 @@ pub fn build_bundle(
         boot_entries_broken: b.boot_entries.state == crate::boot_entries::BootEntriesState::Broken,
         initramfs_problems: b.initramfs.fault_count(),
         initramfs_broken: b.initramfs.state == crate::initramfs::InitramfsState::Broken,
+        sysctl_problems: b.sysctl_config.fault_count(),
+        sysctl_broken: b.sysctl_config.state == crate::sysctl_config::SysctlConfigState::Broken,
     };
 
     // Services.
@@ -1927,6 +1938,30 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             }],
             hidden_faults: 0,
             container: false,
+            detail: "broken".to_string(),
+        },
+        sysctl_config: crate::sysctl_config::SysctlConfigSummary {
+            state: crate::sysctl_config::SysctlConfigState::Broken,
+            faults: vec![
+                crate::sysctl_config::SysctlFault {
+                    kind: crate::sysctl_config::SysctlFaultKind::UnknownKey,
+                    file: "/etc/sysctl.d/10-tuning.conf".to_string(),
+                    line: Some(3),
+                    subject: Some("kernel.hostnme".to_string()),
+                    detail: "names a setting this kernel does not have.".to_string(),
+                },
+                crate::sysctl_config::SysctlFault {
+                    kind: crate::sysctl_config::SysctlFaultKind::IgnoredFile,
+                    file: "/etc/sysctl.d/20-tuning".to_string(),
+                    line: Some(1),
+                    subject: Some("kernel.hostname".to_string()),
+                    detail: "the loader never reads this file.".to_string(),
+                },
+            ],
+            hidden_faults: 0,
+            settings_checked: 4,
+            files_checked: 2,
+            unjudgeable: 0,
             detail: "broken".to_string(),
         },
         unavailable: vec!["firmware phase: not reported".to_string()],

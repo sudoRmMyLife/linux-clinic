@@ -20,6 +20,7 @@ use crate::boot_entries::{BootEntriesState, BootEntriesSummary};
 use crate::initramfs::{InitramfsState, InitramfsSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
+use crate::sysctl_config::{SysctlConfigState, SysctlConfigSummary};
 use crate::vitals::{Note, NoteLevel};
 
 /// Critical-chain steps kept in the report. Chains longer than
@@ -188,6 +189,14 @@ pub struct BootReport {
     /// summary.
     #[serde(default)]
     pub initramfs: InitramfsSummary,
+    /// The kernel settings written for boot, judged
+    /// against the keys under /proc/sys: boot is when
+    /// they are applied, and a line the loader skips
+    /// never takes effect. Additive in schema version
+    /// 1; older boot JSON loads with the not-collected
+    /// summary.
+    #[serde(default)]
+    pub sysctl_config: SysctlConfigSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -668,6 +677,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         crate::mount_table::collect_mount_table(),
         crate::boot_entries::collect_boot_entries(),
         crate::initramfs::collect_initramfs(),
+        crate::sysctl_config::collect_sysctl_config(),
         options,
     )
 }
@@ -691,6 +701,7 @@ pub fn collect_from(
     mount_table: MountTableSummary,
     boot_entries: BootEntriesSummary,
     initramfs: InitramfsSummary,
+    sysctl_config: SysctlConfigSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -850,6 +861,25 @@ pub fn collect_from(
         }
     }
 
+    match sysctl_config.state {
+        SysctlConfigState::Broken => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "Kernel settings written for boot never take effect: {}.",
+                sysctl_config.detail
+            ),
+        }),
+        SysctlConfigState::Healthy => notes.push(Note {
+            level: NoteLevel::Good,
+            text: format!("Kernel settings (sysctl): {}", sysctl_config.detail),
+        }),
+        SysctlConfigState::Unknown => {
+            if sysctl_config.detail != crate::sysctl_config::NOT_COLLECTED {
+                unavailable.push(format!("Kernel settings: {}", sysctl_config.detail));
+            }
+        }
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -870,6 +900,7 @@ pub fn collect_from(
         mount_table,
         boot_entries,
         initramfs,
+        sysctl_config,
         unavailable,
     }
 }
@@ -1167,6 +1198,7 @@ mod tests {
             MountTableSummary::default(),
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
+            SysctlConfigSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1212,6 +1244,7 @@ mod tests {
             MountTableSummary::default(),
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
+            SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1234,6 +1267,7 @@ mod tests {
             MountTableSummary::default(),
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
+            SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1254,6 +1288,7 @@ mod tests {
             MountTableSummary::default(),
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
+            SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1274,6 +1309,7 @@ mod tests {
             MountTableSummary::default(),
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
+            SysctlConfigSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

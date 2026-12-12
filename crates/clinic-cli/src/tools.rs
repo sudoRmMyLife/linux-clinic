@@ -796,6 +796,35 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let settings = &report.sysctl_config;
+    if settings.detail != clinic_core::sysctl_config::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Kernel settings (sysctl): {} ({} setting(s) checked in {} file(s){}).\n",
+            settings.state.label(),
+            settings.settings_checked,
+            settings.files_checked,
+            if settings.unjudgeable > 0 {
+                format!(", {} could not be judged", settings.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &settings.faults {
+            let at = match f.line {
+                Some(line) => format!("{} line {}", f.file, line),
+                None => f.file.clone(),
+            };
+            out.push_str(&format!("  - {}: {}\n", at, f.detail));
+        }
+        if settings.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                settings.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -3131,6 +3160,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
             boot.initramfs_problems
         ));
     }
+    if boot.sysctl_problems == 0 {
+        out.push_str("- Kernel settings (sysctl): no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Kernel settings (sysctl): {} problem(s); settings written for boot never take effect\n",
+            boot.sysctl_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -3936,6 +3973,21 @@ mod tests {
                 running_release: Some("6.8.0-41-generic"),
                 container: false,
             }),
+            clinic_core::sysctl_config::SysctlConfigSummary {
+                state: clinic_core::sysctl_config::SysctlConfigState::Broken,
+                faults: vec![clinic_core::sysctl_config::SysctlFault {
+                    kind: clinic_core::sysctl_config::SysctlFaultKind::UnknownKey,
+                    file: "/etc/sysctl.d/10-tuning.conf".to_string(),
+                    line: Some(3),
+                    subject: Some("kernel.hostnme".to_string()),
+                    detail: "names the kernel setting kernel.hostnme, but this kernel has no such setting, so the loader skips the line at boot and the value never takes effect.".to_string(),
+                }],
+                hidden_faults: 0,
+                settings_checked: 5,
+                files_checked: 2,
+                unjudgeable: 1,
+                detail: "the sysctl configuration has 1 fault, so a kernel setting written for boot never takes effect.".to_string(),
+            },
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -3954,6 +4006,18 @@ mod tests {
         assert!(text.contains("Early-boot images: broken"), "{}", text);
         assert!(
             text.contains("initrd.img-6.8.0-45-generic is missing"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Kernel settings (sysctl): broken (5 setting(s) checked in 2 file(s), 1 could not be judged)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "/etc/sysctl.d/10-tuning.conf line 3: names the kernel setting kernel.hostnme"
+            ),
             "{}",
             text
         );
@@ -4874,7 +4938,9 @@ mod tests {
                 ],
                 "failed_units": ["sshd.service"],
                 "failed_total": 1,
-                "system_state": "degraded"
+                "system_state": "degraded",
+                "sysctl_problems": 2,
+                "sysctl_broken": true
             },
             "services": {
                 "verdict": "Worth a look",
@@ -5019,6 +5085,13 @@ mod tests {
         assert!(text.contains("## Boot"), "{}", text);
         assert!(
             text.contains("NetworkManager-wait-online.service (9.0s)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Kernel settings (sysctl): 2 problem(s); settings written for boot never take effect"
+            ),
             "{}",
             text
         );

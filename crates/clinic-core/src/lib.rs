@@ -51,6 +51,10 @@
 //!   pam-config check scores and the users tool
 //!   carries, judging each named module and included
 //!   file against the files that exist.
+//!   `sysctl_config` reads the kernel settings
+//!   written for boot the sysctl-config check scores
+//!   and the boot tool carries, judging each named
+//!   setting against the keys under /proc/sys.
 //!   `unit_programs` reads the enabled services the
 //!   unit-programs check scores and the services tool
 //!   carries, judging each command against the
@@ -98,6 +102,7 @@ pub mod ssh_server;
 pub mod startup;
 pub mod sudo_config;
 pub mod sys;
+pub mod sysctl_config;
 pub mod unit_programs;
 pub mod users;
 pub mod vitals;
@@ -137,6 +142,9 @@ pub use space::{collect_space, SpaceOptions, SpaceReport};
 pub use ssh_server::{collect_ssh_server, RootLogin, SshServerState, SshServerSummary};
 pub use startup::{collect_startup, StartupOptions, StartupReport};
 pub use sudo_config::{collect_sudo_config, SudoConfigState, SudoConfigSummary, SudoErrorKind};
+pub use sysctl_config::{
+    collect_sysctl_config, SysctlConfigState, SysctlConfigSummary, SysctlFaultKind,
+};
 pub use unit_programs::{
     collect_unit_programs, UnitProgramFaultKind, UnitProgramScope, UnitProgramsState,
     UnitProgramsSummary,

@@ -56,6 +56,7 @@ pub mod ssh_server;
 pub mod sudo_config;
 pub mod suid;
 pub mod swap_perms;
+pub mod sysctl_config;
 pub mod system_files;
 pub mod temp_folders;
 pub mod time_locale;
@@ -141,6 +142,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(system_files::SystemFilesCheck),
         Box::new(root_jobs::RootJobsCheck),
         Box::new(kernel_settings::KernelSettingsCheck),
+        Box::new(sysctl_config::SysctlConfigCheck),
         Box::new(secure_boot::SecureBootCheck),
         Box::new(disk_encryption::DiskEncryptionCheck),
         Box::new(temp_folders::TempFoldersCheck),

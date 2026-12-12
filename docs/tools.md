@@ -290,13 +290,28 @@ time. It reports:
   as sound. The checkup's `initramfs` check scores the
   same faults with the rebuild command per family; the
   clinic never writes into /boot itself.
+- **Kernel settings (sysctl)**: the kernel settings
+  written for boot in the sysctl.d folders and
+  /etc/sysctl.conf, judged against the keys under
+  /proc/sys. A line naming a setting this kernel
+  does not have, a line without an `=`, and a file
+  whose name does not end in `.conf` are all skipped
+  by the loader in silence, so boot names them
+  beside the timing they were meant to apply at. A
+  leading `-` marks a setting optional and stays
+  quiet, and glob keys count as unjudgeable, never
+  as faults. The checkup's `sysctl-config` check
+  scores the same faults with the repair routes; the
+  clinic never edits these files itself, because the
+  intended key and value are the owner's call.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system
 state), the startup mount list with the kernel's device
 listings, the firmware boot variables with the mounted EFI
-system partitions, and the kernel and early-boot image files
-in /boot. In containers and virtual machines systemd often reports
+system partitions, the kernel and early-boot image files
+in /boot, and the sysctl configuration files with the
+kernel's own setting list under /proc/sys. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.

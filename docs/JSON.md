@@ -434,6 +434,7 @@ the checkup report's deleted-open finding.
 | `mount_table` | object | The startup mount list (/etc/fstab) judged against the devices and folders that exist. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `boot_entries` | object | The firmware boot entries judged against the loader files on their mounted EFI system partitions. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `initramfs` | object | The kernel and early-boot image pairing in /boot. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `sysctl_config` | object | The kernel settings written for boot, judged against the keys under /proc/sys. The sysctl-config check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -514,6 +515,26 @@ Nested objects:
   `running` (boolean; this is the kernel running now),
   `newest` (boolean; the newest versioned kernel in /boot),
   `detail` (prose).
+- `sysctl_config`: `state` (`healthy`, `broken`, or
+  `unknown`; broken means a kernel setting written for
+  boot never takes effect), `faults` (array, at most
+  10, in file and line order), `hidden_faults`
+  (integer), `settings_checked` (integer; assignment
+  lines judged against /proc/sys), `files_checked`
+  (integer; config files read and judged),
+  `unjudgeable` (integer; settings that could not be
+  judged either way, such as glob keys, counted and
+  never faulted), `detail` (prose). No settings
+  written at all reads `healthy`; a container, no
+  /proc/sys folder, or a config file that could not
+  be read reads `unknown`, never `healthy`.
+- `sysctl_config.faults[]`: `kind` (`unknown-key`,
+  `malformed-line`, or `ignored-file`), `file` (the
+  config file path), `line` (integer, 1-based; for an
+  ignored file, its first assignment line), `subject`
+  (the kernel setting the fault is about, or null for
+  a malformed line), `detail` (prose). The written
+  value is never carried.
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1452,9 +1473,12 @@ Nested objects:
   points at a loader that exists), `initramfs_problems`
   (integer; early-boot image faults, counted only, kernel
   versions stay out), `initramfs_broken` (boolean; the
-  running or newest kernel has no working early-boot image).
-  Reports written before these fields existed load with zero
-  and false.
+  running or newest kernel has no working early-boot image),
+  `sysctl_problems` (integer; kernel setting faults,
+  counted only, setting names and file paths stay
+  out), `sysctl_broken` (boolean; kernel settings
+  written for boot never take effect). Reports written
+  before these fields existed load with zero and false.
 - `services`: `verdict` (prose), `installed`,
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,

@@ -325,11 +325,23 @@ missing image counts only when the machine provably boots
 with one; a machine that may boot without an image by
 design is named as unjudged. The checkup scores the same
 faults (the initramfs check) with the rebuild command per
-family; the clinic never writes into /boot itself. Unit start times overlap because units
+family; the clinic never writes into /boot itself. Boot also
+judges the kernel settings written for boot in the sysctl.d
+folders and /etc/sysctl.conf against the keys under
+/proc/sys: a line naming a setting this kernel does not
+have, a line without an =, and a file whose name does not
+end in .conf are skipped by the loader in silence, so the
+value never takes effect. A leading \- marks a setting
+optional and stays quiet. The checkup scores the same
+faults (the sysctl-config check) with the repair routes;
+the clinic never edits these files itself, because the
+intended key and value are the owner's call and a wrong
+value can break networking. Unit start times overlap because units
 start in parallel, so the slowest list is a ranking, not slices
 of the total. Read-only: boot reads systemd's timing records,
-the startup mount list, the firmware boot variables, and
-the kernel and early-boot image files in /boot, and changes nothing. For the units that are safe to disable, with
+the startup mount list, the firmware boot variables, the
+kernel and early-boot image files in /boot, and the sysctl
+configuration files, and changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP
