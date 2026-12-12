@@ -825,6 +825,35 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let modules = &report.modules_load;
+    if modules.detail != clinic_core::modules_load::NOT_COLLECTED {
+        out.push_str(&format!(
+            "Boot module requests: {} ({} module request(s) checked in {} file(s){}).\n",
+            modules.state.label(),
+            modules.modules_checked,
+            modules.files_checked,
+            if modules.unjudgeable > 0 {
+                format!(", {} could not be judged", modules.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &modules.faults {
+            let at = match f.line {
+                Some(line) => format!("{} line {}", f.file, line),
+                None => f.file.clone(),
+            };
+            out.push_str(&format!("  - {}: {}\n", at, f.detail));
+        }
+        if modules.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                modules.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -3168,6 +3197,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
             boot.sysctl_problems
         ));
     }
+    if boot.modules_load_problems == 0 {
+        out.push_str("- Boot module requests: no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Boot module requests: {} problem(s); kernel modules requested at boot never load\n",
+            boot.modules_load_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -3988,6 +4025,22 @@ mod tests {
                 unjudgeable: 1,
                 detail: "the sysctl configuration has 1 fault, so a kernel setting written for boot never takes effect.".to_string(),
             },
+            clinic_core::modules_load::ModulesLoadSummary {
+                state: clinic_core::modules_load::ModulesLoadState::Broken,
+                faults: vec![clinic_core::modules_load::ModulesLoadFault {
+                    kind: clinic_core::modules_load::ModulesLoadFaultKind::UnknownModule,
+                    file: "/etc/modules-load.d/10-net.conf".to_string(),
+                    line: Some(2),
+                    subject: Some("wiregaurd".to_string()),
+                    detail: "requests the kernel module wiregaurd, but the running kernel 6.8.0-41-generic has no such module, so the request fails at every boot.".to_string(),
+                }],
+                hidden_faults: 0,
+                modules_checked: 4,
+                files_checked: 2,
+                unjudgeable: 1,
+                kernel_release: Some("6.8.0-41-generic".to_string()),
+                detail: "the boot module requests have 1 fault, so a module requested at boot never loads.".to_string(),
+            },
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -4017,6 +4070,18 @@ mod tests {
         assert!(
             text.contains(
                 "/etc/sysctl.d/10-tuning.conf line 3: names the kernel setting kernel.hostnme"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("Boot module requests: broken (4 module request(s) checked in 2 file(s), 1 could not be judged)"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "/etc/modules-load.d/10-net.conf line 2: requests the kernel module wiregaurd"
             ),
             "{}",
             text
@@ -4940,7 +5005,9 @@ mod tests {
                 "failed_total": 1,
                 "system_state": "degraded",
                 "sysctl_problems": 2,
-                "sysctl_broken": true
+                "sysctl_broken": true,
+                "modules_load_problems": 2,
+                "modules_load_broken": true
             },
             "services": {
                 "verdict": "Worth a look",
@@ -5091,6 +5158,13 @@ mod tests {
         assert!(
             text.contains(
                 "Kernel settings (sysctl): 2 problem(s); settings written for boot never take effect"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Boot module requests: 2 problem(s); kernel modules requested at boot never load"
             ),
             "{}",
             text

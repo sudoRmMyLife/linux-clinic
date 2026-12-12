@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::boot_entries::{BootEntriesState, BootEntriesSummary};
 use crate::initramfs::{InitramfsState, InitramfsSummary};
+use crate::modules_load::{ModulesLoadState, ModulesLoadSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
 use crate::sys;
 use crate::sysctl_config::{SysctlConfigState, SysctlConfigSummary};
@@ -197,6 +198,15 @@ pub struct BootReport {
     /// summary.
     #[serde(default)]
     pub sysctl_config: SysctlConfigSummary,
+    /// The kernel modules requested at boot, judged
+    /// against the running kernel's module index:
+    /// boot is when they are loaded, and a request
+    /// naming a module this kernel does not have
+    /// fails at every boot. Additive in schema
+    /// version 1; older boot JSON loads with the
+    /// not-collected summary.
+    #[serde(default)]
+    pub modules_load: ModulesLoadSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -678,6 +688,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         crate::boot_entries::collect_boot_entries(),
         crate::initramfs::collect_initramfs(),
         crate::sysctl_config::collect_sysctl_config(),
+        crate::modules_load::collect_modules_load(),
         options,
     )
 }
@@ -702,6 +713,7 @@ pub fn collect_from(
     boot_entries: BootEntriesSummary,
     initramfs: InitramfsSummary,
     sysctl_config: SysctlConfigSummary,
+    modules_load: ModulesLoadSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -880,6 +892,25 @@ pub fn collect_from(
         }
     }
 
+    match modules_load.state {
+        ModulesLoadState::Broken => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "Kernel modules requested at boot never load: {}.",
+                modules_load.detail
+            ),
+        }),
+        ModulesLoadState::Healthy => notes.push(Note {
+            level: NoteLevel::Good,
+            text: format!("Boot module requests: {}", modules_load.detail),
+        }),
+        ModulesLoadState::Unknown => {
+            if modules_load.detail != crate::modules_load::NOT_COLLECTED {
+                unavailable.push(format!("Boot module requests: {}", modules_load.detail));
+            }
+        }
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -901,6 +932,7 @@ pub fn collect_from(
         boot_entries,
         initramfs,
         sysctl_config,
+        modules_load,
         unavailable,
     }
 }
@@ -1199,6 +1231,7 @@ mod tests {
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
+            ModulesLoadSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1245,6 +1278,7 @@ mod tests {
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
+            ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1268,6 +1302,7 @@ mod tests {
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
+            ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1289,6 +1324,7 @@ mod tests {
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
+            ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1310,6 +1346,7 @@ mod tests {
             BootEntriesSummary::default(),
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
+            ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

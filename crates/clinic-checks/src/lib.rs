@@ -39,6 +39,7 @@ pub mod kernel_settings;
 pub(crate) mod kernel_versions;
 pub mod kernels;
 pub mod memory_errors;
+pub mod modules_load;
 pub mod name_lookups;
 pub mod oom_kills;
 pub mod package_state;
@@ -113,6 +114,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(boot_entries::BootEntriesCheck),
         Box::new(kernel_modules::KernelModulesCheck),
         Box::new(initramfs::InitramfsCheck),
+        Box::new(modules_load::ModulesLoadCheck),
         Box::new(fstab::FstabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(unit_programs::UnitProgramsCheck),

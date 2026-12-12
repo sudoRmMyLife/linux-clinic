@@ -435,6 +435,7 @@ the checkup report's deleted-open finding.
 | `boot_entries` | object | The firmware boot entries judged against the loader files on their mounted EFI system partitions. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `initramfs` | object | The kernel and early-boot image pairing in /boot. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `sysctl_config` | object | The kernel settings written for boot, judged against the keys under /proc/sys. The sysctl-config check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `modules_load` | object | The kernel modules requested at boot, judged against the running kernel's module index. The modules-load check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -535,6 +536,30 @@ Nested objects:
   (the kernel setting the fault is about, or null for
   a malformed line), `detail` (prose). The written
   value is never carried.
+- `modules_load`: `state` (`healthy`, `broken`, or
+  `unknown`; broken means a kernel module requested
+  at boot never loads), `faults` (array, at most 10,
+  in file and line order), `hidden_faults` (integer),
+  `modules_checked` (integer; module requests judged
+  against the running kernel's index), `files_checked`
+  (integer; config files read and judged),
+  `unjudgeable` (integer; requests that could not be
+  judged either way, such as names outside the plain
+  set or unresolved names under an incomplete index,
+  counted and never faulted), `kernel_release` (the
+  running kernel release the requests were judged
+  against, or null when it could not be read),
+  `detail` (prose). No requests written at all reads
+  `healthy`; a container, no module folder or index
+  for the running kernel while requests exist, or a
+  config file that could not be read reads `unknown`,
+  never `healthy`.
+- `modules_load.faults[]`: `kind` (`unknown-module`
+  or `ignored-file`), `file` (the config file path),
+  `line` (integer, 1-based; for an ignored file, its
+  first request line), `subject` (the module the
+  fault is about), `detail` (prose). Arguments
+  written after the module name are never carried.
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1477,8 +1502,13 @@ Nested objects:
   `sysctl_problems` (integer; kernel setting faults,
   counted only, setting names and file paths stay
   out), `sysctl_broken` (boolean; kernel settings
-  written for boot never take effect). Reports written
-  before these fields existed load with zero and false.
+  written for boot never take effect),
+  `modules_load_problems` (integer; boot module
+  request faults, counted only, module names and file
+  paths stay out), `modules_load_broken` (boolean;
+  kernel modules requested at boot never load).
+  Reports written before these fields existed load
+  with zero and false.
 - `services`: `verdict` (prose), `installed`,
   `running`, `running_system`, `running_user`,
   `finished`, `enabled_at_boot`, `enabled_not_running`,

@@ -304,14 +304,33 @@ time. It reports:
   scores the same faults with the repair routes; the
   clinic never edits these files itself, because the
   intended key and value are the owner's call.
+- **Boot module requests**: the kernel modules
+  requested at boot in the modules-load.d folders
+  and /etc/modules, judged against the running
+  kernel's module index. A request naming a module
+  this kernel does not have fails at every boot in
+  silence, and a file whose name does not end in
+  `.conf` is never read, so boot names them beside
+  the timing they were meant to load at. Built-in
+  modules, aliases, and already loaded modules
+  resolve quietly, and an unresolved name under an
+  incomplete index counts as unjudgeable, never as
+  a fault. The checkup's `modules-load` check
+  scores the same faults with the repair routes;
+  the clinic never edits these files or loads
+  modules itself, because whether the driver should
+  be installed, rebuilt, renamed, or dropped is the
+  owner's call.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system
 state), the startup mount list with the kernel's device
 listings, the firmware boot variables with the mounted EFI
 system partitions, the kernel and early-boot image files
-in /boot, and the sysctl configuration files with the
-kernel's own setting list under /proc/sys. In containers and virtual machines systemd often reports
+in /boot, the sysctl configuration files with the
+kernel's own setting list under /proc/sys, and the
+modules-load configuration files with the running
+kernel's module index. In containers and virtual machines systemd often reports
 only the services phase; the report says the total is partial
 instead of presenting it as the full power-on time. Without
 systemd timing data at all, boot says so and explains why.

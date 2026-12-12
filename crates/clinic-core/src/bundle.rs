@@ -582,6 +582,15 @@ pub struct BundleBoot {
     /// never take effect.
     #[serde(default)]
     pub sysctl_broken: bool,
+    /// Boot module request faults, counted only:
+    /// module names and file paths stay out of the
+    /// bundle. Additive in schema version 1.
+    #[serde(default)]
+    pub modules_load_problems: usize,
+    /// True when kernel modules requested at boot
+    /// never load.
+    #[serde(default)]
+    pub modules_load_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1181,6 +1190,8 @@ pub fn build_bundle(
         initramfs_broken: b.initramfs.state == crate::initramfs::InitramfsState::Broken,
         sysctl_problems: b.sysctl_config.fault_count(),
         sysctl_broken: b.sysctl_config.state == crate::sysctl_config::SysctlConfigState::Broken,
+        modules_load_problems: b.modules_load.fault_count(),
+        modules_load_broken: b.modules_load.state == crate::modules_load::ModulesLoadState::Broken,
     };
 
     // Services.
@@ -1962,6 +1973,31 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             settings_checked: 4,
             files_checked: 2,
             unjudgeable: 0,
+            detail: "broken".to_string(),
+        },
+        modules_load: crate::modules_load::ModulesLoadSummary {
+            state: crate::modules_load::ModulesLoadState::Broken,
+            faults: vec![
+                crate::modules_load::ModulesLoadFault {
+                    kind: crate::modules_load::ModulesLoadFaultKind::UnknownModule,
+                    file: "/etc/modules-load.d/10-net.conf".to_string(),
+                    line: Some(2),
+                    subject: Some("wiregaurd".to_string()),
+                    detail: "requests a module this kernel does not have.".to_string(),
+                },
+                crate::modules_load::ModulesLoadFault {
+                    kind: crate::modules_load::ModulesLoadFaultKind::IgnoredFile,
+                    file: "/etc/modules-load.d/20-net".to_string(),
+                    line: Some(1),
+                    subject: Some("wireguard".to_string()),
+                    detail: "the loader never reads this file.".to_string(),
+                },
+            ],
+            hidden_faults: 0,
+            modules_checked: 3,
+            files_checked: 2,
+            unjudgeable: 0,
+            kernel_release: Some("6.8.0-45-generic".to_string()),
             detail: "broken".to_string(),
         },
         unavailable: vec!["firmware phase: not reported".to_string()],

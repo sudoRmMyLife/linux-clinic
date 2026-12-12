@@ -55,6 +55,10 @@
 //!   written for boot the sysctl-config check scores
 //!   and the boot tool carries, judging each named
 //!   setting against the keys under /proc/sys.
+//!   `modules_load` reads the kernel modules
+//!   requested at boot the modules-load check scores
+//!   and the boot tool carries, judging each named
+//!   module against the running kernel's index.
 //!   `unit_programs` reads the enabled services the
 //!   unit-programs check scores and the services tool
 //!   carries, judging each command against the
@@ -86,6 +90,7 @@ pub mod jobs;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
+pub mod modules_load;
 pub mod mount_table;
 pub mod name_lookups;
 pub mod net;
@@ -130,6 +135,9 @@ pub use hwhealth::{
 pub use initramfs::{collect_initramfs, InitramfsFaultKind, InitramfsState, InitramfsSummary};
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
+pub use modules_load::{
+    collect_modules_load, ModulesLoadFaultKind, ModulesLoadState, ModulesLoadSummary,
+};
 pub use name_lookups::{collect_name_lookups, LookupState, NameLookupSummary};
 pub use net::{collect_net, NetOptions, NetReport};
 pub use package_trust::{collect_package_trust, PackageTrustSummary, TrustOffense, TrustState};

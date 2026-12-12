@@ -336,12 +336,26 @@ optional and stays quiet. The checkup scores the same
 faults (the sysctl-config check) with the repair routes;
 the clinic never edits these files itself, because the
 intended key and value are the owner's call and a wrong
-value can break networking. Unit start times overlap because units
+value can break networking. Boot also judges the kernel
+modules requested at boot in the modules-load.d folders
+and /etc/modules against the running kernel's module
+index: a request naming a module this kernel does not
+have fails at every boot in silence, and a file whose
+name does not end in .conf is never read, so whatever
+the module was for stays missing. Built-in modules,
+aliases, and already loaded modules resolve quietly.
+The checkup scores the same faults (the modules-load
+check) with the repair routes; the clinic never edits
+these files or loads modules itself, because whether
+the driver should be installed, rebuilt, renamed, or
+dropped is the owner's call. Unit start times overlap because units
 start in parallel, so the slowest list is a ranking, not slices
 of the total. Read-only: boot reads systemd's timing records,
 the startup mount list, the firmware boot variables, the
-kernel and early-boot image files in /boot, and the sysctl
-configuration files, and changes nothing. For the units that are safe to disable, with
+kernel and early-boot image files in /boot, the sysctl
+configuration files, and the modules-load configuration
+files with the running kernel's module index, and
+changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP

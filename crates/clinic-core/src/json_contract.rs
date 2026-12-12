@@ -1272,6 +1272,24 @@ mod tests {
             "kernel.hostname = clinic\nkernel.hostnme = clinic\n",
         )
         .unwrap();
+        // The modules-load summary comes from the same
+        // fixture root: one module this kernel has, one
+        // it does not.
+        let module_folder = sysctl_root.path().join("lib/modules/6.12.1-test");
+        std::fs::create_dir_all(&module_folder).unwrap();
+        std::fs::write(
+            module_folder.join("modules.dep"),
+            "kernel/drivers/wireguard.ko.zst:\n",
+        )
+        .unwrap();
+        std::fs::write(module_folder.join("modules.builtin"), "").unwrap();
+        std::fs::write(module_folder.join("modules.alias"), "").unwrap();
+        std::fs::create_dir_all(sysctl_root.path().join("etc/modules-load.d")).unwrap();
+        std::fs::write(
+            sysctl_root.path().join("etc/modules-load.d/10-net.conf"),
+            "wireguard\nwiregaurd\n",
+        )
+        .unwrap();
         let report = boot::collect_from(
             Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
             Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n  500ms dbus.service\n"),
@@ -1335,6 +1353,7 @@ mod tests {
                 container: false,
             }),
             crate::sysctl_config::evaluate(sysctl_root.path(), false),
+            crate::modules_load::evaluate(sysctl_root.path(), false, "6.12.1-test"),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1360,6 +1379,7 @@ mod tests {
                 "boot_entries",
                 "initramfs",
                 "sysctl_config",
+                "modules_load",
                 "unavailable",
             ],
         );
@@ -1476,6 +1496,34 @@ mod tests {
         assert_eq!(sysctl_faults[0]["file"], "/etc/sysctl.d/10-tuning.conf");
         assert_eq!(sysctl_faults[0]["line"], 2);
         assert_eq!(sysctl_faults[0]["subject"], "kernel.hostnme");
+        expect_keys(
+            &v["modules_load"],
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "modules_checked",
+                "files_checked",
+                "unjudgeable",
+                "kernel_release",
+                "detail",
+            ],
+        );
+        assert_eq!(v["modules_load"]["state"], "broken");
+        assert_eq!(v["modules_load"]["modules_checked"], 2);
+        assert_eq!(v["modules_load"]["files_checked"], 1);
+        assert_eq!(v["modules_load"]["unjudgeable"], 0);
+        assert_eq!(v["modules_load"]["kernel_release"], "6.12.1-test");
+        let module_faults = v["modules_load"]["faults"].as_array().unwrap();
+        assert_eq!(module_faults.len(), 1);
+        expect_keys(
+            &module_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(module_faults[0]["kind"], "unknown-module");
+        assert_eq!(module_faults[0]["file"], "/etc/modules-load.d/10-net.conf");
+        assert_eq!(module_faults[0]["line"], 2);
+        assert_eq!(module_faults[0]["subject"], "wiregaurd");
         assert_eq!(problems[0]["kind"], "missing-device");
         assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
@@ -1535,6 +1583,7 @@ mod tests {
             crate::boot_entries::BootEntriesSummary::default(),
             crate::initramfs::InitramfsSummary::default(),
             crate::sysctl_config::SysctlConfigSummary::default(),
+            crate::modules_load::ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1584,6 +1633,18 @@ mod tests {
             value(&crate::sysctl_config::SysctlFaultKind::IgnoredFile),
             "ignored-file"
         );
+        assert_eq!(
+            value(&crate::modules_load::ModulesLoadState::Healthy),
+            "healthy"
+        );
+        assert_eq!(
+            value(&crate::modules_load::ModulesLoadFaultKind::UnknownModule),
+            "unknown-module"
+        );
+        assert_eq!(
+            value(&crate::modules_load::ModulesLoadFaultKind::IgnoredFile),
+            "ignored-file"
+        );
     }
 
     #[test]
@@ -1598,6 +1659,7 @@ mod tests {
             crate::boot_entries::BootEntriesSummary::default(),
             crate::initramfs::InitramfsSummary::default(),
             crate::sysctl_config::SysctlConfigSummary::default(),
+            crate::modules_load::ModulesLoadSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
@@ -1607,6 +1669,7 @@ mod tests {
         obj.remove("boot_entries");
         obj.remove("initramfs");
         obj.remove("sysctl_config");
+        obj.remove("modules_load");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1630,6 +1693,12 @@ mod tests {
             back.sysctl_config.detail,
             crate::sysctl_config::NOT_COLLECTED
         );
+        assert_eq!(
+            back.modules_load.state,
+            crate::modules_load::ModulesLoadState::Unknown
+        );
+        assert_eq!(back.modules_load.detail, crate::modules_load::NOT_COLLECTED);
+        assert!(back.modules_load.kernel_release.is_none());
     }
     // ---- services ---------------------------------------------------------
 
@@ -4180,6 +4249,8 @@ mod tests {
                 "initramfs_broken",
                 "sysctl_problems",
                 "sysctl_broken",
+                "modules_load_problems",
+                "modules_load_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
@@ -4190,6 +4261,8 @@ mod tests {
         assert_eq!(boot["initramfs_broken"], true);
         assert_eq!(boot["sysctl_problems"], 2);
         assert_eq!(boot["sysctl_broken"], true);
+        assert_eq!(boot["modules_load_problems"], 2);
+        assert_eq!(boot["modules_load_broken"], true);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(
@@ -4458,6 +4531,15 @@ mod tests {
             .unwrap()
             .remove("sysctl_problems");
         obj["boot"].as_object_mut().unwrap().remove("sysctl_broken");
+        // Same for the boot module request fields.
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modules_load_problems");
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modules_load_broken");
         // Same for the PAM configuration fields.
         obj["accounts"]
             .as_object_mut()
@@ -4506,6 +4588,8 @@ mod tests {
         assert!(!back.boot.initramfs_broken);
         assert_eq!(back.boot.sysctl_problems, 0);
         assert!(!back.boot.sysctl_broken);
+        assert_eq!(back.boot.modules_load_problems, 0);
+        assert!(!back.boot.modules_load_broken);
         assert_eq!(
             back.services.unit_programs_state,
             crate::unit_programs::UnitProgramsState::Unknown
