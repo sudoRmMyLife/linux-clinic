@@ -18,6 +18,7 @@ pub mod cache_hogs;
 pub mod cert_expiry;
 pub mod coredumps;
 pub mod credential_perms;
+pub mod crypttab;
 pub mod dead_jobs;
 pub mod deleted_open;
 pub mod disk_encryption;
@@ -117,6 +118,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(initramfs::InitramfsCheck),
         Box::new(modules_load::ModulesLoadCheck),
         Box::new(fstab::FstabCheck),
+        Box::new(crypttab::CrypttabCheck),
         Box::new(failed_units::FailedUnitsCheck),
         Box::new(unit_programs::UnitProgramsCheck),
         Box::new(timers::TimersCheck),

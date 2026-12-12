@@ -17,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::boot_entries::{BootEntriesState, BootEntriesSummary};
+use crate::crypttab::{CrypttabState, CrypttabSummary};
 use crate::initramfs::{InitramfsState, InitramfsSummary};
 use crate::modules_load::{ModulesLoadState, ModulesLoadSummary};
 use crate::mount_table::{MountTableState, MountTableSummary};
@@ -207,6 +208,14 @@ pub struct BootReport {
     /// not-collected summary.
     #[serde(default)]
     pub modules_load: ModulesLoadSummary,
+    /// The encrypted drives set to unlock at boot,
+    /// judged against the devices and key paths
+    /// that exist: boot is when they unlock, and a
+    /// stale line stalls or fails there. Additive
+    /// in schema version 1; older boot JSON loads
+    /// with the not-collected summary.
+    #[serde(default)]
+    pub crypttab: CrypttabSummary,
     /// Parts that could not be read on this system, with the reason.
     pub unavailable: Vec<String>,
 }
@@ -689,6 +698,7 @@ pub fn collect_boot(options: &BootOptions) -> BootReport {
         crate::initramfs::collect_initramfs(),
         crate::sysctl_config::collect_sysctl_config(),
         crate::modules_load::collect_modules_load(),
+        crate::crypttab::collect_crypttab(),
         options,
     )
 }
@@ -714,6 +724,7 @@ pub fn collect_from(
     initramfs: InitramfsSummary,
     sysctl_config: SysctlConfigSummary,
     modules_load: ModulesLoadSummary,
+    crypttab: CrypttabSummary,
     options: &BootOptions,
 ) -> BootReport {
     let top = options.top.clamp(1, 100);
@@ -911,6 +922,38 @@ pub fn collect_from(
         }
     }
 
+    match crypttab.state {
+        CrypttabState::Broken => notes.push(Note {
+            level: NoteLevel::Look,
+            text: format!(
+                "An encrypted drive set to unlock at boot will not unlock as written, so the next boot can stall at a passphrase prompt or drop to an emergency shell. {}",
+                crypttab.detail
+            ),
+        }),
+        CrypttabState::Degraded => notes.push(Note {
+            level: NoteLevel::Watch,
+            text: format!(
+                "The encrypted-drive unlock list (/etc/crypttab) has {} problem(s) worth fixing before they surprise a boot: an unlock the list promises will not happen as written.",
+                crypttab.fault_count()
+            ),
+        }),
+        CrypttabState::Healthy => {
+            // No drives listed means nothing to note:
+            // most machines have no crypttab at all.
+            if crypttab.entries_total > 0 {
+                notes.push(Note {
+                    level: NoteLevel::Good,
+                    text: "Every judged encrypted drive in /etc/crypttab names a device and key paths that exist, so the unlocks the next boot promises are unlocks it can keep.".to_string(),
+                });
+            }
+        }
+        CrypttabState::Unknown => {
+            if crypttab.detail != crate::crypttab::NOT_COLLECTED {
+                unavailable.push(format!("Encrypted-drive unlock list: {}", crypttab.detail));
+            }
+        }
+    }
+
     let now = sys::now_unix();
     BootReport {
         schema_version: default_schema_version(),
@@ -933,6 +976,7 @@ pub fn collect_from(
         initramfs,
         sysctl_config,
         modules_load,
+        crypttab,
         unavailable,
     }
 }
@@ -1232,6 +1276,7 @@ mod tests {
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
+            CrypttabSummary::default(),
             &BootOptions { top: 2 },
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1279,6 +1324,7 @@ mod tests {
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
+            CrypttabSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Worth a look");
@@ -1303,6 +1349,7 @@ mod tests {
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
+            CrypttabSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Normal boot");
@@ -1325,6 +1372,7 @@ mod tests {
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
+            CrypttabSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "No boot timing data");
@@ -1347,6 +1395,7 @@ mod tests {
             InitramfsSummary::default(),
             SysctlConfigSummary::default(),
             ModulesLoadSummary::default(),
+            CrypttabSummary::default(),
             &BootOptions::default(),
         );
         assert_eq!(report.verdict, "Fast boot");

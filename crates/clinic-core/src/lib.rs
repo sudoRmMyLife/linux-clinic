@@ -59,6 +59,10 @@
 //!   requested at boot the modules-load check scores
 //!   and the boot tool carries, judging each named
 //!   module against the running kernel's index.
+//!   `crypttab` reads the encrypted-drive unlock
+//!   list (/etc/crypttab) the crypttab check scores
+//!   and the boot tool carries, judging each line
+//!   against the devices and key paths that exist.
 //!   `udev_rules` reads the admin-written device
 //!   rules the udev-rules check scores and the
 //!   hardware tool carries, judging each named
@@ -79,6 +83,7 @@ pub mod boot_entries;
 pub mod bundle;
 pub mod check;
 pub mod config;
+pub mod crypttab;
 pub mod disk_encryption;
 pub mod distro;
 pub mod env;
@@ -123,6 +128,7 @@ pub use bundle::{
 };
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
+pub use crypttab::{collect_crypttab, CrypttabFaultKind, CrypttabState, CrypttabSummary};
 pub use distro::{DistroFamily, DistroInfo, PackageManager};
 pub use env::{collect_env, EnvOptions, EnvReport};
 pub use executor::{

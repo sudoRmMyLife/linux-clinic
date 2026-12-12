@@ -854,6 +854,42 @@ pub fn render_boot(report: &BootReport) -> String {
         out.push('\n');
     }
 
+    let unlock = &report.crypttab;
+    if unlock.detail != clinic_core::crypttab::NOT_COLLECTED
+        && !(unlock.state == clinic_core::crypttab::CrypttabState::Healthy
+            && unlock.entries_total == 0)
+    {
+        out.push_str(&format!(
+            "Encrypted drives (/etc/crypttab): {} ({} entries, {} judged{}{}).\n",
+            unlock.state.label(),
+            unlock.entries_total,
+            unlock.entries_checked,
+            if unlock.entries_may_be_absent > 0 {
+                format!(
+                    ", {} allowed to be absent at boot",
+                    unlock.entries_may_be_absent
+                )
+            } else {
+                String::new()
+            },
+            if unlock.unjudgeable > 0 {
+                format!(", {} could not be judged", unlock.unjudgeable)
+            } else {
+                String::new()
+            }
+        ));
+        for f in &unlock.faults {
+            out.push_str(&format!("  - {}\n", f.detail));
+        }
+        if unlock.hidden_faults > 0 {
+            out.push_str(&format!(
+                "  ... and {} more fault(s). Run `clinic check` for the full findings.\n",
+                unlock.hidden_faults
+            ));
+        }
+        out.push('\n');
+    }
+
     if !report.unavailable.is_empty() {
         out.push_str("Not available on this system:\n");
         for u in &report.unavailable {
@@ -3243,6 +3279,19 @@ pub fn render_bundle(report: &BundleReport) -> String {
             boot.modules_load_problems
         ));
     }
+    if boot.crypttab_problems == 0 {
+        out.push_str("- Encrypted-drive unlock list: no problems found\n");
+    } else if boot.crypttab_broken {
+        out.push_str(&format!(
+            "- Encrypted-drive unlock list: {} problem(s), including a drive or key the boot needs; the next boot can stall at a passphrase prompt or drop to an emergency shell\n",
+            boot.crypttab_problems
+        ));
+    } else {
+        out.push_str(&format!(
+            "- Encrypted-drive unlock list: {} problem(s); an unlock the list promises will not happen as written\n",
+            boot.crypttab_problems
+        ));
+    }
     if boot.mount_problems == 0 {
         out.push_str("- Startup mount list: no problems found\n");
     } else if boot.mount_broken {
@@ -4079,6 +4128,22 @@ mod tests {
                 kernel_release: Some("6.8.0-41-generic".to_string()),
                 detail: "the boot module requests have 1 fault, so a module requested at boot never loads.".to_string(),
             },
+            clinic_core::crypttab::CrypttabSummary {
+                state: clinic_core::crypttab::CrypttabState::Broken,
+                faults: vec![clinic_core::crypttab::CrypttabFault {
+                    kind: clinic_core::crypttab::CrypttabFaultKind::MissingDevice,
+                    line: 1,
+                    target: Some("data".to_string()),
+                    subject: Some("UUID=9999-zzzz".to_string()),
+                    detail: "Line 1 unlocks UUID=9999-zzzz as data, but that device is not present, and the line carries no nofail.".to_string(),
+                }],
+                hidden_faults: 0,
+                entries_total: 2,
+                entries_checked: 2,
+                entries_may_be_absent: 0,
+                unjudgeable: 1,
+                detail: "broken".to_string(),
+            },
             &BootOptions::default(),
         );
         let text = render_boot(&report);
@@ -4124,6 +4189,14 @@ mod tests {
             "{}",
             text
         );
+        assert!(
+            text.contains(
+                "Encrypted drives (/etc/crypttab): broken (2 entries, 2 judged, 1 could not be judged)"
+            ),
+            "{}",
+            text
+        );
+        assert!(text.contains("unlocks UUID=9999-zzzz as data"), "{}", text);
         assert!(text.contains("how this boot went"));
         assert!(text.contains("Boot phases (total 24.5s)"));
         assert!(text.contains("Firmware"));
@@ -5079,7 +5152,9 @@ mod tests {
                 "sysctl_problems": 2,
                 "sysctl_broken": true,
                 "modules_load_problems": 2,
-                "modules_load_broken": true
+                "modules_load_broken": true,
+                "crypttab_problems": 2,
+                "crypttab_broken": true
             },
             "services": {
                 "verdict": "Worth a look",
@@ -5244,6 +5319,13 @@ mod tests {
         assert!(
             text.contains(
                 "Boot module requests: 2 problem(s); kernel modules requested at boot never load"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Encrypted-drive unlock list: 2 problem(s), including a drive or key the boot needs"
             ),
             "{}",
             text

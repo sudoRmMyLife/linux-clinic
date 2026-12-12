@@ -436,6 +436,7 @@ the checkup report's deleted-open finding.
 | `initramfs` | object | The kernel and early-boot image pairing in /boot. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `sysctl_config` | object | The kernel settings written for boot, judged against the keys under /proc/sys. The sysctl-config check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `modules_load` | object | The kernel modules requested at boot, judged against the running kernel's module index. The modules-load check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `crypttab` | object | The encrypted drives set to unlock at boot (/etc/crypttab), judged against the devices and key paths that exist. The crypttab check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -560,6 +561,32 @@ Nested objects:
   first request line), `subject` (the module the
   fault is about), `detail` (prose). Arguments
   written after the module name are never carried.
+- `crypttab`: `state` (`healthy`, `degraded`,
+  `broken`, or `unknown`; broken means an encrypted
+  drive set to unlock at boot, or the key, header,
+  or script that opens it, is missing), `faults`
+  (array, at most 10, in line order), `hidden_faults`
+  (integer), `entries_total` (integer; entries in
+  the list), `entries_checked` (integer; entries
+  whose source device could be judged or was
+  excused), `entries_may_be_absent` (integer;
+  `nofail` and `noauto` entries), `unjudgeable`
+  (integer; devices and paths that could not be
+  judged either way, such as layered devices and
+  removable-mount key paths, counted and never
+  faulted), `detail` (prose). No /etc/crypttab at
+  all, or a file naming no drives, reads `healthy`
+  with zero entries; a container or an unreadable
+  file reads `unknown`, never `healthy`.
+- `crypttab.faults[]`: `kind` (`missing-device`,
+  `missing-key-file`, `missing-header`,
+  `missing-script`, `duplicate-target`, or
+  `unreadable-line`), `line` (integer, 1-based),
+  `target` (the target name the line claims, or
+  null for an unreadable line), `subject` (the
+  device or path the fault is about, as written, or
+  null for an unreadable line), `detail` (prose).
+  Key file contents are never read or carried.
 
 Times come from systemd's own accounting (`systemd-analyze time`,
 `blame`, and `critical-chain`). A blame time can pass the moment
@@ -1539,7 +1566,12 @@ Nested objects:
   `modules_load_problems` (integer; boot module
   request faults, counted only, module names and file
   paths stay out), `modules_load_broken` (boolean;
-  kernel modules requested at boot never load).
+  kernel modules requested at boot never load),
+  `crypttab_problems` (integer; encrypted-drive
+  unlock faults, counted only, target names, device
+  identifiers, and key paths stay out),
+  `crypttab_broken` (boolean; an encrypted drive set
+  to unlock at boot will not unlock as written).
   Reports written before these fields existed load
   with zero and false.
 - `services`: `verdict` (prose), `installed`,

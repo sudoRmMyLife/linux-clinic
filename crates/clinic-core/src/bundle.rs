@@ -601,6 +601,16 @@ pub struct BundleBoot {
     /// never load.
     #[serde(default)]
     pub modules_load_broken: bool,
+    /// Encrypted-drive unlock faults, counted only:
+    /// target names, device identifiers, and key
+    /// paths stay out of the bundle. Additive in
+    /// schema version 1.
+    #[serde(default)]
+    pub crypttab_problems: usize,
+    /// True when an encrypted drive set to unlock
+    /// at boot will not unlock as written.
+    #[serde(default)]
+    pub crypttab_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1204,6 +1214,8 @@ pub fn build_bundle(
         sysctl_broken: b.sysctl_config.state == crate::sysctl_config::SysctlConfigState::Broken,
         modules_load_problems: b.modules_load.fault_count(),
         modules_load_broken: b.modules_load.state == crate::modules_load::ModulesLoadState::Broken,
+        crypttab_problems: b.crypttab.fault_count(),
+        crypttab_broken: b.crypttab.state == crate::crypttab::CrypttabState::Broken,
     };
 
     // Services.
@@ -2036,6 +2048,31 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             kernel_release: Some("6.8.0-45-generic".to_string()),
             detail: "broken".to_string(),
         },
+        crypttab: crate::crypttab::CrypttabSummary {
+            state: crate::crypttab::CrypttabState::Broken,
+            faults: vec![
+                crate::crypttab::CrypttabFault {
+                    kind: crate::crypttab::CrypttabFaultKind::MissingDevice,
+                    line: 1,
+                    target: Some("data".to_string()),
+                    subject: Some("UUID=9999-zzzz".to_string()),
+                    detail: "names a device that is not present.".to_string(),
+                },
+                crate::crypttab::CrypttabFault {
+                    kind: crate::crypttab::CrypttabFaultKind::MissingKeyFile,
+                    line: 2,
+                    target: Some("vault".to_string()),
+                    subject: Some("/etc/luks/vault.key".to_string()),
+                    detail: "names a key file that does not exist.".to_string(),
+                },
+            ],
+            hidden_faults: 0,
+            entries_total: 2,
+            entries_checked: 2,
+            entries_may_be_absent: 0,
+            unjudgeable: 0,
+            detail: "broken".to_string(),
+        },
         unavailable: vec!["firmware phase: not reported".to_string()],
     };
 
@@ -2678,6 +2715,8 @@ mod tests {
         assert_eq!(b.boot.slowest.len(), 3);
         assert_eq!(b.boot.slowest[0].unit, "NetworkManager-wait-online.service");
         assert_eq!(b.boot.failed_total, 2);
+        assert_eq!(b.boot.crypttab_problems, 2);
+        assert!(b.boot.crypttab_broken);
         assert_eq!(b.services.failed_total, 2);
         assert_eq!(b.services.failed[0], "sshd.service");
     }

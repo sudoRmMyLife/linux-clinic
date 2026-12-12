@@ -348,14 +348,31 @@ The checkup scores the same faults (the modules-load
 check) with the repair routes; the clinic never edits
 these files or loads modules itself, because whether
 the driver should be installed, rebuilt, renamed, or
-dropped is the owner's call. Unit start times overlap because units
-start in parallel, so the slowest list is a ranking, not slices
+dropped is the owner's call. Boot also judges the
+encrypted drives set to unlock at boot in
+/etc/crypttab against the devices and key paths
+that exist: a line naming a drive that was
+replaced, a key file that was deleted, or a
+detached header that moved can stall the next boot
+at a passphrase prompt or drop it to an emergency
+shell, so boot names it. nofail and noauto lines,
+an already open target, passphrase and random-key
+fields, and token unlocks stay quiet, and layered
+devices and removable-mount key paths count as
+unjudgeable, never as faults. The checkup scores
+the same faults (the crypttab check) with the
+repair routes; the clinic never edits
+/etc/crypttab itself, because a wrong edit there
+can leave a drive locked at boot, and key file
+contents are never read. Unit start times overlap
+because units start in parallel, so the slowest list is a ranking, not slices
 of the total. Read-only: boot reads systemd's timing records,
 the startup mount list, the firmware boot variables, the
 kernel and early-boot image files in /boot, the sysctl
-configuration files, and the modules-load configuration
+configuration files, the modules-load configuration
 files with the running kernel's module index, and
-changes nothing. For the units that are safe to disable, with
+the encrypted-drive unlock list with the kernel's
+device listings, and changes nothing. For the units that are safe to disable, with
 previews and undo, run
 .BR "clinic check" .
 .TP

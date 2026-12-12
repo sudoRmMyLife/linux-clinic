@@ -1290,6 +1290,16 @@ mod tests {
             "wireguard\nwiregaurd\n",
         )
         .unwrap();
+        // The crypttab summary comes from the same
+        // fixture root: one drive that exists, one
+        // that does not.
+        std::fs::create_dir_all(sysctl_root.path().join("dev/disk/by-uuid")).unwrap();
+        std::fs::write(sysctl_root.path().join("dev/disk/by-uuid/1111-aaaa"), "").unwrap();
+        std::fs::write(
+            sysctl_root.path().join("etc/crypttab"),
+            "root UUID=1111-aaaa none luks\ndata UUID=9999-zzzz /etc/luks/data.key luks\n",
+        )
+        .unwrap();
         let report = boot::collect_from(
             Some("Startup finished in 3.112s (firmware) + 2.001s (loader) + 4.5s (kernel) + 14.9s (userspace) = 24.513s\ngraphical.target reached after 14.213s in userspace.\n"),
             Some("  6.123s cups.service\n  12.0s NetworkManager-wait-online.service\n  500ms dbus.service\n"),
@@ -1354,6 +1364,7 @@ mod tests {
             }),
             crate::sysctl_config::evaluate(sysctl_root.path(), false),
             crate::modules_load::evaluate(sysctl_root.path(), false, "6.12.1-test"),
+            crate::crypttab::evaluate(sysctl_root.path(), false),
             &BootOptions { top: 2 },
         );
         let v = value(&report);
@@ -1380,6 +1391,7 @@ mod tests {
                 "initramfs",
                 "sysctl_config",
                 "modules_load",
+                "crypttab",
                 "unavailable",
             ],
         );
@@ -1524,6 +1536,35 @@ mod tests {
         assert_eq!(module_faults[0]["file"], "/etc/modules-load.d/10-net.conf");
         assert_eq!(module_faults[0]["line"], 2);
         assert_eq!(module_faults[0]["subject"], "wiregaurd");
+        expect_keys(
+            &v["crypttab"],
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "entries_total",
+                "entries_checked",
+                "entries_may_be_absent",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(v["crypttab"]["state"], "broken");
+        assert_eq!(v["crypttab"]["entries_total"], 2);
+        assert_eq!(v["crypttab"]["entries_checked"], 2);
+        assert_eq!(v["crypttab"]["entries_may_be_absent"], 0);
+        assert_eq!(v["crypttab"]["unjudgeable"], 0);
+        let crypttab_faults = v["crypttab"]["faults"].as_array().unwrap();
+        assert_eq!(crypttab_faults.len(), 2);
+        expect_keys(
+            &crypttab_faults[0],
+            &["kind", "line", "target", "subject", "detail"],
+        );
+        assert_eq!(crypttab_faults[0]["kind"], "missing-device");
+        assert_eq!(crypttab_faults[0]["line"], 2);
+        assert_eq!(crypttab_faults[0]["target"], "data");
+        assert_eq!(crypttab_faults[0]["subject"], "UUID=9999-zzzz");
+        assert_eq!(crypttab_faults[1]["kind"], "missing-key-file");
         assert_eq!(problems[0]["kind"], "missing-device");
         assert_eq!(problems[0]["line"], 1);
         assert_eq!(v["schema_version"], 1);
@@ -1584,6 +1625,7 @@ mod tests {
             crate::initramfs::InitramfsSummary::default(),
             crate::sysctl_config::SysctlConfigSummary::default(),
             crate::modules_load::ModulesLoadSummary::default(),
+            crate::crypttab::CrypttabSummary::default(),
             &BootOptions::default(),
         );
         let v = value(&bare);
@@ -1645,6 +1687,15 @@ mod tests {
             value(&crate::modules_load::ModulesLoadFaultKind::IgnoredFile),
             "ignored-file"
         );
+        assert_eq!(value(&crate::crypttab::CrypttabState::Degraded), "degraded");
+        assert_eq!(
+            value(&crate::crypttab::CrypttabFaultKind::MissingKeyFile),
+            "missing-key-file"
+        );
+        assert_eq!(
+            value(&crate::crypttab::CrypttabFaultKind::DuplicateTarget),
+            "duplicate-target"
+        );
     }
 
     #[test]
@@ -1660,6 +1711,7 @@ mod tests {
             crate::initramfs::InitramfsSummary::default(),
             crate::sysctl_config::SysctlConfigSummary::default(),
             crate::modules_load::ModulesLoadSummary::default(),
+            crate::crypttab::CrypttabSummary::default(),
             &BootOptions::default(),
         );
         let mut v = value(&report);
@@ -1670,6 +1722,7 @@ mod tests {
         obj.remove("initramfs");
         obj.remove("sysctl_config");
         obj.remove("modules_load");
+        obj.remove("crypttab");
         obj.insert("future_field".into(), serde_json::json!(7));
         let back: BootReport = serde_json::from_value(v).expect("old boot JSON must load");
         assert_eq!(back.schema_version, 1);
@@ -1699,6 +1752,8 @@ mod tests {
         );
         assert_eq!(back.modules_load.detail, crate::modules_load::NOT_COLLECTED);
         assert!(back.modules_load.kernel_release.is_none());
+        assert_eq!(back.crypttab.state, crate::crypttab::CrypttabState::Unknown);
+        assert_eq!(back.crypttab.detail, crate::crypttab::NOT_COLLECTED);
     }
     // ---- services ---------------------------------------------------------
 
@@ -4350,6 +4405,8 @@ mod tests {
                 "sysctl_broken",
                 "modules_load_problems",
                 "modules_load_broken",
+                "crypttab_problems",
+                "crypttab_broken",
             ],
         );
         assert_eq!(boot["mount_problems"], 0);
@@ -4362,6 +4419,8 @@ mod tests {
         assert_eq!(boot["sysctl_broken"], true);
         assert_eq!(boot["modules_load_problems"], 2);
         assert_eq!(boot["modules_load_broken"], true);
+        assert_eq!(boot["crypttab_problems"], 2);
+        assert_eq!(boot["crypttab_broken"], true);
         assert!(boot["total_seconds"].is_null());
         assert_eq!(boot["partial"], true);
         expect_keys(
@@ -4648,6 +4707,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("modules_load_broken");
+        // Same for the encrypted-drive unlock fields.
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("crypttab_problems");
+        obj["boot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("crypttab_broken");
         // Same for the PAM configuration fields.
         obj["accounts"]
             .as_object_mut()
@@ -4700,6 +4768,8 @@ mod tests {
         assert!(!back.boot.sysctl_broken);
         assert_eq!(back.boot.modules_load_problems, 0);
         assert!(!back.boot.modules_load_broken);
+        assert_eq!(back.boot.crypttab_problems, 0);
+        assert!(!back.boot.crypttab_broken);
         assert_eq!(
             back.services.unit_programs_state,
             crate::unit_programs::UnitProgramsState::Unknown
