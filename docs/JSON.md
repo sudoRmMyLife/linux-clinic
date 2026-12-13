@@ -867,6 +867,7 @@ counts, with null size and version.
 | `sudo_config` | object | visudo's verdict on the sudo rules: whether sudo accepts its own configuration. The sudo-config check scores it. Reports written before the field existed load with the unknown default |
 | `pam_config` | object | Whether the PAM sign-in stacks name modules and included files that exist. The pam-config check scores it. Reports written before the field existed load with the unknown default |
 | `sysusers` | object | Whether the sysusers rules name types, accounts, ids, and shells systemd can apply. The sysusers check scores it. Additive in schema version 1: reports written before the field existed load with the not-collected summary |
+| `login_config` | object | Whether the account lookup sources name modules that exist and the new-account defaults are values their readers can apply. The login-config check scores it. Additive in schema version 1: reports written before the field existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
 Nested objects:
@@ -964,6 +965,26 @@ Nested objects:
   means the rules could not be judged (a container, a
   config file that could not be read, or the summary
   was not collected), and never claims a clean bill.
+- `login_config`: `state` (`healthy`, `broken`, or
+  `unknown`), `faults` (proven faults in file and line
+  order, at most 10), `hidden_faults` (faults beyond
+  the cap), `entries_checked`, `files_checked`,
+  `unjudgeable` (fields that could not be judged
+  either way), `detail` (the verdict in plain words).
+  Each fault carries `kind` (`malformed-line`,
+  `duplicate-database`, `empty-sources`,
+  `missing-module`, `bad-action`, `bad-value`, or
+  `inverted-range`), `file`, `line` (or null),
+  `subject` (the database, source, or key the fault
+  is about, or null), and `detail`. `healthy` means
+  every judged source names a module that exists and
+  every judged default is a value its reader can
+  apply, or neither file is written; `broken` means
+  a written setting never takes effect; `unknown`
+  means the settings could not be judged (a
+  container, a config file that could not be read, or
+  the summary was not collected), and never claims a
+  clean bill.
 - `failed_logins`: `sampled` (failed attempts in the records
   read), `sample_limit` (how many recent records are read at
   most), `top_user` (account the most failures aimed at, or
@@ -1715,7 +1736,11 @@ Nested objects:
   faults, count only; older reports load as 0),
   `sysusers_problems` (proven sysusers faults, count
   only; older reports load as 0), `sysusers_broken`
-  (boolean; older reports load as false).
+  (boolean; older reports load as false),
+  `login_config_problems` (proven account setting
+  faults, count only; older reports load as 0),
+  `login_config_broken` (boolean; older reports load
+  as false).
   Counts only: no account name appears anywhere in the
   bundle.
 - `scheduled`: `verdict` (prose), `timers`,

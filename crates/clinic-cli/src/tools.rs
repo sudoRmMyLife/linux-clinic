@@ -19,6 +19,7 @@ use clinic_core::history::HistoryReport;
 use clinic_core::hwhealth::{HealthVerdict, TempState};
 use clinic_core::jobs::{AttentionKind, CronSource, JobsReport, TimerJob};
 use clinic_core::logdigest::{priority_label, LogDigest};
+use clinic_core::login_config::{LoginConfigState, LoginConfigSummary};
 use clinic_core::name_lookups::{LocalhostState, LookupState, NameLookupSummary};
 use clinic_core::net::NetReport;
 use clinic_core::package_state::{PackageStateKind, PackageStateSummary};
@@ -1370,6 +1371,47 @@ fn render_sysusers(sysusers: &SysusersSummary) -> String {
     out
 }
 
+fn render_login_config(login_config: &LoginConfigSummary) -> String {
+    if login_config.detail == clinic_core::login_config::NOT_COLLECTED {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("Account settings (can accounts be found, and what defaults do new ones get?):\n");
+    let headline = match login_config.state {
+        LoginConfigState::Healthy => "healthy".to_string(),
+        LoginConfigState::Broken => {
+            let count = login_config.fault_count();
+            if count == 1 {
+                "1 proven fault; an account lookup source or a new-account default does not work as written until it is repaired".to_string()
+            } else {
+                format!("{count} proven faults; account lookup sources or new-account defaults do not work as written until they are repaired")
+            }
+        }
+        LoginConfigState::Unknown => "could not be verified".to_string(),
+    };
+    out.push_str(&format!("  {}.\n", headline));
+    for fault in &login_config.faults {
+        let at = match fault.line {
+            Some(line) => format!("{} line {}", fault.file, line),
+            None => fault.file.clone(),
+        };
+        out.push_str(&format!("  - {}: {}\n", at, fault.detail));
+    }
+    if login_config.hidden_faults > 0 {
+        out.push_str(&format!(
+            "  - and {} more in the same state\n",
+            login_config.hidden_faults
+        ));
+    }
+    if login_config.state == LoginConfigState::Broken {
+        out.push_str(
+            "  `clinic check` names the exact repair; a wrong edit to the account sources can lock every account out, so the clinic does not edit these files itself.\n",
+        );
+    }
+    out.push_str(&format!("  {}\n\n", login_config.detail));
+    out
+}
+
 fn render_package_state(state: &PackageStateSummary) -> String {
     let mut out = String::new();
     out.push_str("Package state (can the package manager still work?):\n");
@@ -1471,6 +1513,7 @@ pub fn render_users(report: &UsersReport) -> String {
     out.push_str(&render_sudo_config(&report.sudo_config));
     out.push_str(&render_pam_config(&report.pam_config));
     out.push_str(&render_sysusers(&report.sysusers));
+    out.push_str(&render_login_config(&report.login_config));
 
     if !report.users.is_empty() {
         out.push_str("Personal accounts (and root):\n");
@@ -3639,6 +3682,14 @@ pub fn render_bundle(report: &BundleReport) -> String {
             a.sysusers_problems
         ));
     }
+    if a.login_config_problems == 0 {
+        out.push_str("- Account settings: no problems found\n");
+    } else {
+        out.push_str(&format!(
+            "- Account settings: {} problem(s); an account lookup source or a new-account default does not work as written\n",
+            a.login_config_problems
+        ));
+    }
     out.push('\n');
 
     // Scheduled jobs.
@@ -4625,6 +4676,22 @@ mod tests {
             unjudgeable: 0,
             detail: "the sysusers configuration has 1 fault.".to_string(),
         };
+        report.login_config = clinic_core::login_config::LoginConfigSummary {
+            state: LoginConfigState::Broken,
+            faults: vec![clinic_core::login_config::LoginConfigFault {
+                kind: clinic_core::login_config::LoginConfigFaultKind::MissingModule,
+                file: "/etc/nsswitch.conf".to_string(),
+                line: Some(1),
+                subject: Some("sss".to_string()),
+                detail: "the passwd line names the sss source, but its module file is gone."
+                    .to_string(),
+            }],
+            hidden_faults: 0,
+            entries_checked: 6,
+            files_checked: 2,
+            unjudgeable: 0,
+            detail: "the account settings have 1 fault.".to_string(),
+        };
         let text = render_users(&report);
         assert!(
             text.contains("who can log in, and who holds the keys"),
@@ -4684,6 +4751,19 @@ mod tests {
             text
         );
         assert!(text.contains("/etc/sysusers.d/app.conf line 2"), "{}", text);
+        assert!(
+            text.contains(
+                "Account settings (can accounts be found, and what defaults do new ones get?):"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("1 proven fault; an account lookup source"),
+            "{}",
+            text
+        );
+        assert!(text.contains("/etc/nsswitch.conf line 1"), "{}", text);
     }
 
     #[test]
@@ -5430,7 +5510,9 @@ mod tests {
                 "pam_config_state": "broken",
                 "pam_config_faults": 2,
                 "sysusers_problems": 2,
-                "sysusers_broken": true
+                "sysusers_broken": true,
+                "login_config_problems": 2,
+                "login_config_broken": true
             },
             "scheduled": {
                 "verdict": "Worth a look",
@@ -5586,6 +5668,13 @@ mod tests {
         assert!(
             text.contains(
                 "System accounts (sysusers): 2 problem(s); system accounts or groups systemd should create at boot are not created as written"
+            ),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains(
+                "Account settings: 2 problem(s); an account lookup source or a new-account default does not work as written"
             ),
             "{}",
             text

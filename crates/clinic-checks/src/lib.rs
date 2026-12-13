@@ -39,6 +39,7 @@ pub mod kernel_modules;
 pub mod kernel_settings;
 pub(crate) mod kernel_versions;
 pub mod kernels;
+pub mod login_config;
 pub mod logrotate;
 pub mod memory_errors;
 pub mod modules_load;
@@ -149,6 +150,7 @@ pub fn all_checks() -> Vec<Box<dyn Check>> {
         Box::new(sudo_config::SudoConfigCheck),
         Box::new(pam_config::PamConfigCheck),
         Box::new(sysusers::SysusersCheck),
+        Box::new(login_config::LoginConfigCheck),
         Box::new(ssh_server::SshServerCheck),
         Box::new(suid::SuidBinariesCheck),
         Box::new(system_files::SystemFilesCheck),

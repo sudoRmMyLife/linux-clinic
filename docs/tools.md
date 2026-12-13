@@ -552,6 +552,16 @@ them can log in, and who can administer it. It reports:
   account, a missing login shell, or a rules file
   systemd never reads mean the account is not created
   as written; the sysusers check scores that state.
+- **Account settings**: whether the account lookup
+  sources in /etc/nsswitch.conf name modules that
+  exist and the new-account defaults in
+  /etc/login.defs are values their readers can
+  apply. A removed directory client still named as
+  a source, a database written twice, an empty id
+  range, or a mistyped default mean accounts are
+  found and made some other way than the files
+  describe; the login-config check scores that
+  state.
 
 Password hashes are never read into the report. Each account
 carries only a status (set, locked, empty, or unknown), from

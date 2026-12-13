@@ -521,6 +521,15 @@ shell that is gone, or a rules file systemd never
 reads mean the account is not created as written,
 and the sysusers check in
 .BR "clinic check"
+scores that state. The report also judges the
+account lookup sources in /etc/nsswitch.conf and
+the new-account defaults in /etc/login.defs: a
+source whose module file is gone, a database
+written twice, an empty id range, or a mistyped
+default mean accounts are found and made some
+other way than the files describe, and the
+login-config check in
+.BR "clinic check"
 scores that state. Read-only: users reads the local
 account files (/etc/passwd, /etc/group, /etc/shadow,
 /etc/login.defs, the sudo rules, the PAM files under

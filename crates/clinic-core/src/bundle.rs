@@ -769,6 +769,18 @@ pub struct BundleAccounts {
     /// loads as false.
     #[serde(default)]
     pub sysusers_broken: bool,
+    /// Account setting faults, counted only: source
+    /// names, keys, and file paths stay out of the
+    /// bundle. Additive in schema version 1; older
+    /// JSON loads as 0.
+    #[serde(default)]
+    pub login_config_problems: usize,
+    /// True when an account lookup source or a
+    /// new-account default does not work as written.
+    /// Additive in schema version 1; older JSON
+    /// loads as false.
+    #[serde(default)]
+    pub login_config_broken: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1340,6 +1352,8 @@ pub fn build_bundle(
         pam_config_faults: u.pam_config.fault_count(),
         sysusers_problems: u.sysusers.fault_count(),
         sysusers_broken: u.sysusers.state == crate::sysusers::SysusersState::Broken,
+        login_config_problems: u.login_config.fault_count(),
+        login_config_broken: u.login_config.state == crate::login_config::LoginConfigState::Broken,
     };
 
     // Scheduled jobs.
@@ -2392,6 +2406,21 @@ pub(crate) fn fixture_reports() -> FixtureReports {
             files_checked: 2,
             unjudgeable: 0,
             detail: "the sysusers configuration has 2 faults.".to_string(),
+        },
+        login_config: crate::login_config::LoginConfigSummary {
+            state: crate::login_config::LoginConfigState::Broken,
+            faults: vec![crate::login_config::LoginConfigFault {
+                kind: crate::login_config::LoginConfigFaultKind::MissingModule,
+                file: "/etc/nsswitch.conf".to_string(),
+                line: Some(1),
+                subject: Some("sss".to_string()),
+                detail: "the passwd line names the sss source, but its module file is gone.".to_string(),
+            }],
+            hidden_faults: 1,
+            entries_checked: 6,
+            files_checked: 2,
+            unjudgeable: 0,
+            detail: "the account settings have 2 faults.".to_string(),
         },
         unavailable: vec![],
     };

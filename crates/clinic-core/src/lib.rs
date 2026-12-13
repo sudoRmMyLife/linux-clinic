@@ -73,6 +73,12 @@
 //!   the sysusers check scores and the users tool
 //!   carries, judging each line against the types,
 //!   names, ids, and accounts that exist.
+//!   `login_config` reads the account lookup sources
+//!   and new-account defaults the login-config check
+//!   scores and the users tool carries, judging each
+//!   source against the module files that exist and
+//!   each default against the values its reader can
+//!   apply.
 //!   `logrotate` reads the log rotation rules the
 //!   logrotate check scores and the logs tool
 //!   carries, judging each named log path, include,
@@ -114,6 +120,7 @@ pub mod jobs;
 #[cfg(test)]
 mod json_contract;
 pub mod logdigest;
+pub mod login_config;
 pub mod logrotate;
 pub mod modules_load;
 pub mod mount_table;
@@ -166,6 +173,9 @@ pub use hwhealth::{
 pub use initramfs::{collect_initramfs, InitramfsFaultKind, InitramfsState, InitramfsSummary};
 pub use jobs::{collect_jobs, JobsOptions, JobsReport};
 pub use logdigest::{collect_logs, LogDigest, LogOptions};
+pub use login_config::{
+    collect_login_config, LoginConfigFaultKind, LoginConfigState, LoginConfigSummary,
+};
 pub use logrotate::{collect_logrotate, LogrotateFaultKind, LogrotateState, LogrotateSummary};
 pub use modules_load::{
     collect_modules_load, ModulesLoadFaultKind, ModulesLoadState, ModulesLoadSummary,

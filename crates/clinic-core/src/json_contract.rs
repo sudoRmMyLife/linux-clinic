@@ -2477,6 +2477,22 @@ mod tests {
             unjudgeable: 1,
             detail: "the sysusers configuration has 1 fault.".to_string(),
         };
+        report.login_config = crate::login_config::LoginConfigSummary {
+            state: crate::login_config::LoginConfigState::Broken,
+            faults: vec![crate::login_config::LoginConfigFault {
+                kind: crate::login_config::LoginConfigFaultKind::MissingModule,
+                file: "/etc/nsswitch.conf".to_string(),
+                line: Some(1),
+                subject: Some("sss".to_string()),
+                detail: "the passwd line names the sss source, but its module file is gone."
+                    .to_string(),
+            }],
+            hidden_faults: 0,
+            entries_checked: 6,
+            files_checked: 2,
+            unjudgeable: 1,
+            detail: "the account settings have 1 fault.".to_string(),
+        };
         let v = value(&report);
         expect_keys(
             &v,
@@ -2506,6 +2522,7 @@ mod tests {
                 "sudo_config",
                 "pam_config",
                 "sysusers",
+                "login_config",
                 "unavailable",
             ],
         );
@@ -2589,6 +2606,39 @@ mod tests {
         assert_eq!(sysusers_faults[0]["file"], "/etc/sysusers.d/app.conf");
         assert_eq!(sysusers_faults[0]["line"], 2);
         assert_eq!(sysusers_faults[0]["subject"], "goneuser");
+
+        // The login-config summary rides along the
+        // same way: state, the proven faults with
+        // file, line, and subject, the counts, and
+        // the detail line.
+        let login_config = &v["login_config"];
+        expect_keys(
+            login_config,
+            &[
+                "state",
+                "faults",
+                "hidden_faults",
+                "entries_checked",
+                "files_checked",
+                "unjudgeable",
+                "detail",
+            ],
+        );
+        assert_eq!(login_config["state"], "broken");
+        assert_eq!(login_config["hidden_faults"], 0);
+        assert_eq!(login_config["entries_checked"], 6);
+        assert_eq!(login_config["files_checked"], 2);
+        assert_eq!(login_config["unjudgeable"], 1);
+        let login_faults = login_config["faults"].as_array().unwrap();
+        assert_eq!(login_faults.len(), 1);
+        expect_keys(
+            &login_faults[0],
+            &["kind", "file", "line", "subject", "detail"],
+        );
+        assert_eq!(login_faults[0]["kind"], "missing-module");
+        assert_eq!(login_faults[0]["file"], "/etc/nsswitch.conf");
+        assert_eq!(login_faults[0]["line"], 1);
+        assert_eq!(login_faults[0]["subject"], "sss");
 
         // Users sort by user id, then name; optional fields
         // are null, never absent.
@@ -2732,6 +2782,19 @@ mod tests {
         assert!(back.sysusers.faults.is_empty());
         assert_eq!(back.sysusers.detail, crate::sysusers::NOT_COLLECTED);
 
+        // Reports written before the login_config
+        // field existed load with the unknown
+        // default.
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("login_config");
+        let back: UsersReport = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            back.login_config.state,
+            crate::login_config::LoginConfigState::Unknown
+        );
+        assert!(back.login_config.faults.is_empty());
+        assert_eq!(back.login_config.detail, crate::login_config::NOT_COLLECTED);
+
         // Without readable sudo rules the passwordless
         // fields are null, never absent, and rights come
         // from the administrator groups.
@@ -2827,6 +2890,29 @@ mod tests {
         assert_eq!(value(&SysusersFaultKind::IdConflict), "id-conflict");
         assert_eq!(value(&SysusersFaultKind::MissingShell), "missing-shell");
         assert_eq!(value(&SysusersFaultKind::IgnoredFile), "ignored-file");
+        use crate::login_config::{LoginConfigFaultKind, LoginConfigState};
+        assert_eq!(value(&LoginConfigState::Healthy), "healthy");
+        assert_eq!(value(&LoginConfigState::Broken), "broken");
+        assert_eq!(value(&LoginConfigState::Unknown), "unknown");
+        assert_eq!(
+            value(&LoginConfigFaultKind::MalformedLine),
+            "malformed-line"
+        );
+        assert_eq!(
+            value(&LoginConfigFaultKind::DuplicateDatabase),
+            "duplicate-database"
+        );
+        assert_eq!(value(&LoginConfigFaultKind::EmptySources), "empty-sources");
+        assert_eq!(
+            value(&LoginConfigFaultKind::MissingModule),
+            "missing-module"
+        );
+        assert_eq!(value(&LoginConfigFaultKind::BadAction), "bad-action");
+        assert_eq!(value(&LoginConfigFaultKind::BadValue), "bad-value");
+        assert_eq!(
+            value(&LoginConfigFaultKind::InvertedRange),
+            "inverted-range"
+        );
     }
 
     // ---- hardware ---------------------------------------------------------
@@ -4744,6 +4830,8 @@ mod tests {
                 "pam_config_faults",
                 "sysusers_problems",
                 "sysusers_broken",
+                "login_config_problems",
+                "login_config_broken",
             ],
         );
         assert_eq!(v["accounts"]["administrators"], 2);
@@ -4754,6 +4842,8 @@ mod tests {
         assert_eq!(v["accounts"]["pam_config_faults"], 1);
         assert_eq!(v["accounts"]["sysusers_problems"], 2);
         assert_eq!(v["accounts"]["sysusers_broken"], true);
+        assert_eq!(v["accounts"]["login_config_problems"], 2);
+        assert_eq!(v["accounts"]["login_config_broken"], true);
         assert_eq!(v["accounts"]["failed_logins_sampled"], 73);
 
         let scheduled = &v["scheduled"];
@@ -4981,6 +5071,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("sysusers_broken");
+        // Same for the account setting fields.
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("login_config_problems");
+        obj["accounts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("login_config_broken");
         // Same for the log rotation fields.
         obj["errors"]
             .as_object_mut()
@@ -5029,6 +5128,8 @@ mod tests {
         assert_eq!(back.accounts.pam_config_faults, 0);
         assert_eq!(back.accounts.sysusers_problems, 0);
         assert!(!back.accounts.sysusers_broken);
+        assert_eq!(back.accounts.login_config_problems, 0);
+        assert!(!back.accounts.login_config_broken);
         assert_eq!(back.boot.initramfs_problems, 0);
         assert!(!back.boot.initramfs_broken);
         assert_eq!(back.boot.sysctl_problems, 0);

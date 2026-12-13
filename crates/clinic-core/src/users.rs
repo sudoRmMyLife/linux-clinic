@@ -39,7 +39,9 @@
 //! the PAM sign-in stacks name pieces that exist (the
 //! pam_config summary), and whether the system account
 //! rules create the accounts they promise (the sysusers
-//! summary): rights read
+//! summary), and whether the account lookup sources and
+//! new-account defaults still match this machine (the
+//! login_config summary): rights read
 //! from rules sudo refuses to parse are rights nobody can
 //! use, so a broken configuration is named here and scored
 //! by the matching check.
@@ -48,6 +50,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::login_config::{LoginConfigState, LoginConfigSummary};
 use crate::pam_config::{PamConfigState, PamConfigSummary};
 use crate::sudo_config::{SudoConfigState, SudoConfigSummary};
 use crate::sys;
@@ -305,6 +308,13 @@ pub struct UsersReport {
     /// default.
     #[serde(default)]
     pub sysusers: SysusersSummary,
+    /// Whether the account lookup sources name modules
+    /// that exist and the new-account defaults are
+    /// values their readers can apply. The login-config
+    /// check scores it. Older reports without the field
+    /// load with the unknown default.
+    #[serde(default)]
+    pub login_config: LoginConfigSummary,
     /// Parts that could not be read on this system, with the
     /// reason.
     pub unavailable: Vec<String>,
@@ -495,6 +505,27 @@ pub fn collect_users() -> UsersReport {
                 text: format!(
                     "System account rules (sysusers) do not create what they promise: {} The accounts below may look complete, but accounts these rules should create at boot are not created as written until the rules are repaired.",
                     report.sysusers.detail
+                ),
+            },
+        );
+        if report.verdict != "No account data" {
+            report.verdict = "Worth a look".to_string();
+        }
+    }
+
+    // The login-config verdict rides along the same
+    // way: these settings decide whether the accounts
+    // below can be found at all, and what defaults a
+    // new account would get.
+    report.login_config = crate::login_config::collect_login_config();
+    if report.login_config.state == LoginConfigState::Broken {
+        report.notes.insert(
+            0,
+            Note {
+                level: NoteLevel::Look,
+                text: format!(
+                    "Account settings do not work as written: {} The accounts below are what the local files say, but lookups and new accounts follow the sources and defaults above until they are repaired.",
+                    report.login_config.detail
                 ),
             },
         );
@@ -1697,6 +1728,7 @@ pub fn collect_from(input: UsersInput, probes: &UserProbes) -> UsersReport {
         sudo_config: SudoConfigSummary::default(),
         pam_config: PamConfigSummary::default(),
         sysusers: SysusersSummary::default(),
+        login_config: LoginConfigSummary::default(),
         unavailable,
     }
 }
