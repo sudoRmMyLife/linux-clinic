@@ -85,7 +85,7 @@ cargo deb -p clinic          # Debian/Ubuntu, needs cargo-deb
 cargo generate-rpm -p crates/clinic-cli # Fedora/RHEL, needs cargo-generate-rpm
 ```
 
-0.7.0 covers the Arch, Debian/Ubuntu, Fedora, SUSE and Alpine families (pacman/apt/dnf/zypper/apk aware, including old-kernel cleanup rules for each), with the full test suite and a live checkup run in CI containers for Debian, Ubuntu, Arch, Fedora, openSUSE and Alpine. Static musl binaries for x86_64 and aarch64.
+The current release covers the Arch, Debian/Ubuntu, Fedora, SUSE and Alpine families (pacman/apt/dnf/zypper/apk aware, including old-kernel cleanup rules for each), with the full test suite and a live checkup run in CI containers for Debian, Ubuntu, Arch, Fedora, openSUSE and Alpine. Static musl binaries for x86_64 and aarch64.
 
 ## Usage
 

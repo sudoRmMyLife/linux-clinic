@@ -7,6 +7,7 @@ authors.workspace = true
 repository.workspace = true
 description = "Terminal UI for Linux Clinic, the Linux health check and system cleaner (ratatui)"
 homepage.workspace = true
+documentation.workspace = true
 keywords = ["linux", "tui", "diagnostics", "health"]
 categories = ["command-line-utilities", "os"]
 

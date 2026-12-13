@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation.workspace = true
 description = "Linux health check and system cleaner: 0-100 health score, disk cleanup, boot-time fixes, failed-service diagnosis. Dry-run fixes with undo. Rust TUI."
 keywords = ["linux", "tui", "diagnostics", "health", "cli"]
 categories = ["command-line-utilities", "os"]

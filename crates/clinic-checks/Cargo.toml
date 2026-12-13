@@ -7,6 +7,7 @@ authors.workspace = true
 repository.workspace = true
 description = "Diagnostic checks for Linux Clinic, the Linux health check: disk, boot, services, hygiene, packages"
 homepage.workspace = true
+documentation.workspace = true
 keywords = ["linux", "diagnostics", "health", "cli"]
 categories = ["command-line-utilities", "os"]
 

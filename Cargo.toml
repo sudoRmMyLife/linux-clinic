@@ -14,6 +14,7 @@ license = "MIT"
 authors = ["Mehdi Rajabi"]
 repository = "https://github.com/sudoRmMyLife/linux-clinic"
 homepage = "https://linux-clinic.vercel.app"
+documentation = "https://linux-clinic.vercel.app/docs"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
