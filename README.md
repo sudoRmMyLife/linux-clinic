@@ -78,7 +78,7 @@ cargo install clinic
 
 Builds from source; needs a Rust toolchain. The crate lives at [crates.io/crates/clinic](https://crates.io/crates/clinic).
 
-**GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify the SHA-256, and put `clinic` on your PATH.
+**GitHub releases:** download the tarball for your architecture from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases), verify it by hand with `sha256sum -c clinic-*.tar.gz.sha256`, and put `clinic` on your PATH. Releases after 0.9.0 also carry a build provenance attestation: `gh attestation verify clinic-*.tar.gz --repo sudoRmMyLife/linux-clinic` proves the bytes were built by this repo's release workflow from the tagged source. See [SECURITY.md](SECURITY.md) for every verification route.
 
 **Packages (.deb, .rpm, AUR):** package definitions for Debian/Ubuntu, Fedora/RHEL and Arch live in [packaging/](packaging/README.md). The .deb and .rpm are attached to each GitHub release next to the tarballs. The Arch PKGBUILD and .SRCINFO are ready under `packaging/aur/`, but the AUR submission itself is still pending, so Arch users build locally with `makepkg -si` for now. To build a package yourself:
 
