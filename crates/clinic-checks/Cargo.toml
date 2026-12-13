@@ -12,7 +12,7 @@ keywords = ["linux", "diagnostics", "health", "cli"]
 categories = ["command-line-utilities", "os"]
 
 [dependencies]
-clinic-core = { path = "../clinic-core", version = "0.9.0" }
+clinic-core = { path = "../clinic-core", version = "1.0.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

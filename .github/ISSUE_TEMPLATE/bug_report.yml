@@ -13,7 +13,7 @@ body:
     attributes:
       label: Clinic version
       description: Output of `clinic --version`
-      placeholder: "clinic 0.3.0"
+      placeholder: "clinic 1.0.0"
     validations:
       required: true
   - type: input
