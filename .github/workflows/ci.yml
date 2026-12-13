@@ -13,7 +13,7 @@ jobs:
     name: Test & lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -91,7 +91,7 @@ jobs:
             echo "setup attempt failed; retrying in 30 seconds"
             sleep 30
           done
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Rust is installed with rustup through sh, not the
       # rust-toolchain action: that action runs its steps with
       # bash, and the Tumbleweed container exec cannot resolve
@@ -126,7 +126,7 @@ jobs:
     name: Build packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install packaging tools
@@ -152,7 +152,7 @@ jobs:
     name: Dependency audit (RustSec)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
