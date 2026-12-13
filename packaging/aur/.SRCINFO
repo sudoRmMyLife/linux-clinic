@@ -11,6 +11,6 @@ pkgbase = linux-clinic
 	depends = glibc
 	optdepends = smartmontools: drive health checks from SMART data
 	source = linux-clinic-1.0.0.tar.gz::https://github.com/sudoRmMyLife/linux-clinic/archive/refs/tags/v1.0.0.tar.gz
-	sha256sums = 147f8a233dedbe0202cc7254e1e6ee31bb967ede60cef02d0813537efe50abf0
+	sha256sums = 6fb177ee1f6f1f4232f8dd95779b0e2e164153d5b0889dbc0c41dda7974ec66c
 
 pkgname = linux-clinic
