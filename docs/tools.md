@@ -353,11 +353,14 @@ time. It reports:
   is the owner's call.
 - **Encrypted drives (/etc/crypttab)**: the drives
   set to unlock at boot, judged against the devices
-  and key paths that exist. A line naming a drive
-  that was replaced, a key file that was deleted,
-  or a detached header that moved stalls or fails
-  the next boot, so boot names them beside the
-  timing they were meant to unlock at. `nofail` and
+  and key paths that exist, and the permission bits
+  that keep a key file private. A line naming a
+  drive that was replaced, a key file that was
+  deleted, or a detached header that moved stalls
+  or fails the next boot, and a key file other
+  accounts can read defeats the encryption for
+  anyone with a shell, so boot names them beside
+  the timing they were meant to unlock at. `nofail` and
   `noauto` lines, an already open target, passphrase
   and random-key fields, and token unlocks stay
   quiet, and layered devices and removable-mount
@@ -367,7 +370,10 @@ time. It reports:
   faults with the repair routes; the clinic never
   edits /etc/crypttab itself, because a wrong edit
   there can leave a drive locked at boot, and key
-  file contents are never read.
+  file contents are never read. Its one automatic
+  fix tightens a loose key file's permissions,
+  removing the group and other bits, with an undo
+  that restores the old mode.
 
 Boot reads systemd's own timing records (`systemd-analyze time`,
 `blame`, and `critical-chain`, plus `systemctl` for the system

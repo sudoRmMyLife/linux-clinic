@@ -373,11 +373,14 @@ and which side is wrong is the owner's call. Boot
 also judges the encrypted drives set to unlock at
 boot in
 /etc/crypttab against the devices and key paths
-that exist: a line naming a drive that was
+that exist, and the permission bits that keep a
+key file private: a line naming a drive that was
 replaced, a key file that was deleted, or a
 detached header that moved can stall the next boot
 at a passphrase prompt or drop it to an emergency
-shell, so boot names it. nofail and noauto lines,
+shell, and a key file other accounts can read
+defeats the encryption for anyone with a shell, so
+boot names it. nofail and noauto lines,
 an already open target, passphrase and random-key
 fields, and token unlocks stay quiet, and layered
 devices and removable-mount key paths count as
@@ -386,7 +389,10 @@ the same faults (the crypttab check) with the
 repair routes; the clinic never edits
 /etc/crypttab itself, because a wrong edit there
 can leave a drive locked at boot, and key file
-contents are never read. Unit start times overlap
+contents are never read. Its one automatic fix
+tightens a loose key file's permissions, removing
+the group and other bits, with an undo that
+restores the old mode. Unit start times overlap
 because units start in parallel, so the slowest list is a ranking, not slices
 of the total. Read-only: boot reads systemd's timing records,
 the startup mount list, the firmware boot variables, the

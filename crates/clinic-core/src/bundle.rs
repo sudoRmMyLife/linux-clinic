@@ -2093,6 +2093,8 @@ pub(crate) fn fixture_reports() -> FixtureReports {
                     line: 1,
                     target: Some("data".to_string()),
                     subject: Some("UUID=9999-zzzz".to_string()),
+                    mode: None,
+                    exposure: None,
                     detail: "names a device that is not present.".to_string(),
                 },
                 crate::crypttab::CrypttabFault {
@@ -2100,6 +2102,8 @@ pub(crate) fn fixture_reports() -> FixtureReports {
                     line: 2,
                     target: Some("vault".to_string()),
                     subject: Some("/etc/luks/vault.key".to_string()),
+                    mode: None,
+                    exposure: None,
                     detail: "names a key file that does not exist.".to_string(),
                 },
             ],

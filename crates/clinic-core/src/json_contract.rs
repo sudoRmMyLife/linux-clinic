@@ -1790,6 +1790,45 @@ mod tests {
             "missing-key-file"
         );
         assert_eq!(
+            value(&crate::crypttab::CrypttabFaultKind::LooseKeyFile),
+            "loose-key-file"
+        );
+        assert_eq!(
+            value(&crate::crypttab::CrypttabKeyExposure::Everyone),
+            "everyone"
+        );
+        assert_eq!(value(&crate::crypttab::CrypttabKeyExposure::Group), "group");
+        assert_eq!(
+            value(&crate::crypttab::CrypttabKeyExposure::NotExposed),
+            "not-exposed"
+        );
+        // A fault written before the mode and exposure
+        // fields existed loads with both unset, and a
+        // loose key fault carries them.
+        let old: crate::crypttab::CrypttabFault = serde_json::from_value(serde_json::json!({
+            "kind": "missing-key-file",
+            "line": 1,
+            "target": "data",
+            "subject": "/etc/luks/data.key",
+            "detail": "gone"
+        }))
+        .unwrap();
+        assert_eq!(old.mode, None);
+        assert_eq!(old.exposure, None);
+        let loose = serde_json::to_value(crate::crypttab::CrypttabFault {
+            kind: crate::crypttab::CrypttabFaultKind::LooseKeyFile,
+            line: 1,
+            target: Some("data".to_string()),
+            subject: Some("/etc/luks/data.key".to_string()),
+            mode: Some(0o644),
+            exposure: Some(crate::crypttab::CrypttabKeyExposure::Everyone),
+            detail: "loose".to_string(),
+        })
+        .unwrap();
+        assert_eq!(loose["kind"], "loose-key-file");
+        assert_eq!(loose["mode"], 0o644);
+        assert_eq!(loose["exposure"], "everyone");
+        assert_eq!(
             value(&crate::crypttab::CrypttabFaultKind::DuplicateTarget),
             "duplicate-target"
         );

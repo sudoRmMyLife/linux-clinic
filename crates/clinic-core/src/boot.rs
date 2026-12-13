@@ -946,7 +946,7 @@ pub fn collect_from(
         CrypttabState::Degraded => notes.push(Note {
             level: NoteLevel::Watch,
             text: format!(
-                "The encrypted-drive unlock list (/etc/crypttab) has {} problem(s) worth fixing before they surprise a boot: an unlock the list promises will not happen as written.",
+                "The encrypted-drive unlock list (/etc/crypttab) has {} problem(s) worth fixing: a line or a key file it names needs attention.",
                 crypttab.fault_count()
             ),
         }),
@@ -956,7 +956,7 @@ pub fn collect_from(
             if crypttab.entries_total > 0 {
                 notes.push(Note {
                     level: NoteLevel::Good,
-                    text: "Every judged encrypted drive in /etc/crypttab names a device and key paths that exist, so the unlocks the next boot promises are unlocks it can keep.".to_string(),
+                    text: "Every judged encrypted drive in /etc/crypttab names a device and key paths that exist, with any key files private, so the unlocks the next boot promises are unlocks it can keep.".to_string(),
                 });
             }
         }

@@ -51,6 +51,32 @@
 //!   itself unjudgeable, because something else
 //!   supplies the key. Key file contents are never
 //!   read, only whether the file is there.
+//! - A key file that exists is also judged by its
+//!   permission bits, the way the swap-perms and
+//!   credential-perms checks judge their files: only
+//!   provable exposure scores at full weight. A key
+//!   counts as exposed to everyone when others hold
+//!   read or write on it and every folder above it
+//!   lets others through. Group exposure needs the
+//!   same traversal for the file's group, and a group
+//!   that provably has no other members does not
+//!   count as exposure at all. A loose mode a private
+//!   folder currently shields still reports, at the
+//!   lowest weight, because tightening it keeps the
+//!   key private if the folder permissions or the
+//!   group membership ever change. A key file any
+//!   local account can read defeats the encryption
+//!   for anyone with a shell: the copy opens the
+//!   drive from anywhere. Only the key file itself
+//!   is judged this way. A detached header is not a
+//!   secret, an unlock script has to be executable
+//!   to run, and a key named on a device node is
+//!   managed by udev, so none of those are judged by
+//!   mode. A key file behind a folder the clinic
+//!   cannot look into counts as unjudgeable, never
+//!   as missing: the folder already blocks other
+//!   accounts, and the mode behind it cannot be
+//!   proven from here.
 //! - Two lines claiming the same target name, and a
 //!   line with the wrong shape (fewer than two or
 //!   more than four fields, or a target name holding
@@ -104,8 +130,9 @@ pub enum CrypttabState {
     /// paths that exist, or no drives are listed.
     Healthy,
     /// Something is off but the boot should still
-    /// finish: a duplicate target name or a line
-    /// that cannot be read.
+    /// finish: a duplicate target name, a line that
+    /// cannot be read, or a key file other accounts
+    /// can reach.
     Degraded,
     /// A drive the boot unlocks is missing, or the
     /// key, header, or script that opens it is, so
@@ -153,6 +180,34 @@ pub enum CrypttabFaultKind {
     /// or more than four fields, or a target name
     /// holding a slash.
     UnreadableLine,
+    /// The key file the line names exists, but its
+    /// permission bits let other accounts read or
+    /// change it, or would if a folder above it or
+    /// its group membership ever changed. The
+    /// `exposure` field says which.
+    LooseKeyFile,
+}
+
+/// How far a loose key file's permission bits reach,
+/// judged the way the swap-perms and
+/// credential-perms checks judge exposure: mode bits
+/// plus every folder above the file letting that
+/// class through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CrypttabKeyExposure {
+    /// Others hold read or write on the file and
+    /// every folder above it lets others through.
+    Everyone,
+    /// The file's group holds read or write, every
+    /// folder above it lets that group through, and
+    /// the group is not provably private.
+    Group,
+    /// Loose bits that reach nobody right now: a
+    /// folder above the file blocks other accounts,
+    /// the group has no other members, or only the
+    /// execute bits are loose.
+    NotExposed,
 }
 
 /// One proven fault in /etc/crypttab. The key field
@@ -169,6 +224,17 @@ pub struct CrypttabFault {
     /// The device or path the fault is about, as
     /// written.
     pub subject: Option<String>,
+    /// Permission bits of a loose key file (for
+    /// example 420 for mode 644). Only set for a
+    /// `loose-key-file` fault; older reports load
+    /// without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+    /// How far a loose key file's permission bits
+    /// reach. Only set for a `loose-key-file` fault;
+    /// older reports load without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<CrypttabKeyExposure>,
     /// The fault in plain words.
     pub detail: String,
 }
@@ -319,6 +385,13 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
         }
     };
 
+    // The local account files, for judging whether a
+    // key file's group provably has other members.
+    // Missing or unreadable files leave that
+    // unprovable, never a fault on their own.
+    let passwd = sys::read_capped(&root.join("etc/passwd"), 4 * 1024 * 1024);
+    let group = sys::read_capped(&root.join("etc/group"), 4 * 1024 * 1024);
+
     let listings = Listings {
         by_uuid: list_dir_lower(&root.join("dev/disk/by-uuid")),
         by_partuuid: list_dir_lower(&root.join("dev/disk/by-partuuid")),
@@ -353,6 +426,8 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
                 line: line_no,
                 target: None,
                 subject: None,
+                mode: None,
+                exposure: None,
                 detail: format!(
                     "Line {} of /etc/crypttab does not have the shape the unlock step expects (target name, source device, then an optional key file and options, with no slash in the target name), so the line is skipped and the drive it names never unlocks.",
                     line_no
@@ -428,7 +503,7 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
             if key_supplied_elsewhere {
                 unjudgeable += 1;
             } else {
-                match key_path_present(root, key) {
+                match key_verdict(root, key, passwd.as_deref(), group.as_deref()) {
                     KeyVerdict::Deliberate => {}
                     KeyVerdict::Present => {}
                     KeyVerdict::Missing => faults.push(fault(
@@ -440,6 +515,21 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
                             entry.line, entry.target, key
                         ),
                     )),
+                    KeyVerdict::Loose {
+                        mode,
+                        exposure,
+                        access,
+                    } => {
+                        let mut loose = fault(
+                            CrypttabFaultKind::LooseKeyFile,
+                            &entry,
+                            Some(key.clone()),
+                            loose_key_detail(&entry, key, mode, exposure, &access),
+                        );
+                        loose.mode = Some(mode);
+                        loose.exposure = Some(exposure);
+                        faults.push(loose);
+                    }
                     KeyVerdict::Unjudgeable => unjudgeable += 1,
                 }
             }
@@ -510,7 +600,7 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
         }
         CrypttabState::Healthy => {
             let mut text = format!(
-                "All {} judged encrypted drive(s) in /etc/crypttab name devices that exist, with their key paths in place.",
+                "All {} judged encrypted drive(s) in /etc/crypttab name devices that exist, with their key paths in place and any key files private.",
                 entries_checked
             );
             if unjudgeable > 0 {
@@ -526,7 +616,7 @@ pub fn evaluate(root: &Path, container: bool) -> CrypttabSummary {
                 .to_string()
         }
         CrypttabState::Degraded => format!(
-            "{} problem(s) in /etc/crypttab; the boot should still finish, but an unlock the list promises will not happen as written.",
+            "{} problem(s) in /etc/crypttab; the boot should still finish, but a line or a key file it names needs attention.",
             fault_total
         ),
         CrypttabState::Unknown => {
@@ -558,6 +648,8 @@ fn fault(
         line: entry.line,
         target: Some(clean(&entry.target)),
         subject: subject.map(|s| clean(&s)),
+        mode: None,
+        exposure: None,
         detail: clean(&detail),
     }
 }
@@ -663,10 +755,24 @@ enum KeyVerdict {
     Deliberate,
     Present,
     Missing,
+    /// The key file exists, but its permission bits
+    /// let other accounts in, or would if a folder
+    /// above it or its group membership changed.
+    Loose {
+        /// Permission bits, for example 0o644.
+        mode: u32,
+        exposure: CrypttabKeyExposure,
+        /// Plain words for how the file is exposed.
+        access: String,
+    },
     Unjudgeable,
 }
 
-fn key_path_present(root: &Path, key: &str) -> KeyVerdict {
+/// Judge the key field of one line: whether the file
+/// is there, and when it is a regular file, whether
+/// its permission bits keep it private. Contents are
+/// never read, only metadata.
+fn key_verdict(root: &Path, key: &str, passwd: Option<&str>, group: Option<&str>) -> KeyVerdict {
     if matches!(key, "none" | "-" | "/dev/urandom" | "/dev/random") {
         return KeyVerdict::Deliberate;
     }
@@ -676,11 +782,286 @@ fn key_path_present(root: &Path, key: &str) -> KeyVerdict {
     if key.contains(':') {
         return KeyVerdict::Unjudgeable;
     }
-    match plain_path_present(root, key) {
-        Some(true) => KeyVerdict::Present,
-        Some(false) => KeyVerdict::Missing,
-        None => KeyVerdict::Unjudgeable,
+    if !key.starts_with('/')
+        || key.contains('\\')
+        || key.split('/').any(|part| part == "..")
+        || on_removable_mount(key)
+    {
+        return KeyVerdict::Unjudgeable;
     }
+    if let Some(rest) = key.strip_prefix("/dev/") {
+        // A key on a device node is managed by udev,
+        // and a layered device path can be assembled
+        // by another boot step first. A plain device
+        // name is judged by existence only, never by
+        // mode.
+        if rest.contains('/') {
+            return KeyVerdict::Unjudgeable;
+        }
+        return if path_exists(root, key) {
+            KeyVerdict::Present
+        } else {
+            KeyVerdict::Missing
+        };
+    }
+    // Judge the file under the root, with the root
+    // resolved so folder traversal stops at the root
+    // the way it stops at / on the real machine.
+    let root_resolved = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut joined = root_resolved.clone();
+    for part in key.split('/').filter(|p| !p.is_empty()) {
+        joined.push(part);
+    }
+    let meta = match std::fs::symlink_metadata(&joined) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return KeyVerdict::Missing,
+        // A folder above the key file the clinic
+        // cannot look into proves nothing about the
+        // file behind it, and that folder already
+        // blocks other accounts. Unjudgeable, never
+        // missing.
+        Err(_) => return KeyVerdict::Unjudgeable,
+    };
+    // A symlink is judged at its target, the way
+    // swap-perms judges one; a dangling link counts
+    // as missing, because the unlock step would find
+    // nothing to read.
+    let (judged_path, judged_meta) = if meta.file_type().is_symlink() {
+        let target = match std::fs::canonicalize(&joined) {
+            Ok(target) => target,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return KeyVerdict::Missing,
+            Err(_) => return KeyVerdict::Unjudgeable,
+        };
+        match std::fs::metadata(&target) {
+            Ok(target_meta) => (target, target_meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return KeyVerdict::Missing,
+            Err(_) => return KeyVerdict::Unjudgeable,
+        }
+    } else {
+        (joined, meta)
+    };
+    if !judged_meta.is_file() {
+        // A folder, device, or other non-file where a
+        // key file is named is judged by existence
+        // only; its mode is not a key exposure.
+        return KeyVerdict::Present;
+    }
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mode = judged_meta.permissions().mode() & 0o777;
+    if mode & 0o077 == 0 {
+        return KeyVerdict::Present;
+    }
+    let gid = judged_meta.gid();
+    let group_others = group_has_other_members(gid, judged_meta.uid(), passwd, group);
+    let other_effective = mode & 0o006 != 0 && traversable_by_others(&judged_path, &root_resolved);
+    let group_effective = mode & 0o060 != 0
+        && traversable_by_group(&judged_path, &root_resolved, gid)
+        && group_others != Some(false);
+    let exposure = if other_effective {
+        CrypttabKeyExposure::Everyone
+    } else if group_effective {
+        CrypttabKeyExposure::Group
+    } else {
+        CrypttabKeyExposure::NotExposed
+    };
+    let access = access_phrase(mode, exposure, gid, group, group_others);
+    KeyVerdict::Loose {
+        mode,
+        exposure,
+        access,
+    }
+}
+
+/// The loose key file fault in plain words.
+fn loose_key_detail(
+    entry: &Entry,
+    key: &str,
+    mode: u32,
+    exposure: CrypttabKeyExposure,
+    access: &str,
+) -> String {
+    let readable = match exposure {
+        CrypttabKeyExposure::Everyone => mode & 0o004 != 0,
+        CrypttabKeyExposure::Group => mode & 0o040 != 0,
+        CrypttabKeyExposure::NotExposed => false,
+    };
+    // Kept short enough to survive the 200 character
+    // bound fault details carry; the check's
+    // explanation holds the full repair route.
+    let consequence = if readable {
+        "Anyone with a shell can copy that key and open the drive."
+    } else if exposure == CrypttabKeyExposure::NotExposed {
+        "Tighten it anyway to keep the key private."
+    } else {
+        "Anyone who can reach it can change the key and break the next unlock."
+    };
+    format!(
+        "Line {} unlocks {} with key file {} (mode {:o}), {}. {}",
+        entry.line, entry.target, key, mode, access, consequence
+    )
+}
+
+/// Plain words for how the file is exposed, mirroring
+/// the swap-perms and credential-perms checks.
+fn access_phrase(
+    mode: u32,
+    exposure: CrypttabKeyExposure,
+    gid: u32,
+    group: Option<&str>,
+    group_others: Option<bool>,
+) -> String {
+    let verbs = |read: bool, write: bool| match (read, write) {
+        (true, true) => "readable and changeable",
+        (true, false) => "readable",
+        (false, true) => "changeable",
+        (false, false) => "reachable",
+    };
+    match exposure {
+        CrypttabKeyExposure::Everyone => format!(
+            "{} by everyone on this machine",
+            verbs(mode & 0o004 != 0, mode & 0o002 != 0)
+        ),
+        CrypttabKeyExposure::Group => {
+            let who = match group_name(gid, group) {
+                Some(name) => format!("the group `{}`", name),
+                None => "its group".to_string(),
+            };
+            format!("{} by {}", verbs(mode & 0o040 != 0, mode & 0o020 != 0), who)
+        }
+        CrypttabKeyExposure::NotExposed => {
+            if mode & 0o066 == 0 {
+                "loose only in its execute bits, which do not expose the contents".to_string()
+            } else if mode & 0o006 == 0 && group_others == Some(false) {
+                format!(
+                    "{} by its group on paper, but the group has no other members right now",
+                    verbs(mode & 0o040 != 0, mode & 0o020 != 0)
+                )
+            } else {
+                "loose, though a folder above it currently blocks other accounts from reaching it"
+                    .to_string()
+            }
+        }
+    }
+}
+
+/// The folders above a judged path, stopping at the
+/// root the summary was collected under: that root
+/// stands for / on the real machine, so folders
+/// above it are not part of the machine being
+/// judged. A symlink target outside the root is
+/// judged against its real folders all the way up.
+fn folders_above<'a>(path: &'a Path, root: &'a Path) -> Vec<&'a Path> {
+    let mut folders = Vec::new();
+    for dir in path.ancestors().skip(1) {
+        folders.push(dir);
+        if dir == root {
+            break;
+        }
+    }
+    folders
+}
+
+/// Whether every folder above the file lets others
+/// through (other-execute on each folder).
+/// Unreadable folders prove nothing, so they block
+/// the claim.
+fn traversable_by_others(path: &Path, root: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    folders_above(path, root).into_iter().all(|dir| {
+        std::fs::metadata(dir)
+            .map(|m| m.permissions().mode() & 0o001 != 0)
+            .unwrap_or(false)
+    })
+}
+
+/// Whether a member of the file's group can reach
+/// the file: each folder above it must grant execute
+/// to others, or to that same group.
+fn traversable_by_group(path: &Path, root: &Path, gid: u32) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    folders_above(path, root).into_iter().all(|dir| {
+        std::fs::metadata(dir)
+            .map(|m| {
+                let mode = m.permissions().mode();
+                mode & 0o001 != 0 || (mode & 0o010 != 0 && m.gid() == gid)
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Whether the group provably contains an account
+/// besides the file's owner, from the local account
+/// files: another account with the group as its
+/// primary group, or a listed member. `Some(false)`
+/// only when the group is listed locally and no
+/// other member appears; anything unprovable is
+/// `None`. Mirrors the swap-perms and
+/// credential-perms checks.
+fn group_has_other_members(
+    gid: u32,
+    owner_uid: u32,
+    passwd: Option<&str>,
+    group: Option<&str>,
+) -> Option<bool> {
+    let passwd = passwd?;
+    let group = group?;
+    let mut owner_name: Option<&str> = None;
+    let mut others = false;
+    for line in passwd.lines() {
+        let mut f = line.split(':');
+        let (Some(name), Some(_), Some(uid_s), Some(gid_s)) =
+            (f.next(), f.next(), f.next(), f.next())
+        else {
+            continue;
+        };
+        let (Ok(uid), Ok(pgid)) = (uid_s.parse::<u32>(), gid_s.parse::<u32>()) else {
+            continue;
+        };
+        if uid == owner_uid && owner_name.is_none() {
+            owner_name = Some(name);
+        }
+        if pgid == gid && uid != owner_uid {
+            others = true;
+        }
+    }
+    let owner_name = owner_name?;
+    let mut group_seen = false;
+    for line in group.lines() {
+        let mut f = line.split(':');
+        let (Some(_name), Some(_), Some(gid_s), Some(members)) =
+            (f.next(), f.next(), f.next(), f.next())
+        else {
+            continue;
+        };
+        if gid_s.parse::<u32>() != Ok(gid) {
+            continue;
+        }
+        group_seen = true;
+        if members.split(',').any(|m| !m.is_empty() && m != owner_name) {
+            others = true;
+        }
+    }
+    if others {
+        Some(true)
+    } else if group_seen {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn group_name(gid: u32, group: Option<&str>) -> Option<String> {
+    let group = group?;
+    for line in group.lines() {
+        let mut f = line.split(':');
+        let (Some(name), Some(_), Some(gid_s)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        if gid_s.parse::<u32>() == Ok(gid) && !name.is_empty() {
+            return Some(sys::sanitize_display(name));
+        }
+    }
+    None
 }
 
 /// Whether a plain absolute path on this machine
@@ -746,6 +1127,27 @@ mod tests {
         std::fs::write(&path, body).unwrap();
     }
 
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Write a key file with an exact mode, with every
+    /// folder above it open to others, so exposure is
+    /// decided by the file mode and the account files
+    /// alone.
+    fn write_key(root: &Path, rel: &str, mode: u32) {
+        write(root, rel, "not read");
+        set_mode(root, 0o755);
+        let mut dir = root.join(rel);
+        dir.pop();
+        while dir.starts_with(root) && dir != root {
+            set_mode(&dir, 0o755);
+            dir.pop();
+        }
+        set_mode(&root.join(rel), mode);
+    }
+
     fn run(dir: &tempfile::TempDir) -> CrypttabSummary {
         evaluate(dir.path(), false)
     }
@@ -765,7 +1167,7 @@ mod tests {
     #[test]
     fn missing_device_breaks() {
         let dir = fixture("data UUID=9999-zzzz /etc/keyfile luks\n");
-        write(dir.path(), "etc/keyfile", "not read");
+        write_key(dir.path(), "etc/keyfile", 0o600);
         let s = run(&dir);
         assert_eq!(s.state, CrypttabState::Broken);
         assert_eq!(s.faults.len(), 1);
@@ -811,7 +1213,7 @@ mod tests {
         let dir = fixture(
             "data UUID=1111-aaaa /etc/luks/data.key luks\nusb LABEL=data /media/usb/key luks\n",
         );
-        write(dir.path(), "etc/luks/data.key", "not read");
+        write_key(dir.path(), "etc/luks/data.key", 0o600);
         let s = run(&dir);
         assert_eq!(s.state, CrypttabState::Healthy);
         assert_eq!(s.unjudgeable, 1);
@@ -924,6 +1326,219 @@ mod tests {
         assert_eq!(s.faults.len(), 10);
         assert_eq!(s.hidden_faults, 3);
         assert_eq!(s.fault_count(), 13);
+    }
+
+    #[test]
+    fn everyone_readable_key_file_is_a_loose_fault() {
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o644);
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Degraded);
+        assert_eq!(s.faults.len(), 1);
+        let f = &s.faults[0];
+        assert_eq!(f.kind, CrypttabFaultKind::LooseKeyFile);
+        assert_eq!(f.mode, Some(0o644));
+        assert_eq!(f.exposure, Some(CrypttabKeyExposure::Everyone));
+        assert_eq!(f.subject.as_deref(), Some("/etc/luks/data.key"));
+        assert!(f.detail.contains("mode 644"), "{}", f.detail);
+        assert!(
+            f.detail.contains("readable by everyone on this machine"),
+            "{}",
+            f.detail
+        );
+        assert!(f.detail.contains("copy that key"), "{}", f.detail);
+    }
+
+    #[test]
+    fn tight_key_files_are_healthy() {
+        let dir = fixture(
+            "data UUID=1111-aaaa /etc/luks/data.key luks\nvault LABEL=data /etc/luks/vault.key luks\n",
+        );
+        write_key(dir.path(), "etc/luks/data.key", 0o600);
+        write_key(dir.path(), "etc/luks/vault.key", 0o400);
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Healthy);
+        assert!(s.faults.is_empty());
+    }
+
+    #[test]
+    fn group_readable_key_with_other_members_is_group_exposure() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o640);
+        let meta = std::fs::metadata(dir.path().join("etc/luks/data.key")).unwrap();
+        let (uid, gid) = (meta.uid(), meta.gid());
+        write(
+            dir.path(),
+            "etc/passwd",
+            &format!(
+                "me:x:{}:{}::/home/me:/bin/bash\nother:x:{}:{}::/home/other:/bin/bash\n",
+                uid,
+                gid,
+                uid + 1000,
+                gid
+            ),
+        );
+        write(dir.path(), "etc/group", &format!("me:x:{}:\n", gid));
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Degraded);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::Group));
+        assert!(
+            s.faults[0].detail.contains("readable by the group `me`"),
+            "{}",
+            s.faults[0].detail
+        );
+    }
+
+    #[test]
+    fn private_group_and_shielding_folder_are_not_exposed() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o640);
+        let meta = std::fs::metadata(dir.path().join("etc/luks/data.key")).unwrap();
+        let (uid, gid) = (meta.uid(), meta.gid());
+        write(
+            dir.path(),
+            "etc/passwd",
+            &format!("me:x:{}:{}::/home/me:/bin/bash\n", uid, gid),
+        );
+        write(dir.path(), "etc/group", &format!("me:x:{}:\n", gid));
+        let s = run(&dir);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::NotExposed));
+        assert!(
+            s.faults[0].detail.contains("no other members"),
+            "{}",
+            s.faults[0].detail
+        );
+
+        // The same loose mode behind a private folder
+        // reaches nobody right now either.
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o644);
+        set_mode(&dir.path().join("etc/luks"), 0o700);
+        let s = run(&dir);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::NotExposed));
+        assert!(
+            s.faults[0].detail.contains("blocks other accounts"),
+            "{}",
+            s.faults[0].detail
+        );
+    }
+
+    #[test]
+    fn write_only_and_execute_only_key_bits() {
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o602);
+        let s = run(&dir);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::Everyone));
+        assert!(
+            s.faults[0].detail.contains("changeable by everyone"),
+            "{}",
+            s.faults[0].detail
+        );
+        assert!(
+            s.faults[0].detail.contains("break the next unlock"),
+            "{}",
+            s.faults[0].detail
+        );
+
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o601);
+        let s = run(&dir);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::NotExposed));
+        assert!(
+            s.faults[0].detail.contains("execute bits"),
+            "{}",
+            s.faults[0].detail
+        );
+    }
+
+    #[test]
+    fn loose_key_stays_quiet_when_the_key_comes_from_elsewhere() {
+        // noauto lines are not attempted at boot, and a
+        // keyscript or token unlock supplies the key
+        // some other way, so the key field is not
+        // judged in either case.
+        let dir = fixture(
+            "archive UUID=1111-aaaa /etc/luks/data.key noauto\nvault LABEL=data /etc/luks/data.key keyscript=/lib/cryptsetup/scripts/passdev\ntoken PARTUUID=2222-bbbb /etc/luks/data.key tpm2-device=auto\n",
+        );
+        write_key(dir.path(), "etc/luks/data.key", 0o644);
+        write(dir.path(), "lib/cryptsetup/scripts/passdev", "#!/bin/sh\n");
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Healthy);
+        assert!(s.faults.is_empty());
+        assert_eq!(s.unjudgeable, 2);
+    }
+
+    #[test]
+    fn header_script_and_device_key_modes_are_not_judged() {
+        // A detached header is not a secret, a script
+        // has to be executable to run, and a key on a
+        // device node is managed by udev.
+        let dir = fixture(
+            "data UUID=1111-aaaa none header=/etc/luks/data.header\nvault LABEL=data none keyscript=/lib/cryptsetup/scripts/passdev\nswap PARTUUID=2222-bbbb /dev/null swap\n",
+        );
+        write_key(dir.path(), "etc/luks/data.header", 0o644);
+        write(dir.path(), "lib/cryptsetup/scripts/passdev", "#!/bin/sh\n");
+        set_mode(&dir.path().join("lib/cryptsetup/scripts/passdev"), 0o755);
+        write(dir.path(), "dev/null", "");
+        set_mode(&dir.path().join("dev/null"), 0o666);
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Healthy);
+        assert!(s.faults.is_empty());
+    }
+
+    #[test]
+    fn symlinked_key_is_judged_at_its_target() {
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/real.key", 0o644);
+        std::os::unix::fs::symlink(
+            dir.path().join("etc/luks/real.key"),
+            dir.path().join("etc/luks/data.key"),
+        )
+        .unwrap();
+        let s = run(&dir);
+        assert_eq!(s.faults.len(), 1);
+        assert_eq!(s.faults[0].kind, CrypttabFaultKind::LooseKeyFile);
+        assert_eq!(s.faults[0].subject.as_deref(), Some("/etc/luks/data.key"));
+        assert_eq!(s.faults[0].exposure, Some(CrypttabKeyExposure::Everyone));
+
+        set_mode(&dir.path().join("etc/luks/real.key"), 0o600);
+        let s = run(&dir);
+        assert_eq!(s.state, CrypttabState::Healthy);
+        assert!(s.faults.is_empty());
+    }
+
+    #[test]
+    fn key_behind_an_unlookable_folder_is_unjudgeable_not_missing() {
+        let dir = fixture("data UUID=1111-aaaa /etc/luks/data.key luks\n");
+        write_key(dir.path(), "etc/luks/data.key", 0o644);
+        set_mode(&dir.path().join("etc/luks"), 0o000);
+        let s = run(&dir);
+        set_mode(&dir.path().join("etc/luks"), 0o755);
+        // Never claimed missing. Unprivileged, the
+        // folder cannot be looked into and the key
+        // counts as unjudgeable; running as root, the
+        // mode is visible and the folder shields it.
+        assert!(
+            s.faults
+                .iter()
+                .all(|f| f.kind != CrypttabFaultKind::MissingKeyFile),
+            "never claimed missing: {:?}",
+            s.faults
+        );
+        assert!(
+            s.unjudgeable == 1
+                || (s.faults.len() == 1
+                    && s.faults[0].exposure == Some(CrypttabKeyExposure::NotExposed)),
+            "unjudgeable or shielded: {:?}",
+            s.faults
+        );
     }
 
     #[test]

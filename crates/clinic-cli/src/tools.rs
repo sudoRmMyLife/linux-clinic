@@ -3397,7 +3397,7 @@ pub fn render_bundle(report: &BundleReport) -> String {
         ));
     } else {
         out.push_str(&format!(
-            "- Encrypted-drive unlock list: {} problem(s); an unlock the list promises will not happen as written\n",
+            "- Encrypted-drive unlock list: {} problem(s); a line or a key file it names needs attention\n",
             boot.crypttab_problems
         ));
     }
@@ -4287,6 +4287,8 @@ mod tests {
                     line: 1,
                     target: Some("data".to_string()),
                     subject: Some("UUID=9999-zzzz".to_string()),
+                    mode: None,
+                    exposure: None,
                     detail: "Line 1 unlocks UUID=9999-zzzz as data, but that device is not present, and the line carries no nofail.".to_string(),
                 }],
                 hidden_faults: 0,

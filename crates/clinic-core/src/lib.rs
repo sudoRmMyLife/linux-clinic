@@ -62,7 +62,9 @@
 //!   `crypttab` reads the encrypted-drive unlock
 //!   list (/etc/crypttab) the crypttab check scores
 //!   and the boot tool carries, judging each line
-//!   against the devices and key paths that exist.
+//!   against the devices and key paths that exist
+//!   and the permission bits that keep a key file
+//!   private.
 //!   `tmpfiles` reads the temporary file rules
 //!   the tmpfiles check scores and the boot tool
 //!   carries, judging each line against the types,
@@ -144,7 +146,9 @@ pub use bundle::{
 };
 pub use check::{run_checks, Check, CheckContext, CheckOutcome, Report, SkippedCheck};
 pub use config::Config;
-pub use crypttab::{collect_crypttab, CrypttabFaultKind, CrypttabState, CrypttabSummary};
+pub use crypttab::{
+    collect_crypttab, CrypttabFaultKind, CrypttabKeyExposure, CrypttabState, CrypttabSummary,
+};
 pub use distro::{DistroFamily, DistroInfo, PackageManager};
 pub use env::{collect_env, EnvOptions, EnvReport};
 pub use executor::{

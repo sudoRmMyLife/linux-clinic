@@ -466,7 +466,7 @@ the checkup report's deleted-open finding.
 | `initramfs` | object | The kernel and early-boot image pairing in /boot. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `sysctl_config` | object | The kernel settings written for boot, judged against the keys under /proc/sys. The sysctl-config check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `modules_load` | object | The kernel modules requested at boot, judged against the running kernel's module index. The modules-load check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
-| `crypttab` | object | The encrypted drives set to unlock at boot (/etc/crypttab), judged against the devices and key paths that exist. The crypttab check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
+| `crypttab` | object | The encrypted drives set to unlock at boot (/etc/crypttab), judged against the devices and key paths that exist and the permission bits that keep a key file private. The crypttab check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `tmpfiles` | object | The temporary file rules that create and clean the runtime folders, judged against the types, modes, ages, and accounts that exist. The tmpfiles check scores it. Additive in schema version 1: reports written before this section existed load with the not-collected summary |
 | `unavailable` | array of strings | What could not be read on this system, and why (prose) |
 
@@ -611,13 +611,21 @@ Nested objects:
   file reads `unknown`, never `healthy`.
 - `crypttab.faults[]`: `kind` (`missing-device`,
   `missing-key-file`, `missing-header`,
-  `missing-script`, `duplicate-target`, or
-  `unreadable-line`), `line` (integer, 1-based),
-  `target` (the target name the line claims, or
-  null for an unreadable line), `subject` (the
-  device or path the fault is about, as written, or
-  null for an unreadable line), `detail` (prose).
-  Key file contents are never read or carried.
+  `missing-script`, `duplicate-target`,
+  `unreadable-line`, or `loose-key-file`), `line`
+  (integer, 1-based), `target` (the target name the
+  line claims, or null for an unreadable line),
+  `subject` (the device or path the fault is about,
+  as written, or null for an unreadable line),
+  `detail` (prose). A `loose-key-file` fault also
+  carries `mode` (the key file's permission bits,
+  for example 420 for mode 644) and `exposure`
+  (`everyone`, `group`, or `not-exposed`: how far
+  the loose bits provably reach, folders above the
+  file and group membership counted); both fields
+  are absent on other kinds and in reports written
+  before they existed. Key file contents are never
+  read or carried.
 - `tmpfiles`: `state` (`healthy`, `broken`, or
   `unknown`; broken means a temporary file rule
   systemd should apply at boot or on its cleanup
