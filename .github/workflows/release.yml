@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   # Releases only from green tests: a tag must never ship a red build.
@@ -65,6 +67,13 @@ jobs:
           cp "$tarball" "$alias_tarball"
           sha256sum "$alias_tarball" > "$alias_tarball.sha256"
           echo "ALIAS_TARBALL=$alias_tarball" >> "$GITHUB_ENV"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            ${{ env.TARBALL }}
+            ${{ env.ALIAS_TARBALL }}
+
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
@@ -97,6 +106,13 @@ jobs:
           cargo generate-rpm -p crates/clinic-cli
           ls -lh target/debian/*.deb target/generate-rpm/*.rpm
           dpkg-deb --contents target/debian/*.deb
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
