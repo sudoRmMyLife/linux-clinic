@@ -13,7 +13,7 @@ categories = ["command-line-utilities", "os"]
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { version = "1.0.157" }
 toml = { workspace = true }
 thiserror = { workspace = true }
 

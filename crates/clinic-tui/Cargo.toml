@@ -12,12 +12,12 @@ keywords = ["linux", "tui", "diagnostics", "health"]
 categories = ["command-line-utilities", "os"]
 
 [dependencies]
-clinic-core = { path = "../clinic-core", version = "1.0.0" }
-clinic-checks = { path = "../clinic-checks", version = "1.0.0" }
+clinic-core = { path = "../clinic-core", version = "1.0.1" }
+clinic-checks = { path = "../clinic-checks", version = "1.0.1" }
 ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 crossterm = { workspace = true }
 anyhow = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { version = "1.0.157" }
 unicode-width = "0.2"
 
 [dev-dependencies]

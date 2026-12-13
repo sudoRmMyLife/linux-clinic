@@ -12,9 +12,9 @@ keywords = ["linux", "diagnostics", "health", "cli"]
 categories = ["command-line-utilities", "os"]
 
 [dependencies]
-clinic-core = { path = "../clinic-core", version = "1.0.0" }
+clinic-core = { path = "../clinic-core", version = "1.0.1" }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { version = "1.0.157" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
