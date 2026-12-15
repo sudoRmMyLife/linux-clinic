@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Dependency updates since 1.0.1, each merged with the full test suite and the RustSec audit green: ratatui 0.30.2, crossterm 0.29.0, toml 1.2.3, serde 1.0.230, and unicode-width 0.2.3. The CI workflow now uses actions/checkout 7. No user-visible behavior changes; these ship with the next release.
+
+### Documentation
+
+- README restructured around the pattern used by larger terminal tools: contents, features, a per-distro install table, requirements, uninstall steps, a comparison with BleachBit and Stacer, FAQ, and a support section. Same content, easier to scan.
+
 ## 1.0.1 - 2026-12-13
 
 ### Security
