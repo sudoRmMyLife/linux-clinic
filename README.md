@@ -12,6 +12,33 @@ Current release: **1.0.1**. Check IDs, the config format, and JSON reports (`sch
 
 ![Linux Clinic demo: a checkup, fix previews with exact commands, score improvements, an undo, and the read-only tools browser](docs/demo.gif)
 
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Usage](#usage)
+- [Health score](#health-score)
+- [What it checks](#what-it-checks)
+- [Read-only tools](#read-only-tools)
+- [Configuration](#configuration)
+- [Safety](#safety)
+- [FAQ](#faq)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Features
+
+- **63 checks** across disk, boot, services, hygiene, security settings, and packages.
+- **Transparent score:** every deduction shows its measured value, threshold, and point cost.
+- **Plain-language findings:** what is wrong, why it matters, and what a fix will do.
+- **Safe treatments:** exact-command previews, confirmation, trash-based deletion, and undo where possible.
+- **Interactive TUI and scriptable CLI:** use the terminal interface, text reports, or JSON in CI.
+- **Fourteen read-only tools** for vitals, logs, network, disk space, boot, services, packages, users, hardware, history, jobs, shell environment, startup entries, and support bundles.
+- **Shareable results:** one-line flex output, SVG report cards, and README badges.
+- **Local and private:** one binary, no telemetry, no account, and no network calls in the app.
+- **Stable interfaces:** check IDs, config format, and JSON schema are versioned and kept compatible.
+
 ## Install
 
 One line, no sudo. This installs one binary to `~/.local/bin`:
@@ -33,9 +60,13 @@ cargo install clinic
 - **Arch:** the PKGBUILD in [packaging/aur/](packaging/README.md) is ready, but AUR submission is pending while registration is closed. Build locally with `makepkg -si` for now.
 - **Build packages:** see [packaging/README.md](packaging/README.md).
 
-Supported families: Arch, Debian and Ubuntu, Fedora, SUSE, and Alpine, with pacman, apt, dnf, zypper, and apk awareness. CI runs the test suite and a live checkup in Debian, Ubuntu, Arch, Fedora, openSUSE, and Alpine containers.
+### Supported systems
 
-## Quick start
+Linux Clinic is built for Arch, Debian and Ubuntu, Fedora, SUSE, and Alpine families. Package checks understand pacman, apt and dpkg, dnf, zypper, and apk, including each family's old-kernel cleanup rules. CI runs the full test suite and a live checkup in Debian, Ubuntu, Arch, Fedora, openSUSE, and Alpine containers.
+
+Release tarballs are static musl builds for x86_64 and aarch64. Native `.deb` and `.rpm` packages include the manual page and shell completions. The Arch PKGBUILD is ready in the repository while AUR registration remains closed.
+
+## Usage
 
 ```bash
 clinic               # interactive checkup
@@ -48,9 +79,11 @@ clinic undo          # reverse the last applied fix
 clinic demo          # explore with demo data, changes nothing
 ```
 
+### Keybindings
+
 In the TUI, use `↑↓` or `jk` to move, `Tab` to switch panes, `Enter` to preview a fix, `u` to undo, `r` to rescan, `t` for tools, `?` for help, and `q` to quit.
 
-Share your score:
+### Share your score
 
 ```bash
 clinic check --flex  # one-line summary
@@ -99,6 +132,8 @@ Cleaners delete files. A doctor diagnoses first.
 | **Services** | Failed units with likely fixes, enabled services whose program is gone, timers and scheduled jobs that will never run, dead login autostart entries, repeated out-of-memory kills, and reboot-required state. |
 | **Hygiene and packages** | SSH, GnuPG, credential, swap, and privileged-file permissions, world-writable files, expiring TLS certificates, exposed ports and firewall state, PATH and DNS problems, account, sudo, PAM, sysusers, and login-config errors, weak SSH server settings, kernel safety switches, Secure Boot and disk encryption, battery and temperature problems, broken timezone or clock settings, orphan packages, pending updates, unsigned package sources, interrupted package managers, old snaps and flatpak leftovers, and end-of-life distro releases. |
 
+Findings are ranked by impact, so the first screen points at the problems worth fixing first. A finding can be report-only when no safe automatic treatment exists. In that case, the clinic explains the issue and leaves the change to you instead of guessing.
+
 The full catalog, with check IDs and fix behavior, is in [CHECKS.md](CHECKS.md).
 
 ## Read-only tools
@@ -122,6 +157,8 @@ clinic startup   # login autostart entries
 clinic bundle    # paste-ready support report with private details omitted
 ```
 
+The tools are useful on their own. For example, `clinic boot` separates firmware, loader, kernel, and userspace time; `clinic hardware` reports drive wear, battery health, temperatures, fans, and memory errors when the machine exposes them; `clinic env` names risky PATH entries and shadowed commands without dumping your full environment; and `clinic startup` reads autostart files without running them.
+
 `bundle` omits account names, process command lines, log message text, and network addresses, and shortens home paths. See [docs/tools.md](docs/tools.md).
 
 All fifteen reports support `--json`: `check` plus the fourteen tools above. The contract is documented in [docs/JSON.md](docs/JSON.md). A CI score gate can be one line:
@@ -130,7 +167,7 @@ All fifteen reports support `--json`: `check` plus the fourteen tools above. The
 clinic check --json | jq -e '.score.total >= 80'
 ```
 
-## Configuration and docs
+## Configuration
 
 Configuration lives at `~/.config/linux-clinic/config.toml`. It controls thresholds, ignored checks, score weights, protected paths, and the trash directory. The older `~/.config/clinic/config.toml` is still read when present.
 
@@ -142,7 +179,19 @@ clinic completions bash
 
 Shell completions are available for bash, zsh, and fish, and ship with native packages. The manual page is [docs/clinic.1](docs/clinic.1), also installed by native packages and release tarballs.
 
-Full handbook: [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/docs)
+The starter config explains every option inline. Legacy settings are migrated rather than replaced when you create a new starter file. Protected paths are refused by fixes even when a check finds reclaimable data below them.
+
+### Shell completions
+
+Native packages install completions for bash, zsh, and fish. Any install can generate them:
+
+```bash
+clinic completions bash > ~/.local/share/bash-completion/completions/clinic
+clinic completions zsh > ~/.zsh/completions/_clinic
+clinic completions fish > ~/.config/fish/completions/clinic.fish
+```
+
+For zsh, make sure the completion directory is on your `fpath`.
 
 ## Safety
 
@@ -155,7 +204,39 @@ Full handbook: [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/do
 
 Verification routes for downloads and releases are in [SECURITY.md](SECURITY.md).
 
-## How it compares
+## FAQ
+
+### Does it delete files automatically?
+
+No. The checkup only reads. A fix shows the exact commands first and asks before running. Deletions go to trash with restore metadata, and `clinic undo` reverses the last applied fix where reversal is possible.
+
+### Does it need root?
+
+No. Linux Clinic runs as your user. Some fixes need administrator rights for one command, such as vacuuming the system journal or changing a system file. Only that command requests `sudo`.
+
+### Does it send data anywhere?
+
+No. The app has no telemetry, no account, and no network calls. Reports, history, trash metadata, and undo records stay on your machine. The support bundle is designed for sharing and omits private details by construction.
+
+### Can I use it in scripts or CI?
+
+Yes. `clinic check --json` and every read-only tool support JSON with a documented schema. You can gate a job on the score, save reports, or feed findings into your own tooling.
+
+### Why not just use a cleaner?
+
+Cleaners focus on deleting known junk. Linux Clinic also diagnoses slow boots, failed services, broken scheduled jobs, unsafe permissions, stale boot configuration, package problems, and other issues that cleaning alone will not explain. Cleanup is one treatment among several.
+
+## Documentation
+
+- Handbook: [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/docs)
+- Check catalog and authoring guide: [CHECKS.md](CHECKS.md)
+- Tools and configuration: [docs/tools.md](docs/tools.md)
+- JSON contract: [docs/JSON.md](docs/JSON.md)
+- Manual page: [docs/clinic.1](docs/clinic.1)
+- Security and download verification: [SECURITY.md](SECURITY.md)
+- Packaging: [packaging/README.md](packaging/README.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+
 
 Linux Clinic focuses on diagnosis first: plain-language findings, a transparent score with reasons, boot and failed-service analysis, exact-command previews, trash-based deletion with undo, and change tracking between checkups. Cleaning is one treatment, not the whole product.
 
