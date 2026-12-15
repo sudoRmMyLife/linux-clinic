@@ -10,20 +10,26 @@ Current release: **1.0.1**. Check IDs, the config format, and JSON reports (`sch
 
 > **Safe to run:** open source (MIT), no telemetry, no account, and no network calls in the app. The checkup only reads. Every fix shows its exact commands and asks first. Deletions go to trash with restore metadata, most fixes can be undone, and permanent fixes are labeled before they run. The app runs as you, with `sudo` requested per command only when needed. Release downloads include SHA-256 checksums and build provenance attestations, and the installer verifies the checksum before installing. See [Safety](#safety) and [SECURITY.md](SECURITY.md).
 
-![Linux Clinic demo: a checkup, fix previews with exact commands, score improvements, an undo, and the read-only tools browser](docs/demo.gif)
+| Checkup and fix preview | Score card you can share |
+|---|---|
+| ![Linux Clinic demo: a checkup, fix previews with exact commands, score improvements, an undo, and the read-only tools browser](docs/demo.gif) | ![Linux Clinic score card: 54 out of 100, Sluggish, with category bars and top findings](docs/card.svg) |
 
 ## Contents
 
 - [Features](#features)
 - [Install](#install)
+- [Requirements](#requirements)
+- [Uninstall](#uninstall)
 - [Usage](#usage)
 - [Health score](#health-score)
 - [What it checks](#what-it-checks)
+- [Why not BleachBit or Stacer?](#why-not-bleachbit-or-stacer)
 - [Read-only tools](#read-only-tools)
 - [Configuration](#configuration)
 - [Safety](#safety)
 - [FAQ](#faq)
 - [Documentation](#documentation)
+- [Support](#support)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -50,21 +56,45 @@ clinic
 
 Prefer to inspect it first? Read [install.sh](install.sh).
 
-Other options:
+Or pick the route for your system. Packages and tarballs are on the [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases) page.
+
+| System | Install |
+|---|---|
+| Any Linux, x86_64 or aarch64 | One-line installer above, or the static musl tarball from Releases |
+| Debian, Ubuntu | Download the `.deb`, then `sudo apt install ./linux-clinic_*.deb` |
+| Fedora, RHEL | Download the `.rpm`, then `sudo dnf install ./linux-clinic-*.rpm` |
+| openSUSE | Download the `.rpm`, then `sudo zypper install ./linux-clinic-*.rpm` |
+| Arch | `cd packaging/aur && makepkg -si` for now; the PKGBUILD is ready, AUR submission waits on registration reopening |
+| Alpine and others | One-line installer, tarball, or `cargo install clinic` |
+| Rust users | `cargo install clinic` from [crates.io](https://crates.io/crates/clinic) |
+
+Verify a tarball with `sha256sum -c clinic-*.tar.gz.sha256`, or check its provenance with `gh attestation verify clinic-*.tar.gz --repo sudoRmMyLife/linux-clinic`. Package definitions for every format live in [packaging/README.md](packaging/README.md).
+
+## Requirements
+
+- Linux on x86_64 or aarch64 for the prebuilt binaries. The `cargo install` route builds from source and needs a Rust toolchain.
+- A terminal. The checkup also runs as plain text or JSON, so no desktop is needed.
+- No root account. Fixes that need administrator rights ask for `sudo` per command.
+- The one-line installer needs `curl` or `wget`, plus `sha256sum` or `shasum` to verify the download.
+- Optional: `smartmontools` lets the drive health check read SMART data. Without it, that check skips and says why.
+
+## Uninstall
+
+Remove the binary the same way it arrived:
 
 ```bash
-cargo install clinic
+rm ~/.local/bin/clinic          # one-line installer or tarball
+cargo uninstall clinic          # cargo install
+sudo apt remove linux-clinic    # Debian, Ubuntu
+sudo dnf remove linux-clinic    # Fedora, RHEL (zypper remove on openSUSE)
+sudo pacman -R linux-clinic     # Arch
 ```
 
-- **GitHub releases:** static musl tarballs for x86_64 and aarch64, plus `.deb` and `.rpm` packages, from [Releases](https://github.com/sudoRmMyLife/linux-clinic/releases). Verify a tarball with `sha256sum -c clinic-*.tar.gz.sha256`, or check its provenance with `gh attestation verify clinic-*.tar.gz --repo sudoRmMyLife/linux-clinic`.
-- **Arch:** the PKGBUILD in [packaging/aur/](packaging/README.md) is ready, but AUR submission is pending while registration is closed. Build locally with `makepkg -si` for now.
-- **Build packages:** see [packaging/README.md](packaging/README.md).
+Your settings and history stay behind unless you delete them too: `rm -rf ~/.config/linux-clinic ~/.local/share/clinic`. Anything a fix moved to trash stays in your system trash until you empty it.
 
 ### Supported systems
 
-Linux Clinic is built for Arch, Debian and Ubuntu, Fedora, SUSE, and Alpine families. Package checks understand pacman, apt and dpkg, dnf, zypper, and apk, including each family's old-kernel cleanup rules. CI runs the full test suite and a live checkup in Debian, Ubuntu, Arch, Fedora, openSUSE, and Alpine containers.
-
-Release tarballs are static musl builds for x86_64 and aarch64. Native `.deb` and `.rpm` packages include the manual page and shell completions. The Arch PKGBUILD is ready in the repository while AUR registration remains closed.
+Package checks understand pacman, apt and dpkg, dnf, zypper, and apk, including each family's old-kernel cleanup rules. CI runs the full test suite and a live checkup in Debian, Ubuntu, Arch, Fedora, openSUSE, and Alpine containers. Native packages include the manual page and shell completions.
 
 ## Usage
 
@@ -104,7 +134,6 @@ For a README badge, run `clinic card --badge`, then paste:
 
 Rerun it after a checkup to refresh the score. For PNG, use `rsvg-convert clinic-card.svg -o clinic-card.png`.
 
-![Linux Clinic score card: 54 out of 100, Sluggish, with category bars and top findings](docs/card.svg)
 
 ## Health score
 
@@ -136,6 +165,22 @@ Findings are ranked by impact, so the first screen points at the problems worth 
 
 The full catalog, with check IDs and fix behavior, is in [CHECKS.md](CHECKS.md).
 
+## Why not BleachBit or Stacer?
+
+They are good tools with a different job. [BleachBit](https://www.bleachbit.org/) is a mature cleaner: it deletes known junk, on Windows too. [Stacer](https://github.com/oguzhaninan/Stacer) is a desktop dashboard for monitoring and cleaning. If you only want caches gone from a window, either one serves you well.
+
+Linux Clinic starts from the other end. It diagnoses first and cleans second:
+
+| | Cleaners | Linux Clinic |
+|---|---|---|
+| Main question | What can I delete? | Why is this machine slow or broken? |
+| Coverage | Caches, logs, temp files | Disk, boot, failed services, broken config, permissions, packages |
+| Score | None | 0 to 100, every deducted point explained |
+| Before changing anything | File list | Exact commands, shown and confirmed |
+| After a fix | Files are gone | Trash with restore data, undo where possible |
+| Interface | Desktop window | Terminal TUI, text, and JSON for scripts and CI |
+| Network | Varies | None in the app, no telemetry, no account |
+
 ## Read-only tools
 
 These tools explain local system state. They change nothing and make no network calls.
@@ -157,7 +202,7 @@ clinic startup   # login autostart entries
 clinic bundle    # paste-ready support report with private details omitted
 ```
 
-The tools are useful on their own. For example, `clinic boot` separates firmware, loader, kernel, and userspace time; `clinic hardware` reports drive wear, battery health, temperatures, fans, and memory errors when the machine exposes them; `clinic env` names risky PATH entries and shadowed commands without dumping your full environment; and `clinic startup` reads autostart files without running them.
+For example, `clinic boot` separates firmware, loader, kernel, and userspace time, and `clinic env` names risky PATH entries without dumping your full environment.
 
 `bundle` omits account names, process command lines, log message text, and network addresses, and shortens home paths. See [docs/tools.md](docs/tools.md).
 
@@ -222,10 +267,6 @@ No. The app has no telemetry, no account, and no network calls. Reports, history
 
 Yes. `clinic check --json` and every read-only tool support JSON with a documented schema. You can gate a job on the score, save reports, or feed findings into your own tooling.
 
-### Why not just use a cleaner?
-
-Cleaners focus on deleting known junk. Linux Clinic also diagnoses slow boots, failed services, broken scheduled jobs, unsafe permissions, stale boot configuration, package problems, and other issues that cleaning alone will not explain. Cleanup is one treatment among several.
-
 ## Documentation
 
 - Handbook: [linux-clinic.vercel.app/docs](https://linux-clinic.vercel.app/docs)
@@ -238,7 +279,12 @@ Cleaners focus on deleting known junk. Linux Clinic also diagnoses slow boots, f
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 
 
-Linux Clinic focuses on diagnosis first: plain-language findings, a transparent score with reasons, boot and failed-service analysis, exact-command previews, trash-based deletion with undo, and change tracking between checkups. Cleaning is one treatment, not the whole product.
+
+## Support
+
+Found a bug, or a check that judges your machine wrongly? Open an [issue](https://github.com/sudoRmMyLife/linux-clinic/issues). The templates ask for the useful bits: your distro, `clinic --version`, and the output of `clinic bundle`, a support report that omits private details by construction. Ideas for new checks are welcome in the same place.
+
+For anything security related, follow [SECURITY.md](SECURITY.md) instead of a public issue.
 
 ## Contributing
 
