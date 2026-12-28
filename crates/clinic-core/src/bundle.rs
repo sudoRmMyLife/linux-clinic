@@ -995,7 +995,7 @@ pub fn build_bundle(
     options: &BundleOptions,
 ) -> BundleReport {
     let r = |text: &str| redaction.redact(text);
-    let ro = |text: &Option<String>| text.as_deref().map(&r);
+    let ro = |text: &Option<String>| text.as_deref().map(r);
     let report = input.report;
 
     // Health.
